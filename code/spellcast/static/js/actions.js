@@ -616,6 +616,7 @@ export async function cancelJob(job) {
 function patchTool(tool, data) {
   if (!store.status?.tools || !data || typeof data !== 'object') return;
   store.status.tools[tool] = { ...store.status.tools[tool], ...data };
+  statusPatched();
   emit('status');
 }
 
@@ -722,27 +723,48 @@ function gpuToolsToStop(tool) {
 
 // ---- status poll ------------------------------------------------------------------------------
 
-let statusTimer = null;
+let statusTimer = null;   // the next poll, while it waits (null once it has begun)
+let statusDue = 0;        // when it begins (Date.now())
+let statusPolls = 0;      // numbers the status polls as they are sent
+// The newest poll whose answer the page shows - or that a change the page made itself since (statusPatched) is newer
+// than: an answer to an older one, arriving late, would show the tools as they were before.
+let statusShown = 0;
 
 export function pollStatusSoon(ms = 0) {
   clearTimeout(statusTimer);
+  statusDue = Date.now() + ms;
   statusTimer = setTimeout(pollStatus, ms);
 }
 
+/**
+ * The page has changed store.status itself, with what the hub answered (a tool started, stopped or warmed; a download
+ * begun): every poll sent before is older than that, and its answer is dropped. A tool just started would otherwise
+ * show as stopped again until the next poll.
+ */
+function statusPatched() {
+  statusShown = statusPolls;
+}
+
 async function pollStatus() {
+  statusTimer = null;
+  const seq = ++statusPolls;
   try {
     const status = await api('GET', '/api/status');
-    const before = store.status;
-    const wasOffline = !store.connected;
-    store.status = status;
-    store.connected = true;
-    emit('status', before);
-    if (wasOffline) {   // back: send what could not be saved meanwhile
-      flushSettings();
-      if (uiUnsaved) saveUiSoon();
+    if (seq > statusShown) {
+      statusShown = seq;
+      const before = store.status;
+      const wasOffline = !store.connected;
+      store.status = status;
+      store.connected = true;
+      emit('status', before);
+      if (wasOffline) {   // back: send what could not be saved meanwhile
+        flushSettings();
+        if (uiUnsaved) saveUiSoon();
+      }
     }
   } catch (e) {
-    if (e.status === 0) {
+    if (e.status === 0 && seq > statusShown) {
+      statusShown = seq;
       store.connected = false;
       emit('status', store.status);
     }
@@ -750,7 +772,9 @@ async function pollStatus() {
   const starting = Object.values(store.status?.tools || {}).some((t) => t.state === 'starting' || t.state === 'stopping')
     || !!store.status?.multiview?.downloading || !!store.status?.qwen_full?.downloading
     || !!store.status?.flux3?.downloading || !!store.status?.hi3d?.downloading || !!store.status?.hi3d?.finishing;
-  pollStatusSoon(document.hidden ? HIDDEN_POLL : starting || !store.connected ? 1500 : 2500);
+  const next = document.hidden ? HIDDEN_POLL : starting || !store.connected ? 1500 : 2500;
+  // A poll asked for sooner while this one was on its way (a tool started: in 700 ms) is kept, never put off.
+  if (statusTimer === null || statusDue > Date.now() + next) pollStatusSoon(next);
 }
 
 /**
@@ -762,6 +786,7 @@ export async function downloadMultiview() {
   const multiview = await api('POST', '/api/pixal3d/multiview/download');
   if (store.status && multiview) {
     store.status.multiview = multiview;
+    statusPatched();
     emit('status');
   }
   pollStatusSoon(1500);
@@ -776,6 +801,7 @@ export async function downloadHi3d() {
   const hi3d = await api('POST', '/api/hi3d/download');
   if (store.status && hi3d) {
     store.status.hi3d = hi3d;
+    statusPatched();
     emit('status');
   }
   pollStatusSoon(1500);
@@ -799,6 +825,7 @@ export async function downloadModel(model) {
   const { opened, ...state } = await api('POST', path) || {};   // "opened" (File Explorer) is no part of the status
   if (store.status && state.total_bytes) {
     store.status[key] = state;
+    statusPatched();
     emit('status');
   }
   pollStatusSoon(1500);
