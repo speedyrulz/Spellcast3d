@@ -1177,27 +1177,61 @@ def download_file(url: str, dst: Path, size: int, sha256: str, log: Log) -> None
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     part = dst.with_name(dst.name + ".part")
-    resumed = _fetch(url, part, size, log, dst.name)
-    if sha256_file(part) != sha256:
+    resumed, digest = _fetch(url, part, size, log, dst.name)
+    if digest != sha256:
         part.unlink()
         if not resumed:
             raise ChecksumError(f"{dst.name}: the downloaded file is not the expected one (its SHA-256 differs)")
         log(f"  {dst.name}: the part continued from an earlier download is not intact; downloading it again from "
             f"the start ...")
-        _fetch(url, part, size, log, dst.name)
-        if sha256_file(part) != sha256:
+        _resumed, digest = _fetch(url, part, size, log, dst.name)
+        if digest != sha256:
             part.unlink()
             raise ChecksumError(f"{dst.name}: the downloaded file is not the expected one (its SHA-256 differs)")
     os.replace(part, dst)
     record_verified(dst, sha256)
 
 
-def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> bool:
-    """Download url into `part` until it has `size` bytes, continuing what it holds -> whether any of it came from
-    before (a continued download). Raises OSError when it does not get there."""
+class _PartHash:
+    """The SHA-256 of a download's .part as it grows: fed every chunk written to it, so that a finished download is
+    not read from the disk once more to be checked (GBs: seconds to minutes). The part is read only when it holds
+    something else than what was fed - an earlier run's part, or a write that failed half-way."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        """The part starts empty."""
+        self.sha, self.size = hashlib.sha256(), 0
+
+    def catch_up(self, part: Path, have: int) -> None:
+        """Before more is written after the part's `have` bytes: unless they are what was fed, they are read."""
+        if have == self.size:
+            return
+        self.reset()
+        if have:
+            with open(part, "rb") as f:
+                self.sha = hashlib.file_digest(f, "sha256")
+            self.size = have
+
+    def add(self, chunk: bytes) -> None:
+        self.sha.update(chunk)
+        self.size += len(chunk)
+
+    def hexdigest(self, part: Path) -> str:
+        """The SHA-256 of the part as it is on the disk now."""
+        self.catch_up(part, part.stat().st_size)
+        return self.sha.hexdigest()
+
+
+def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> tuple[bool, str]:
+    """Download url into `part` until it has `size` bytes, continuing what it holds -> (whether any of it came from
+    before (a continued download), the part's SHA-256, worked out as it was written: _PartHash). Raises OSError when
+    it does not get there."""
     problem = ""
     last: BaseException | None = None       # the error of the last try: the cause of the OSError raised below
     resumed = False
+    digest = _PartHash()
     for attempt in range(DOWNLOAD_ATTEMPTS):
         have = part.stat().st_size if part.exists() else 0
         if have > size:
@@ -1209,6 +1243,8 @@ def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> bool:
         if attempt:
             log(f"  {name}: {problem}; trying again ...")
             time.sleep(min(30, 5 * attempt))
+        # (before the request: a server does not wait while an earlier run's part is read)
+        digest.catch_up(part, have)
         req = urllib.request.Request(url, headers={"User-Agent": "spellcast3d-installer"})
         if have:
             req.add_header("Range", f"bytes={have}-")
@@ -1216,10 +1252,12 @@ def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> bool:
             with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT) as resp:
                 if have and resp.status != 206:      # the server ignored the range: start again
                     have = 0
+                    digest.reset()
                 resumed = resumed or bool(have)
                 with open(part, "ab" if have else "wb") as f:
                     while chunk := resp.read(1 << 20):
                         f.write(chunk)
+                        digest.add(chunk)           # (after the write: a chunk that failed is read again, catch_up)
         except urllib.error.HTTPError as e:
             problem, last = f"the server answered HTTP {e.code}", e
             if e.code in (401, 403, 404):
@@ -1229,7 +1267,7 @@ def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> bool:
     got = part.stat().st_size if part.exists() else 0
     if got != size:
         raise OSError(f"{name}: {problem or 'the download stopped'} ({got:,} of {size:,} bytes)") from last
-    return resumed
+    return resumed, digest.hexdigest(part)
 
 
 def tree_digest(folder: Path) -> str | None:
