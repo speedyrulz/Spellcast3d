@@ -1297,6 +1297,31 @@ def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         yield app, client, adapters
 
 
+def test_a_file_tidied_away_between_its_check_and_its_answer_is_not_found(api: Any,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """GET /files/...: a file the hub tidies away (an older Omni-Texture, a replaced import) in the moment between the
+    path check and the answer is a 404, as any missing file is - not an error with a traceback in hub.log."""
+    app, client, _adapters = api
+    store = app.state.hub.store
+    store.create_project("P")
+    pid = store.add_prop("P", "Crate")["id"]
+    picture = store.prop_dir("P", pid) / "images" / "upload_001.png"
+    picture.parent.mkdir(parents=True)
+    picture.write_bytes(PNG)
+    url = f"/files/P/props/{pid}/images/upload_001.png"
+    assert client.get(url).content == PNG
+    real = store.resolve_file
+
+    def then_gone(project: str, rel: str) -> Path:
+        target = real(project, rel)
+        target.unlink()                     # tidied away right after the check
+        return target
+
+    monkeypatch.setattr(store, "resolve_file", then_gone)
+    answer = client.get(url)
+    assert answer.status_code == 404 and answer.json() == {"detail": "File not found."}
+
+
 def test_the_prompt_library_is_one_file_for_every_project(api: Any, tmp_path: Path) -> None:
     """GET / PUT /api/prompt-library: the whole list, checked; names cut to 10 characters; an unreadable file is set
     aside instead of being overwritten by the next save."""
@@ -1613,8 +1638,20 @@ def test_api_imesh_sessions(api: Any) -> None:
     store.apply_stage_patch("Demo", pid, "retopo", {
         "variants": [{"size": 3, "obj": "retopo/3k/retopo.obj", "stats": {"vertices": 3000}}],
         "method": "imesh", "source": "mesh/mesh.glb", "saved_from": "auto"})
+    # While Instant Meshes writes the mesh, the project is busy: it is not renamed (its folder would move away).
+    busy: list[set[str]] = []
+    save_session = imesh.save_session
+
+    async def watched(*args: Any) -> dict[str, Any]:
+        busy.append(app.state.hub.busy_projects())
+        return await save_session(*args)
+
+    imesh.save_session = watched
     accepted = client.post("/api/imesh/session/s4/save", json={
         "project": "Demo", "prop_id": pid, "settings": {"target_vertices": 99}}).json()["retopo"]
+    imesh.save_session = save_session
+    assert busy == [{"Demo"}] and app.state.hub.busy_projects() == set()
+    assert client.post("/api/imesh/session/s4/save", json={"project": ["Demo"], "prop_id": pid}).status_code == 404
     assert (accepted["obj"], accepted["saved_from"], accepted["method"]) == ("retopo/retopo.obj", "viewer", "imesh")
     assert (accepted["source"], accepted["accepted"], accepted["stale"]) == ("mesh/mesh.glb", True, False)
     assert accepted["stats"] == {"vertices": 1, "faces": 0, "has_uv": False, "warning": "no UVs", "seconds": 0.1}
