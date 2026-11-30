@@ -430,6 +430,65 @@ def test_a_deleted_prop_comes_back_at_its_place(tmp_path: Path) -> None:
     assert (store.project_dir("P") / "deleted" / again / "deleted-prop.json").is_file()
 
 
+def test_a_prop_deleted_while_a_tool_wrote_into_it_still_comes_back(tmp_path: Path) -> None:
+    """A tool still at work on a prop when it was deleted makes its folder again (props/<id>/<stage>/...). Ctrl+Z
+    still brings the prop back: what the tool wrote goes aside into deleted/, under a name no restore takes. While
+    the tool holds a file of it open, the prop cannot come back yet, and says so."""
+    store = ProjectStore(tmp_path / "projects")
+    store.create_project("P")
+    pid = store.add_prop("P", "Crate")["id"]
+    (store.prop_dir("P", pid) / "images").mkdir(parents=True)
+    (store.prop_dir("P", pid) / "images" / "upload_001.png").write_bytes(b"png")
+    deleted = store.project_dir("P") / "deleted"
+
+    def write_late() -> Path:
+        late = store.prop_dir("P", pid) / "retopo" / "retopo.obj"
+        late.parent.mkdir(parents=True)
+        late.write_text("v 0 0 0\n", encoding="utf-8")
+        return late
+
+    name = store.delete_prop("P", pid)
+    late = write_late()
+    assert store.prop_deleted("P", pid)
+    with open(late, "rb"):                              # the tool still writes it
+        with pytest.raises(ProjectError) as e:
+            store.restore_prop("P", name)
+    assert e.value.status_code == 409 and "still finishing" in str(e.value)
+    assert (deleted / name / "deleted-prop.json").is_file() and late.is_file()     # nothing moved, nothing lost
+
+    back = store.restore_prop("P", name)
+    assert back["id"] == pid and not store.prop_deleted("P", pid)
+    assert (store.prop_dir("P", pid) / "images" / "upload_001.png").read_bytes() == b"png"
+    assert not (store.prop_dir("P", pid) / "retopo").exists()
+    (aside,) = deleted.iterdir()
+    assert aside.name.startswith(f"{pid}_") and aside.name.endswith("-orphan")
+    assert (aside / "retopo" / "retopo.obj").is_file()
+    with pytest.raises(ProjectError) as e:              # no prop of its own: never restored as one
+        store.restore_prop("P", aside.name)
+    assert e.value.status_code == 404
+
+    # The job's tidy and a restore hold the same lock, so one comes after the other. A prop back first keeps its
+    # folder whole:
+    name = store.delete_prop("P", pid)
+    store.restore_prop("P", name)
+    assert store.tidy_deleted_props("P", [pid]) == []
+    assert (store.prop_dir("P", pid) / "images" / "upload_001.png").is_file()
+    # ...and the tidy first sets the orphan aside, after which the prop comes back as it was deleted.
+    name = store.delete_prop("P", pid)
+    write_late()
+    assert store.tidy_deleted_props("P", [pid, pid]) == [pid] and not store.prop_dir("P", pid).exists()
+    assert store.tidy_deleted_props("P", [pid]) == []                   # nothing left to set aside
+    store.restore_prop("P", name)
+    assert sorted(p.name for p in store.prop_dir("P", pid).iterdir()) == ["images"]
+    assert len([e for e in deleted.iterdir() if e.name.endswith("-orphan")]) == 2
+
+    # A folder of no prop that was ever deleted is nobody's to move; a prop of the project is left alone.
+    stray = store.prop_dir("P", "p_abcdef")
+    stray.mkdir()
+    assert store.tidy_deleted_props("P", ["p_abcdef", pid, "../P"]) == [] and stray.is_dir()
+    assert not store.prop_deleted("Nowhere", pid)          # an unreadable project tells nothing
+
+
 def test_images_and_references(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = ProjectStore(tmp_path / "projects")
     store.create_project("P")
@@ -1072,6 +1131,46 @@ def test_job_cancel(tmp_path: Path) -> None:
             await queue.close()
 
     asyncio.run(main())
+
+
+def test_a_prop_deleted_during_its_job_ends_cancelled_and_can_come_back(tmp_path: Path) -> None:
+    """A prop-by-prop job: the artist deletes the prop on the tool (which still writes its result, making the
+    prop's folder again) and one waiting for its turn. Both end cancelled, not failed - the job is done; what the
+    tool wrote is set aside when the job ends, and Ctrl+Z brings each prop back as it was deleted."""
+    store, ids = _project_with_props(tmp_path, 3)
+    working, waiting, last = ids
+    store.patch_prop("Demo", working, {"images": {"settings": {"mode": "slow"}}})
+    (store.prop_dir("Demo", working) / "images").mkdir(parents=True, exist_ok=True)
+    (store.prop_dir("Demo", working) / "images" / "upload_001.png").write_bytes(PNG)
+
+    async def main() -> None:
+        forge = FakeAdapter("forge", "images", True, tmp_path)
+        async with manager(tmp_path, {"forge": forge}) as pm:
+            queue = JobQueue(pm, store, pm.settings, {"forge": forge}, pm.client)
+            queue.start()
+            job = await queue.submit("images", "Demo", ids)
+            deadline = time.monotonic() + 30
+            while queue.get(job["id"])["props"][working]["state"] != "working" and time.monotonic() < deadline:
+                await asyncio.sleep(0.05)
+            names = [await asyncio.to_thread(store.delete_prop, "Demo", prop_id) for prop_id in (working, waiting)]
+            final = await _wait_job(queue, job["id"])
+            assert final["status"] == "done" and final["errors"] == {}, final
+            assert final["progress"]["message"] == "Done."
+            assert _states(final) == ["cancelled", "cancelled", "done"]
+            assert [call[0] for call in forge.calls] == [working, last]     # the waiting one never went to the tool
+            await queue.close()
+            return names
+
+    names = asyncio.run(main())
+    deleted = store.project_dir("Demo") / "deleted"
+    assert not store.prop_dir("Demo", working).exists()                     # set aside when the job ended
+    (aside,) = [e for e in deleted.iterdir() if e.name.endswith("-orphan")]
+    assert aside.name.startswith(f"{working}_") and (aside / "images" / "out.txt").is_file()
+    for name in reversed(names):                        # the newest first, as Ctrl+Z does
+        store.restore_prop("Demo", name)
+    assert [p["id"] for p in store.get_project("Demo")["props"]] == ids
+    assert sorted(p.name for p in (store.prop_dir("Demo", working) / "images").iterdir()) == ["upload_001.png"]
+    assert store.get_prop("Demo", last)["images"]["result"] == "images/out.txt"
 
 
 def test_job_when_the_tool_dies_mid_batch(tmp_path: Path) -> None:
