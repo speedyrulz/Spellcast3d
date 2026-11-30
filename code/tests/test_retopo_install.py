@@ -444,9 +444,11 @@ def test_hf_cache_sources_prefer_the_pinned_snapshot(tmp_path: Path, monkeypatch
 
 
 class _RangeHandler(http.server.BaseHTTPRequestHandler):
-    """Serves `files` with HTTP Range support; `cut` = bytes after which the first answer of a path stops."""
+    """Serves `files` with HTTP Range support; `cut` = bytes after which the first answer of a path stops;
+    `no_range` = paths whose answers ignore a Range header (the whole file, 200), as some servers do."""
     files: dict[str, bytes] = {}
     cut: dict[str, int] = {}
+    no_range: set[str] = set()
     served: list[tuple[str, str | None]] = []
 
     def log_message(self, *args: Any) -> None:
@@ -458,7 +460,8 @@ class _RangeHandler(http.server.BaseHTTPRequestHandler):
         if data is None:
             self.send_error(404)
             return
-        start = int(self.headers["Range"].split("=")[1].rstrip("-")) if self.headers.get("Range") else 0
+        ranged = self.headers.get("Range") and self.path not in self.no_range
+        start = int(self.headers["Range"].split("=")[1].rstrip("-")) if ranged else 0
         body = data[start:]
         self.send_response(206 if start else 200)
         self.send_header("Content-Length", str(len(body)))
@@ -472,7 +475,7 @@ class _RangeHandler(http.server.BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server() -> Iterator[str]:
-    _RangeHandler.files, _RangeHandler.cut, _RangeHandler.served = {}, {}, []
+    _RangeHandler.files, _RangeHandler.cut, _RangeHandler.served, _RangeHandler.no_range = {}, {}, [], set()
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -526,6 +529,59 @@ def test_a_continued_download_that_is_not_intact_starts_again(server: str, tmp_p
     with pytest.raises(models.ChecksumError):
         models.download_file(f"{server}/other.bin", tmp_path / "other.bin", 10, _sha(b"y" * 10), lines.append)
     assert [s for s in _RangeHandler.served if s[0] == "/other.bin"] == [("/other.bin", None)]
+
+
+def test_a_download_is_checked_as_it_arrives_and_not_read_again(server: str, tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """download_file works out the SHA-256 as the bytes are written (models._PartHash): a finished download is not
+    read from the disk once more to be checked. Only what was there before - an earlier run's part - is read, once,
+    before the request; a server that ignores the range sends the whole file, and only that counts."""
+    monkeypatch.setattr(models.time, "sleep", lambda s: None)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    reads: list[int] = []           # the size of each file read to be hashed
+    real = hashlib.file_digest
+
+    def counted(f: Any, digest: Any) -> Any:
+        reads.append(os.fstat(f.fileno()).st_size)
+        return real(f, digest)
+
+    monkeypatch.setattr(models.hashlib, "file_digest", counted)
+    data = bytes(range(256)) * 400
+    lines: list[str] = []
+
+    # A new download, broken off once: no file is read.
+    _RangeHandler.files["/new.bin"] = data
+    _RangeHandler.cut["/new.bin"] = 5000
+    models.download_file(f"{server}/new.bin", tmp_path / "new.bin", len(data), _sha(data), lines.append)
+    assert (tmp_path / "new.bin").read_bytes() == data and reads == []
+    assert _RangeHandler.served == [("/new.bin", None), ("/new.bin", "bytes=5000-")]
+    assert models.is_recorded(tmp_path / "new.bin", _sha(data))
+
+    # An earlier run's part: read once, before the request, then continued.
+    _RangeHandler.files["/resumed.bin"] = data
+    (tmp_path / "resumed.bin.part").write_bytes(data[:1000])
+    models.download_file(f"{server}/resumed.bin", tmp_path / "resumed.bin", len(data), _sha(data), lines.append)
+    assert (tmp_path / "resumed.bin").read_bytes() == data and reads == [1000]
+
+    # A server that ignores the range: the whole file comes again, and the part read before is no part of it.
+    reads.clear()
+    _RangeHandler.files["/whole.bin"] = data
+    _RangeHandler.no_range.add("/whole.bin")
+    (tmp_path / "whole.bin.part").write_bytes(b"\0" * 1000)             # not even the right bytes
+    models.download_file(f"{server}/whole.bin", tmp_path / "whole.bin", len(data), _sha(data), lines.append)
+    assert (tmp_path / "whole.bin").read_bytes() == data and reads == [1000]
+    assert [s for s in _RangeHandler.served if s[0] == "/whole.bin"] == [("/whole.bin", "bytes=1000-")]
+
+    # A part that holds more than was fed (a write that failed after its bytes reached the disk) is read again.
+    part = tmp_path / "x.part"
+    digest = models._PartHash()
+    part.write_bytes(b"abc")
+    digest.add(b"abc")
+    with open(part, "ab") as f:
+        f.write(b"def")
+    assert digest.hexdigest(part) == _sha(b"abcdef") and digest.size == 6
+    digest.catch_up(part, 0)
+    assert digest.size == 0 and digest.sha.hexdigest() == _sha(b"")
 
 
 def test_a_checked_model_stays_checked_when_the_install_is_reached_by_another_path(tmp_path: Path,
