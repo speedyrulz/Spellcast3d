@@ -917,6 +917,11 @@ PROP_ID_RE = re.compile(r"^p_[0-9a-f]{6}$")
 # place in the list, which restore_prop puts back.
 _DELETED_RE = re.compile(r"^(p_[0-9a-f]{6})_\d{8}-\d{6}(?:-\d+)?$")
 DELETED_RECORD = "deleted-prop.json"
+# What a tool wrote for a prop after it was deleted (its folder made again in props/), set aside in deleted/ beside the
+# prop's own folder, under <prop id>_<time>-orphan: a name restore_prop never takes (_DELETED_RE).
+ORPHAN_SUFFIX = "-orphan"
+STILL_FINISHING = ("Spellcast3D is still finishing a job on this prop, so it cannot come back yet. Try again in a "
+                   "moment.")
 # \w is Unicode-aware, so accented and non-Latin letters survive.
 _UNSAFE_CHARS = re.compile(r"[^\w \-.()\[\],+!']")
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
@@ -1676,8 +1681,11 @@ class ProjectStore:
             if not isinstance(prop, dict) or prop.get("id") != prop_id:
                 raise ProjectError("That deleted prop cannot be brought back: its folder in \"deleted\" has "
                                    "changed.", 404)
-            if any(p["id"] == prop_id for p in data["props"]) or dst.exists():
+            if any(p["id"] == prop_id for p in data["props"]):
                 raise ProjectError("That prop is back already.", 409)
+            # A tool still at work on the prop when it was deleted made its folder again: that goes aside first.
+            if dst.exists() and not self._set_aside_orphan(project, prop_id):
+                raise ProjectError(STILL_FINISHING, 409)
             record_file.unlink()
             try:
                 if any(folder.iterdir()):
@@ -1690,6 +1698,67 @@ class ProjectStore:
                                    f"of its files open, then try again.", 409) from e
             data["props"].insert(min(max(index, 0), len(data["props"])), prop)
             return copy.deepcopy(prop)
+
+    def prop_deleted(self, project: str, prop_id: str) -> bool:
+        """Whether the prop is no longer one of the project's (the artist deleted it while a job worked on it). False
+        while it is, and when the project cannot be read (renamed, say: nothing is known of the prop then)."""
+        with self._lock:
+            try:
+                data = self._read(project)
+            except ProjectError:
+                return False
+            return all(p["id"] != prop_id for p in data["props"])
+
+    def tidy_deleted_props(self, project: str, prop_ids: Iterable[str]) -> list[str]:
+        """What a job's tool wrote for props deleted while it worked on them: their folders, made again in props/, go
+        aside into deleted/ (_set_aside_orphan), so that the props can come back (restore_prop) and nothing is left
+        that no prop owns -> the ids of those set aside. Props that are the project's, or were never deleted
+        (delete_prop), are left alone; so is a folder a tool still holds a file of (restore_prop moves it then)."""
+        with self._lock:
+            try:
+                data = self._read(project)
+            except ProjectError:
+                return []
+            listed = {p["id"] for p in data["props"]}
+            moved = []
+            for prop_id in dict.fromkeys(prop_ids):
+                if prop_id in listed or not PROP_ID_RE.match(prop_id) or not self.prop_dir(project, prop_id).exists():
+                    continue
+                if self._set_aside_orphan(project, prop_id):
+                    moved.append(prop_id)
+            return moved
+
+    def _set_aside_orphan(self, project: str, prop_id: str) -> bool:
+        """Move props/<prop_id>/ - made again by a tool for a prop deleted while it wrote into it - into deleted/,
+        beside the prop's own folder, as <prop id>_<time>-orphan (ORPHAN_SUFFIX: never restored, never mistaken for
+        the prop). Moved, not removed: on Windows a file a tool still holds open would leave half a folder behind.
+        Only for a prop delete_prop moved into deleted/; the caller holds the lock and has checked that the prop is
+        not the project's (restore_prop puts it back in the same lock, so the two never meet halfway). -> whether
+        the folder is out of the way (False: it stays, a file in it still open, or the prop was never deleted)."""
+        folder = self.prop_dir(project, prop_id)
+        if not folder.exists():
+            return True
+        deleted = self.project_dir(project) / "deleted"
+        try:
+            was_deleted = any((m := _DELETED_RE.match(entry.name)) and m.group(1) == prop_id
+                              for entry in deleted.iterdir())
+        except OSError:
+            was_deleted = False
+        if not was_deleted:
+            return False
+        name = f"{prop_id}_{datetime.datetime.now():%Y%m%d-%H%M%S}"
+        dst = deleted / f"{name}{ORPHAN_SUFFIX}"
+        for n in itertools.count(1):
+            if not dst.exists():
+                break
+            dst = deleted / f"{name}-{n}{ORPHAN_SUFFIX}"
+        try:
+            os.rename(folder, dst)
+        except OSError as e:
+            log.info("Could not set aside what a tool wrote for the deleted prop %s yet (%s)", prop_id, e)
+            return False
+        log.info("Set aside what a tool wrote for the deleted prop %s: %s", prop_id, dst)
+        return True
 
     def add_image(self, project: str, prop_id: str, data: bytes, file_name: str | None = None) -> dict[str, Any]:
         """Store an uploaded image as a new candidate and select it. A draft becomes a prop (named after its

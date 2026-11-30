@@ -20,6 +20,11 @@ failed, cancelled, with a fraction and a message): a batch job from what the ada
 from their counters (Job.prop_states). The page reads that, never the counters. See ARCHITECTURE.md
 "Hub HTTP API".
 
+A prop the artist deletes while its job runs ends cancelled, not failed. What a prop-by-prop tool still wrote for it
+(its folder made again in props/) is set aside into the project's deleted/ when the job ends, so Ctrl+Z can bring the
+prop back as it was deleted (ProjectStore.tidy_deleted_props, restore_prop). A batch's adapter does the same for its
+own props (adapters/pixal3d.py).
+
 A job whose tool is still being installed in the background waits in the queue (its message says so);
 later jobs for other tools run meanwhile, unless they share a prop with a waiting job (a prop's jobs
 always run in the order they were submitted: its retopo needs its mesh first). A LATO.2 or TriFlow job
@@ -531,11 +536,15 @@ class JobQueue:
             self.procman.set_busy(tool_id, False)
             if over is not None:
                 over()
+        if not batch:   # (a batch's adapter tidies its own: adapters/pixal3d.py)
+            await self._tidy_deleted(job)
         if after:       # the pass may have had the card to itself: the tool starts again for what the artist does next
             self.procman.start_early(tool_id, wish={"stage": job.stage})
         if job.cancel_requested:
             total = len(job.prop_ids)
+            # (a prop deleted meanwhile ended cancelled without being cut short: it is no finished one either)
             finished = (sum(1 for entry in job.props.values() if entry["state"] == base.PROP_DONE) if job.props
+                        else sum(1 for state in job.ended.values() if state != base.PROP_CANCELLED) if job.ended
                         else job.done - job.cut_short)
             self._finish(job, CANCELLED, "Cancelled." if total == 1 else
                          f"Cancelled after {finished} of {total} props. What was already finished is kept.")
@@ -1001,14 +1010,34 @@ class JobQueue:
             if job.current_prop == prop_id:
                 job.preview = None  # done, failed or cancelled: the prop's preview picture goes with it
             job.behind.pop(prop_id, None)
-        cut = job.cancel_requested and not finished
+        # The artist deleted the prop while it was worked on, or before its turn: whatever went wrong with it then
+        # (its folder gone, its result with no prop to go to) is nobody's concern - it ends cancelled, as one
+        # deleted while a batch makes it does (adapters/pixal3d.py). What the tool wrote for it is set aside when
+        # the job ends (_tidy_deleted). Told by the project itself, never by the kind of error.
+        gone = prop_id in job.errors and await asyncio.to_thread(self.store.prop_deleted, job.project, prop_id)
+        if gone:
+            del job.errors[prop_id]
+            log.info("Job %s: prop %s was deleted while it was worked on: it is cancelled", job.id, prop_id)
+        cut = job.cancel_requested and not finished and not gone
         if cut:
             job.cut_short += 1
-        job.ended[prop_id] = (base.PROP_CANCELLED if cut else
+        job.ended[prop_id] = (base.PROP_CANCELLED if cut or gone else
                               base.PROP_FAILED if prop_id in job.errors else base.PROP_DONE)
         job.done += 1
         job.fraction = max(job.fraction, job.made() / total) if job.current_prop != prop_id else job.made() / total
         return restart
+
+    async def _tidy_deleted(self, job: Job) -> None:
+        """What the job's tool wrote for props the artist deleted meanwhile (their folders made again in props/) goes
+        aside into deleted/ (ProjectStore.tidy_deleted_props): the props can come back, and no folder is left that no
+        prop owns. Never fails the job."""
+        try:
+            moved = await asyncio.to_thread(self.store.tidy_deleted_props, job.project, job.prop_ids)
+        except Exception:
+            log.exception("Job %s: could not tidy what it wrote for deleted props", job.id)
+            return
+        if moved:
+            log.info("Job %s: set aside what it wrote for %d deleted prop(s)", job.id, len(moved))
 
     async def _unwrap(self, job: Job, src: Path, dst: Path, uv_leniency: float,
                       prop_id: str | None = None) -> dict[str, Any]:
