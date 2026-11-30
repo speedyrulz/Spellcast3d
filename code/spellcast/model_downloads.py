@@ -62,7 +62,7 @@ from . import paths
 from .install import models
 from .installer_bg import INSTALL_LOCK, BackgroundInstall, lock_held
 from .multiview import pump_output
-from .procman import ToolError, hub_has_console, kill_tree, spawn_flags, spawn_in_job
+from .procman import ToolError, end_tree, hub_has_console, kill_tree, spawn_flags, spawn_in_job
 
 log = logging.getLogger(__name__)
 
@@ -203,8 +203,7 @@ class BackgroundDownload:
         proc = self.proc
         if proc is not None and proc.poll() is None:
             log.info("Stopping the download of %s; it continues when it is started again.", self.spec.says())
-            await asyncio.to_thread(kill_tree, proc.pid)
-            await asyncio.to_thread(proc.wait, 10)
+            await end_tree(proc)
 
     async def _run(self) -> None:
         self.waiting = self._installer_busy()

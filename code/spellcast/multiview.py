@@ -36,7 +36,7 @@ from typing import IO, Any, Callable
 from . import gpu, paths
 from .install import models
 from .installer_bg import INSTALL_LOCK, BackgroundInstall, lock_held
-from .procman import ToolError, hub_has_console, kill_tree, spawn_flags, spawn_in_job
+from .procman import ToolError, end_tree, hub_has_console, spawn_flags, spawn_in_job
 
 log = logging.getLogger(__name__)
 
@@ -185,8 +185,7 @@ class BackgroundDownload:
                             (self.copier, "Stopping the making of the multi-view models' faster-loading copies.")):
             if proc is not None and proc.poll() is None:
                 log.info(words)
-                await asyncio.to_thread(kill_tree, proc.pid)
-                await asyncio.to_thread(proc.wait, 10)
+                await end_tree(proc)
 
     async def _run(self) -> None:
         while self._installer_busy():

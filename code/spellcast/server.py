@@ -630,18 +630,23 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             yield
         finally:
             log.info("Shutting down: stopping all tools…")
-            await hub.jobs.close()
-            await hub.procman.stop_all()
             from .adapters import omnitexture
-            await asyncio.to_thread(omnitexture.close_fades)         # the edge fade's kept worker
-            if hub.install is not None:
-                await hub.install.close()
-            if hub.multiview_download is not None:
-                await hub.multiview_download.close()
-            for download in (hub.qwen_full_download, hub.flux3_download, hub.hi3d_download):
-                if download is not None:
-                    await download.close()
-            await hub.client.aclose()
+            # Each step on its own: one that goes wrong is logged, and the ones after it still run.
+            steps: list[tuple[str, Callable[[], Any]]] = [
+                ("the jobs", hub.jobs.close),
+                ("the tools", hub.procman.stop_all),
+                ("the edge fade's worker", lambda: asyncio.to_thread(omnitexture.close_fades)),
+                *[(what, download.close) for what, download in (
+                    ("the installation", hub.install), ("the multi-view models' download", hub.multiview_download),
+                    ("the full Qwen-Image's download", hub.qwen_full_download),
+                    ("FLUX.3 Klein's download", hub.flux3_download), ("Hi3D's download", hub.hi3d_download))
+                  if download is not None],
+                ("the connections to the tools", hub.client.aclose)]
+            for what, step in steps:
+                try:
+                    await step()
+                except Exception:
+                    log.exception("Shutting down: could not stop %s", what)
 
     app = FastAPI(title="Spellcast3D", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.hub = hub
@@ -705,8 +710,13 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         target = hub.store.resolve_file(project, file_path)
         media = MEDIA_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] \
             or "application/octet-stream"
-        response = FileResponse(target, media_type=media, stat_result=target.stat(),
-                                headers={"Cache-Control": "no-cache"})
+        try:
+            stat = target.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            # Tidied away since resolve_file looked (an older Omni-Texture, a replaced import, an export cache made
+            # again): missing like any other file, not an error of the hub's.
+            raise ProjectError("File not found.", 404) from None
+        response = FileResponse(target, media_type=media, stat_result=stat, headers={"Cache-Control": "no-cache"})
         etag = response.headers.get("etag")
         if etag and request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
@@ -1486,30 +1496,33 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         session reports them, become the prop's retopo settings -> the prop. Other body keys are ignored."""
         project, prop_id = body.get("project"), body.get("prop_id")
         adapter = hub.adapter(paths.IMESH)
-        prop = await asyncio.to_thread(hub.store.get_prop, project, prop_id)
-        if prop["retopo"].get("session_id") != session_id:
-            raise ProjectError("This viewer does not belong to this prop any more. "
-                               "Select the prop in the Retopo stage again, then accept.", 409)
-        tp = hub.running(paths.IMESH, f"{adapter.display_name} is not running, so the viewer's result cannot be "
-                                      f"saved. Select the prop in the Retopo stage again to start it.")
-        dst = hub.store.prop_dir(project, prop_id) / "retopo" / "retopo.obj"
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            result = await adapter.save_session(hub.client, tp.base_url, session_id, dst)  # type: ignore[attr-defined]
-        except StageError as e:
-            raise ToolError(str(e), 502) from e
-        except httpx.HTTPError as e:
-            raise ToolError(f"Could not save from {adapter.display_name} ({type(e).__name__}). "
-                            f"Try again in a moment.", 502) from e
-        source = prop["retopo"].get("session_source") or prop["mesh"].get("glb")
-        # Same stats keys as a job's clean mesh, so the page shows e.g. a "saved without UVs" warning.
-        stats = {k: result[k] for k in ("vertices", "faces", "has_uv", "seconds", "warning") if k in result}
-        size = retopo_size_of(stats.get("vertices"))
-        patch: dict[str, Any] = {"variants": [{"size": size, "obj": "retopo/retopo.obj", "stats": stats}],
-                                 "picked": size, "method": paths.IMESH, "source": source, "saved_from": "viewer"}
-        if result.get("settings"):
-            patch["settings"] = {**prop["retopo"]["settings"], **result["settings"]}
-        return await asyncio.to_thread(hub.store.apply_stage_patch, project, prop_id, "retopo", patch)
+        await asyncio.to_thread(hub.store.project_dir, project)        # 404 first (and a project's name, to mark)
+        with hub.importing_into(project):       # the project is not renamed while Instant Meshes writes into it
+            prop = await asyncio.to_thread(hub.store.get_prop, project, prop_id)
+            if prop["retopo"].get("session_id") != session_id:
+                raise ProjectError("This viewer does not belong to this prop any more. "
+                                   "Select the prop in the Retopo stage again, then accept.", 409)
+            tp = hub.running(paths.IMESH, f"{adapter.display_name} is not running, so the viewer's result cannot be "
+                                          f"saved. Select the prop in the Retopo stage again to start it.")
+            dst = hub.store.prop_dir(project, prop_id) / "retopo" / "retopo.obj"
+            await asyncio.to_thread(dst.parent.mkdir, parents=True, exist_ok=True)
+            try:
+                result = await adapter.save_session(  # type: ignore[attr-defined]
+                    hub.client, tp.base_url, session_id, dst)
+            except StageError as e:
+                raise ToolError(str(e), 502) from e
+            except httpx.HTTPError as e:
+                raise ToolError(f"Could not save from {adapter.display_name} ({type(e).__name__}). "
+                                f"Try again in a moment.", 502) from e
+            source = prop["retopo"].get("session_source") or prop["mesh"].get("glb")
+            # Same stats keys as a job's clean mesh, so the page shows e.g. a "saved without UVs" warning.
+            stats = {k: result[k] for k in ("vertices", "faces", "has_uv", "seconds", "warning") if k in result}
+            size = retopo_size_of(stats.get("vertices"))
+            patch: dict[str, Any] = {"variants": [{"size": size, "obj": "retopo/retopo.obj", "stats": stats}],
+                                     "picked": size, "method": paths.IMESH, "source": source, "saved_from": "viewer"}
+            if result.get("settings"):
+                patch["settings"] = {**prop["retopo"]["settings"], **result["settings"]}
+            return await asyncio.to_thread(hub.store.apply_stage_patch, project, prop_id, "retopo", patch)
 
     @app.post("/api/projects/{project}/props/{prop_id}/retopo/pick")
     async def pick_retopo(project: str, prop_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:

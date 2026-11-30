@@ -26,7 +26,7 @@ from typing import IO, Any, Callable
 
 from . import locks, paths
 from .install import models
-from .procman import ToolError, hub_has_console, kill_tree, spawn_flags, spawn_in_job
+from .procman import ToolError, end_tree, hub_has_console, spawn_flags, spawn_in_job
 
 log = logging.getLogger(__name__)
 
@@ -218,8 +218,7 @@ class BackgroundInstall:
         proc = self.proc
         if proc is not None and proc.poll() is None:
             log.info("Stopping the installation; it continues when Spellcast3D starts again.")
-            await asyncio.to_thread(kill_tree, proc.pid)
-            await asyncio.to_thread(proc.wait, 10)
+            await end_tree(proc)
 
     async def _run(self) -> None:
         while lock_held(self.lock_file):

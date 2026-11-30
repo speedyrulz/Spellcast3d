@@ -290,6 +290,21 @@ def kill_tree(pid: int) -> None:
                    capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+async def end_tree(proc: subprocess.Popen[bytes], timeout: float = 10.0) -> bool:
+    """Kill a process and everything it started (kill_tree), then wait up to `timeout` seconds for it to end ->
+    whether it did. Never raises: a process that outlives the wait is only logged, so that whoever stops it (the
+    hub's shutdown, say) goes on with the rest; the hub's Job Object, or the kernel on Linux, ends it with the hub."""
+    try:
+        await asyncio.to_thread(kill_tree, proc.pid)
+        await asyncio.to_thread(proc.wait, timeout)
+        return True
+    except subprocess.TimeoutExpired:
+        log.warning("Process %s did not end within %g s of being killed; it ends with Spellcast3D.", proc.pid, timeout)
+    except OSError as e:
+        log.warning("Could not end process %s (%s); it ends with Spellcast3D.", proc.pid, e)
+    return False
+
+
 def port_is_free(port: int) -> bool:
     # Both binds are needed on Windows: a 127.0.0.1 bind succeeds even while 0.0.0.0:port is listening.
     for host in ("127.0.0.1", "0.0.0.0"):

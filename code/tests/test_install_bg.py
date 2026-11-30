@@ -13,6 +13,7 @@ import contextlib
 import json
 import msvcrt
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -491,3 +492,65 @@ def test_the_ready_banner_waits_for_a_quiet_console(tmp_path: Path) -> None:
         assert installer_bg.console_quiet_for() < 0.1
 
     asyncio.run(main())
+
+
+def test_an_installer_that_outlives_its_kill_does_not_stop_the_shutdown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                        caplog: pytest.LogCaptureFixture) -> None:
+    """BackgroundInstall.close (and the downloads', procman.end_tree): an installer still there 10 s after its tree
+    was killed is logged, not raised, so the hub's shutdown goes on (the Job Object ends it with the hub)."""
+    from spellcast import procman
+
+    class Lingering:
+        pid = 4242
+
+        def poll(self) -> None:
+            return None
+
+        def wait(self, timeout: float | None = None) -> int:
+            raise subprocess.TimeoutExpired("install.py", timeout or 0)
+
+    killed: list[int] = []
+    monkeypatch.setattr(procman, "kill_tree", killed.append)
+    bg = BackgroundInstall(["x"], cwd=tmp_path, progress_file=tmp_path / "p.json", lock_file=tmp_path / "l")
+    bg.proc = Lingering()                                       # type: ignore[assignment]
+    asyncio.run(bg.close())
+    assert killed == [4242] and "did not end within 10 s" in caplog.text
+
+    def gone(pid: int) -> None:
+        raise FileNotFoundError("taskkill.exe")
+
+    monkeypatch.setattr(procman, "kill_tree", gone)
+    assert asyncio.run(procman.end_tree(Lingering())) is False     # type: ignore[arg-type]
+    assert "Could not end process 4242" in caplog.text
+
+
+class _Closing:
+    """A download whose stop goes wrong (`fails`), or one whose stop is only noted."""
+
+    def __init__(self, fails: bool) -> None:
+        self.fails, self.closed = fails, False
+
+    async def close(self) -> None:
+        self.closed = True
+        if self.fails:
+            raise RuntimeError("stuck")
+
+
+def test_a_shutdown_step_that_goes_wrong_leaves_the_others_to_run(tmp_path: Path,
+                                                                  caplog: pytest.LogCaptureFixture) -> None:
+    """The hub's shutdown (server.create_app's lifespan): every step runs, whatever the one before it did; the one
+    that went wrong is in hub.log."""
+    static = tmp_path / "static"
+    static.mkdir()
+    (static / "index.html").write_text("<h1>Spellcast3D</h1>", encoding="utf-8")
+    _, adapters = adapters_with_state(tmp_path, {"forge": "installed", "imesh": "installed"})
+    stuck, after = _Closing(True), _Closing(False)
+    app = create_app(adapters, settings=make_settings(tmp_path), store=ProjectStore(tmp_path / "projects"),
+                     static_dir=static, logs_dir=tmp_path / "logs", qwen_full_download=stuck,  # type: ignore[arg-type]
+                     flux3_download=after,                                                   # type: ignore[arg-type]
+                     gpu_probe=lambda: GpuInfo(0, "Fake RTX 3060", 8.6, 12288, 3000, "580.10"))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get("/api/settings").status_code == 200
+    hub = app.state.hub
+    assert stuck.closed and after.closed and hub.client.is_closed
+    assert "could not stop the full Qwen-Image's download" in caplog.text and "stuck" in caplog.text
