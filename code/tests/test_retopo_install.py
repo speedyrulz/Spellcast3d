@@ -29,7 +29,7 @@ import pytest
 
 from spellcast import gpu, paths
 from spellcast.gpu import GpuInfo
-from spellcast.install import components, models, preflight, state, submodules, venvs
+from spellcast.install import components, models, preflight, state, submodules, venvs, wheels
 from spellcast.install import main as install_main
 from spellcast.install.main import Pending
 from spellcast.install.runner import Ctx, InstallError, Output
@@ -318,8 +318,13 @@ def test_an_incomplete_copy_is_named(install_dir: Path, tmp_path: Path, monkeypa
 
 
 def test_the_repo_has_the_files_the_retopology_tools_install_from() -> None:
+    # (not those Pixal3D's own installer downloads into code/pixal3d/whl: no checkout has them before it ran)
+    downloaded = {wheels.WINDOWS_FILES[name] for name in wheels.PIXAL3D_DOWNLOADS}
+    assert downloaded <= {wheel for c in (_lato2(), _triflow()) for wheel in c.wheels}
     for c in (_lato2(), _triflow()):
         for wheel in c.wheels:
+            if wheel in downloaded:
+                continue
             if wheel.parent == paths.WHL or (paths.PIXAL3D_DIR / "install.py").is_file():
                 assert wheel.is_file(), wheel
     for name in ("torchsparse", "pyfqmr_triflow"):
