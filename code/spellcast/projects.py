@@ -34,6 +34,7 @@ import json
 import logging
 import math
 import os
+import pickle
 import re
 import secrets
 import shutil
@@ -42,6 +43,7 @@ import threading
 import time
 import unicodedata
 import zipfile
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -66,6 +68,13 @@ THUMB_STAGES = STAGE_IDS
 _THUMB_SOURCE: dict[str, str] = {"images": "chosen", "mesh": "glb", "omnitexture": "glb", "retopo": "obj",
                                  "projection": "glb"}
 _STATE_FILE = ".state.json"     # {"last_opened": project id}
+PROJECT_FILE = "project.json"
+# The version of project.json before its last change, kept by every save (written to the disk before its name changes:
+# paths.write_text_atomic durable). A project file that cannot be read - a power cut or a crash of the PC while it was
+# saved, an editor that left it half written - falls back on it, and the file it replaces is kept as PROJECT_BROKEN.
+PROJECT_BACKUP = "project.json.bak"
+PROJECT_BROKEN = "project.json.broken"
+READ_CACHE_PROJECTS = 8     # projects whose data _read keeps, the ones read last
 _TRASH = ".trash"               # empty untitled projects are moved here, never erased
 _TEMP = "temp"                  # projects/<project>/temp/: the tools' scratch space (ProjectStore.work_dir)
 # Words that end a prop name taken from a prompt ("wooden barrel with iron bands" -> "Wooden barrel"), and
@@ -1366,6 +1375,9 @@ class ProjectStore:
         self.root = root
         self.exports = exports if exports is not None else root.parent / paths.EXPORTS.name
         self._lock = threading.RLock()
+        # project -> (the bytes of its project.json, the data _normalize made of them), the READ_CACHE_PROJECTS read
+        # last: a file read again whose bytes are the same is not parsed and normalized again (_read)
+        self._cache: OrderedDict[str, tuple[bytes, dict[str, Any]]] = OrderedDict()
         # () -> the retopology method a new prop starts with. The hub answers with the one the artist picked last
         # (its settings' retopo.default_method), so the pick holds for every later prop and project.
         self.retopo_default: Callable[[], Any] = lambda: DEFAULT_RETOPO_METHOD
@@ -1373,11 +1385,20 @@ class ProjectStore:
     # ---- projects -----------------------------------------------------------------------
     def list_projects(self) -> list[dict[str, Any]]:
         """[{"id", "name", "untitled", "prop_count" (props, not the draft), "updated"}], most recently
-        changed first."""
+        changed first. A project whose file cannot be read (nor its backup) is listed too, under its folder's name,
+        with "damaged": why - so it does not vanish from the list; opening it says the same."""
+        out: list[dict[str, Any]] = []
         with self._lock:
-            out = [{"id": data["id"], "name": data["name"], "untitled": data["untitled"],
-                    "prop_count": sum(1 for p in data["props"] if not p["draft"]), "updated": data["updated"]}
-                   for data in self._all_projects()]
+            for name in self._project_folders():
+                try:
+                    data = self._read(name)
+                except ProjectError as e:
+                    log.warning("Project %s cannot be opened: %s", name, e)
+                    out.append({"id": name, "name": name, "untitled": False, "prop_count": 0,
+                                "updated": _modified_iso(self.root / name), "damaged": str(e)})
+                    continue
+                out.append({"id": data["id"], "name": data["name"], "untitled": data["untitled"],
+                            "prop_count": sum(1 for p in data["props"] if not p["draft"]), "updated": data["updated"]})
         out.sort(key=lambda p: p["updated"], reverse=True)
         return out
 
@@ -1430,7 +1451,7 @@ class ProjectStore:
         """The project to start with: the one opened last, else the one changed last, else a new untitled
         one. Every other empty untitled project is moved to projects/.trash."""
         with self._lock:
-            known = self.list_projects()
+            known = [p for p in self.list_projects() if not p.get("damaged")]
             last = self._last_opened()
             if any(p["id"] == last for p in known):
                 chosen = last
@@ -1470,6 +1491,7 @@ class ProjectStore:
             self._write(folder, data)
             if self._last_opened() == project:
                 self._set_last_opened(folder)
+            self._cache.pop(project, None)
             renamed = self._read(folder)
             _rename_exports(old_exports, self.export_dir(renamed))
             return renamed
@@ -1483,7 +1505,7 @@ class ProjectStore:
         if not isinstance(project, str) or not project or safe_name(project) != project:
             raise ProjectError("That project name is not valid.", 404)
         d = self.root / project
-        if not (d / "project.json").is_file():
+        if not _a_project(d):
             raise ProjectError(f'There is no project called "{project}". Pick one from the project list.', 404)
         return d
 
@@ -1657,7 +1679,7 @@ class ProjectStore:
                 raise ProjectError(f"Could not remove the prop's folder ({e}). Close any program that "
                                    f"has one of its files open, then try again.", 409) from e
             try:
-                atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index})
+                atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index}, durable=True)
             except OSError as e:
                 log.warning("The deleted prop %s cannot be brought back: %s", prop_id, e)
             return dst.name
@@ -2403,16 +2425,57 @@ class ProjectStore:
 
     # ---- internals ----------------------------------------------------------------------------
     def _read(self, project: str) -> dict[str, Any]:
-        file = self.project_dir(project) / "project.json"
+        """The project's data, normalized; each call gets its own copy. The file is read every time (one small read),
+        but parsed and normalized again only when its bytes changed (_cache). A file that cannot be read falls back
+        on the version before its last change (PROJECT_BACKUP), which takes its place (_recover)."""
+        with self._lock:
+            folder = self.project_dir(project)
+            file = folder / PROJECT_FILE
+            try:
+                raw = file.read_bytes()
+            except FileNotFoundError:
+                raw = None          # a save cut between its two renames: the backup is there (project_dir)
+            except OSError as e:
+                raise ProjectError(f'The project file of "{project}" cannot be read ({e}). Close any program that '
+                                   f"has it open, then try again.", 500) from e
+            cached = self._cache.get(project)
+            if raw is not None and cached is not None and cached[0] == raw:
+                self._cache.move_to_end(project)
+                return _copy(cached[1])
+            try:
+                data = _parse_project(raw)
+            except ValueError as e:
+                data, raw = self._recover(project, folder, str(e))
+            normalized = _normalize(data, project)
+            self._cache[project] = (raw, _copy(normalized))
+            self._cache.move_to_end(project)
+            while len(self._cache) > READ_CACHE_PROJECTS:
+                self._cache.popitem(last=False)
+            return normalized
+
+    def _recover(self, project: str, folder: Path, problem: str) -> tuple[dict[str, Any], bytes]:
+        """project.json cannot be read (`problem`): its backup becomes it, and the file it replaces is kept as
+        PROJECT_BROKEN -> (the backup's data, its bytes). ProjectError when the backup cannot be read either."""
+        file, backup = folder / PROJECT_FILE, folder / PROJECT_BACKUP
         try:
-            data = json.loads(file.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
-            raise ProjectError(f'The project file of "{project}" cannot be read ({e}). '
-                               f"Restore {file} from a backup or create a new project.", 500) from e
-        if not isinstance(data, dict):
-            raise ProjectError(f'The project file of "{project}" is damaged. '
-                               f"Restore {file} from a backup or create a new project.", 500)
-        return _normalize(data, project)
+            raw = backup.read_bytes()
+            data = _parse_project(raw)
+        except (OSError, ValueError):
+            raise ProjectError(f'The project file of "{project}" cannot be read ({problem}), nor the copy Spellcast3D '
+                               f"keeps of it ({backup.name}). Restore {file} from a backup of your own, or create a "
+                               f"new project.", 500) from None
+        log.warning("The project file of %s cannot be read (%s): the version before its last change (%s) takes its "
+                    "place; the unreadable file is kept as %s", project, problem, backup.name, PROJECT_BROKEN)
+        if file.exists():
+            try:
+                os.replace(file, folder / PROJECT_BROKEN)
+            except OSError as e:
+                log.warning("Could not keep the unreadable %s of %s: %s", file.name, project, e)
+        try:
+            paths.write_text_atomic(file, raw.decode("utf-8"), durable=True)     # (no keep: the backup stays)
+        except OSError as e:
+            log.warning("Could not put the backup of %s in place (%s); it is read from %s", project, e, backup.name)
+        return data, raw
 
     @contextmanager
     def _editing(self, project: str) -> Iterator[dict[str, Any]]:
@@ -2428,26 +2491,30 @@ class ProjectStore:
         for prop in data.get("props") or []:
             _drop_stale_thumb(prop)
         data["updated"] = now_iso()
-        atomic_write_json(self.project_dir(project) / "project.json", {k: v for k, v in data.items() if k != "id"})
+        folder = self.project_dir(project)
+        atomic_write_json(folder / PROJECT_FILE, {k: v for k, v in data.items() if k != "id"}, durable=True,
+                          keep=folder / PROJECT_BACKUP)
+
+    def _project_folders(self) -> list[str]:
+        """The names of the folders that hold a project (folders starting with "." hold Spellcast3D's own files)."""
+        if not self.root.is_dir():
+            return []
+        return [d.name for d in self.root.iterdir() if not d.name.startswith(".") and _a_project(d)]
 
     def _all_projects(self) -> Iterator[dict[str, Any]]:
-        """Every readable project (folders starting with "." hold Spellcast3D's own files)."""
-        if not self.root.is_dir():
-            return
-        for d in self.root.iterdir():
-            if d.name.startswith(".") or not (d / "project.json").is_file():
-                continue
+        """Every readable project."""
+        for name in self._project_folders():
             try:
-                yield self._read(d.name)
+                yield self._read(name)
             except ProjectError as e:
-                log.warning("Skipping project %s: %s", d.name, e)
+                log.warning("Skipping project %s: %s", name, e)
 
     def _create(self, folder: str, fields: dict[str, Any]) -> dict[str, Any]:
         d = self.root / folder
         (d / "props").mkdir(parents=True)
         now = now_iso()
-        atomic_write_json(d / "project.json", {**fields, "created": now, "updated": now, "geometry": DEFAULT_GEOMETRY,
-                                               "ui": copy.deepcopy(DEFAULT_UI), "props": []})
+        atomic_write_json(d / PROJECT_FILE, {**fields, "created": now, "updated": now, "geometry": DEFAULT_GEOMETRY,
+                                             "ui": copy.deepcopy(DEFAULT_UI), "props": []}, durable=True)
         return self._read(folder)
 
     def _create_untitled(self) -> dict[str, Any]:
@@ -2547,6 +2614,37 @@ def _remove_if_empty(folder: Path) -> None:
         folder.rmdir()
     except OSError:
         pass        # not empty, or not there
+
+
+def _a_project(folder: Path) -> bool:
+    """Whether the folder holds a project: its project.json, or the backup alone (a save cut between its renames)."""
+    return (folder / PROJECT_FILE).is_file() or (folder / PROJECT_BACKUP).is_file()
+
+
+def _parse_project(raw: bytes | None) -> dict[str, Any]:
+    """A project file's data; ValueError (in the artist's words) when it is missing, not JSON or not an object."""
+    if raw is None:
+        raise ValueError("the file is missing")
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError as e:         # (UnicodeDecodeError and json's errors are ValueErrors)
+        raise ValueError(f"it is not complete or not valid: {e}") from None
+    if not isinstance(data, dict):
+        raise ValueError("it holds no project")
+    return data
+
+
+def _copy(data: dict[str, Any]) -> dict[str, Any]:
+    """A deep copy of JSON data, about five times faster than copy.deepcopy."""
+    return pickle.loads(pickle.dumps(data, pickle.HIGHEST_PROTOCOL))
+
+
+def _modified_iso(folder: Path) -> str:
+    """When a folder last changed, as now_iso writes times ("" when it cannot be told)."""
+    try:
+        return datetime.datetime.fromtimestamp(folder.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+    except OSError:
+        return ""
 
 
 def _rename_folder(src: Path, dst: Path) -> None:

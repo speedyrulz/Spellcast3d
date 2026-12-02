@@ -193,7 +193,8 @@ def _project_with_everything(store: ProjectStore, name: str) -> Path:
     store.delete_prop(name, gone)
     folder = store.project_dir(name)
     (folder / "notes.txt").write_text("mine", encoding="utf-8")
-    assert {p.name for p in folder.iterdir()} == {"project.json", "props", "deleted", "notes.txt"}
+    # (project.json.bak: the version before the last save, which a project file that cannot be read falls back on)
+    assert {p.name for p in folder.iterdir()} == {"project.json", "project.json.bak", "props", "deleted", "notes.txt"}
     return folder
 
 
@@ -258,7 +259,7 @@ def test_leftover_work_folders_are_swept_and_nothing_else_is_touched(tmp_path: P
     assert ProjectStore(tmp_path / "no projects yet").clear_work_dirs() == 0
     for name, folder in folders.items():
         assert _content(folder) == before[name]
-        assert {p.name for p in folder.iterdir()} == {"project.json", "props", "deleted", "notes.txt"}
+        assert {p.name for p in folder.iterdir()} == {"project.json", "project.json.bak", "props", "deleted", "notes.txt"}
 
 
 def test_files_in_temp_are_never_served_and_are_no_content(tmp_path: Path) -> None:

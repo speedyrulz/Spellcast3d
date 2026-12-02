@@ -106,8 +106,10 @@ export function mountHeader(host) {
       { label: 'Open project folder', icon: 'folder', onClick: () => attempt(() => api('POST', '/api/open-folder', { which: 'project', project: projectId() })) },
       ...(others.length ? ['sep', { heading: 'Recent projects' }] : []),
       ...others.map((p) => ({
-        label: p.name, icon: 'cube',
-        hint: [plural(p.prop_count || 0, 'prop'), timeAgo(p.updated)].filter(Boolean).join(' · '),
+        // A project whose file cannot be read: listed all the same, and opening it says why (the hub's message).
+        label: p.name, icon: p.damaged ? 'alert' : 'cube',
+        hint: p.damaged ? 'Cannot be read: click for why'
+          : [plural(p.prop_count || 0, 'prop'), timeAgo(p.updated)].filter(Boolean).join(' · '),
         onClick: () => attempt(() => openProject(p.id)),
       })),
     ], { className: 'project-popup' });

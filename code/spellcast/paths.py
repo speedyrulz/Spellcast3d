@@ -227,27 +227,64 @@ def user_path(value: object) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
-def write_text_atomic(path: Path, text: str) -> None:
+def write_text_atomic(path: Path, text: str, *, durable: bool = False, keep: Path | None = None) -> None:
     """Write via a temp file + os.replace, so a crash never leaves a half-written file.
 
     The temp name is unique per process and thread (the hub writes from several threads), and
     the rename is retried: an antivirus, an indexer, an editor or the hub reading the file at that
     moment can briefly lock the target on Windows. The temp file never stays behind.
+
+    durable: the text is on the disk before it takes the file's name (fsync), so a power cut or a crash of the PC
+    cannot leave the file empty or full of zeros, as the file system may otherwise keep the rename and lose the text.
+    For the artist's own work (projects, settings); not for a file rewritten every second, whose fsync would wait
+    behind the writes of a download. keep: the file as it was moves there first, for a reader to fall back on when
+    the new one cannot be read (best effort: a copy that cannot move is left where it is).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        tmp.write_text(text, encoding="utf-8")
-        for attempt in range(10):
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+            if durable:
+                f.flush()
+                os.fsync(f.fileno())
+        if keep is not None and path.exists():
             try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.1)
+                _replace_retrying(path, keep)
+            except OSError:
+                pass        # the new text still goes in; the file before it stays as it was
+        _replace_retrying(tmp, path)
+        if durable:
+            _sync_folder(path.parent)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _replace_retrying(src: Path, dst: Path) -> None:
+    for attempt in range(10):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.1)
+
+
+def _sync_folder(folder: Path) -> None:
+    """The folder's own record of its names on the disk too (Linux; NTFS journals it with the rename). Best effort."""
+    if os.name == "nt":
+        return
+    try:
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 # Variables that must never leak from the user's shell (or from one tool) into a
