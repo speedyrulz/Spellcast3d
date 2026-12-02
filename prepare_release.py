@@ -54,7 +54,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 ROOT = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True      # importing spellcast.paths must not leave __pycache__ in the tree
 sys.path.insert(0, str(ROOT / "code"))
-from spellcast import paths  # noqa: E402  (stdlib only)
+from spellcast import certs, paths  # noqa: E402  (stdlib only)
 from spellcast.install import layout  # noqa: E402  (stdlib only)
 from spellcast.install import models as tool_models  # noqa: E402  (stdlib only)
 from spellcast.install import sdcpp  # noqa: E402  (stdlib only)
@@ -134,22 +134,18 @@ def wheel_sidecar(name: str) -> Path:
 # Text files for people: a release must not ship a placeholder in them (check_files).
 AUTHOR_TEXTS = ("README.md", "README - LICENSE.txt", "HOW TO USE - INSTRUCTIONS.txt",
                 "run-browser/support & donations.txt")
-# What "README - LICENSE.txt" must name (check_files), case aside: every tool a stage runs on (paths.STAGE_TOOLS;
-# a test keeps the two together), and what TriFlow brings: its ADPNCL licence, MeshLib's non-commercial trial,
-# TRELLIS (whose Inria files it loads), our wheels for it and their parts (code/whl), DINOv2 (LATO.2), and the
-# Spellcast3D files that are MIT, not AGPL, because they run in TriFlow's process. Qwen-Image 2.1: its licence by
-# name and the Notice its section 3.c asks for (Hangzhou Tongyi Laboratory's copyright line), its runtime
-# stable-diffusion.cpp (MIT) and its Qwen3-VL text encoder (Apache-2.0). Hi3D (the 3D stage's second geometry): its
-# licence by name, its owner (the NOTICE of its section 8.2), the credit its section 7 asks for, its Acceptable Use
-# Policy (passed on to the artist) and the encoders it loads.
+# What "README - LICENSE.txt" must name (check_files), case aside. It is short: no licence is quoted there, each tool
+# has a line with its licence's name and a link to its repository, where the licence is. It names every tool a stage
+# runs on (paths.STAGE_TOOLS; a test keeps the two together), what TriFlow brings (its ADPNCL licence, MeshLib's
+# non-commercial trial), Qwen-Image 2.1's runtime and the notices two licences ask to ship with the program: Qwen's
+# (its section 3.c: Hangzhou Tongyi Laboratory's copyright line) and Hi3D's (its section 8.2, and the credit its
+# section 7 asks for). The MIT terms of Spellcast3D's own files that run in TriFlow's process: MIT_TERMS.
 LICENSE_TOOL_NAMES = {"forge": "Forge Neo", "pixal3d": "Pixal3D", "imesh": "Instant Meshes", "lato2": "LATO.2",
                       "triflow": "TriFlow", "qwen": "Qwen-Image 2.1"}
-LICENSE_MUST_NAME = (*LICENSE_TOOL_NAMES.values(), "ADPNCL", "MeshLib", "TRELLIS", "DINOv2", "torchsparse",
-                     "sparsehash", "pyfqmr-triflow", "triflow_server.py", "triflow_stubs", "attn_shim.py", "spconv_shim.py",
-                     "_loopback_guard.py", "Qwen RESEARCH LICENSE AGREEMENT", "Hangzhou Tongyi Laboratory",
-                     "stable-diffusion.cpp", "Qwen3-VL", "Qwen-Image-2.1-Turbo", "FLUX Kommunity License",
-                     "Black Forest Labs", "Hi3D Open License Agreement Version 1.0", "OCEANO HK HOLDING LIMITED",
-                     "Powered by Hi3D 1.0", "Acceptable Use Policy", "CLIP", "dinov2-large")
+LICENSE_MUST_NAME = (*LICENSE_TOOL_NAMES.values(), "ADPNCL", "MeshLib", "stable-diffusion.cpp",
+                     "Qwen RESEARCH LICENSE AGREEMENT", "Hangzhou Tongyi Laboratory", "FLUX Kommunity License",
+                     "Hi3D Open License Agreement Version 1.0", "OCEANO HK HOLDING LIMITED", "Powered by Hi3D 1.0")
+MIT_TERMS = "code/spellcast/launchers/LICENSE-MIT.txt"
 # The artist's choices (spellcast/config.py): gitignored, so the build puts the template's text into the release
 # under this name, ready before the first start downloads anything.
 CONFIG_NAME = paths.CONFIG_FILE.name
@@ -158,7 +154,7 @@ CONFIG_TEMPLATE = paths.CONFIG_TEMPLATE.relative_to(ROOT).as_posix()
 # Files a release must contain (besides the submodules), whatever its system ...
 RELEASE_MUST_HAVE = (
     "run-browser/support & donations.txt",
-    "HOW TO USE - INSTRUCTIONS.txt", "README - LICENSE.txt", LICENSE_COPY,
+    "HOW TO USE - INSTRUCTIONS.txt", "README - LICENSE.txt", MIT_TERMS, LICENSE_COPY,
     "code/install.py", "code/requirements-hub.txt", "code/spellcast/__init__.py",
     "code/spellcast/defaults.json", "code/spellcast/static/index.html",
     CONFIG_NAME, CONFIG_TEMPLATE, "code/spellcast/install/requirements-qwen.txt",
@@ -803,7 +799,7 @@ def download(url: str, dest: Path, size: int | None) -> None:
     if have:
         req.add_header("Range", f"bytes={have}-")
     try:
-        resp = urllib.request.urlopen(req, timeout=60)
+        resp = certs.urlopen(req, timeout=60)
     except urllib.error.HTTPError as e:
         if e.code == 416 and size and have == size:
             os.replace(part, dest)
@@ -1495,27 +1491,26 @@ def license_text_gaps(text: str) -> list[str]:
 
 
 def check_license_text(r: Report) -> None:
-    """A release tells what every tool and its parts are licensed under: TriFlow's licence (ADPNCL 3.1) asks that
-    anybody who gets its source is told so, and triflow_server.py points to the MIT terms in that file."""
+    """A release tells what every tool is licensed under (TriFlow's licence, ADPNCL 3.1, asks that anybody who gets
+    its source is told so) and carries the notices Qwen-Image 2.1's and Hi3D's licences ask for."""
     path = ROOT / "README - LICENSE.txt"
     if not path.is_file():
         r.fail("'README - LICENSE.txt' is missing.")
         return
     gaps = license_text_gaps(path.read_text(encoding="utf-8", errors="replace"))
     if gaps:
-        r.fail(f"'README - LICENSE.txt' does not mention {', '.join(gaps)}. Every tool, TriFlow's licence and parts "
-               f"(MeshLib's trial, TRELLIS, the wheels in code/whl), the MIT files that run in TriFlow's process, and "
-               f"Qwen-Image 2.1's licence with its Notice, runtime and text encoder must be named there before a "
-               f"release.")
+        r.fail(f"'README - LICENSE.txt' does not mention {', '.join(gaps)}. Every tool with its licence's name, what "
+               f"TriFlow brings, Qwen-Image 2.1's runtime and the notices of Qwen's and Hi3D's licences must be "
+               f"there before a release.")
     else:
-        r.ok(f"'README - LICENSE.txt' names every tool and what TriFlow and Qwen-Image 2.1 bring "
+        r.ok(f"'README - LICENSE.txt' names every tool and the notices their licences ask for "
              f"({len(LICENSE_MUST_NAME)} names)")
 
 
 def _get_json(url: str) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "spellcast3d-release-check",
                                                "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    with certs.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -1845,6 +1840,51 @@ def git_problems_in_release(staging: Path, system: str = "windows") -> list[str]
     return problems
 
 
+def git_data_folders(staging: Path) -> list[Path]:
+    """Every folder of git data in a release copy: its own .git and, inside it, its checkouts' (modules/...)."""
+    found: list[Path] = []
+    for folder, dirs, files in os.walk(staging / ".git"):
+        if "HEAD" in files and "objects" in dirs:
+            found.append(Path(folder))
+            dirs[:] = [d for d in dirs if d == "modules"]       # (its checkouts' data lies there alone)
+    return found
+
+
+def drop_build_logs(staging: Path) -> None:
+    """git notes every checkout it makes in a log beside its data (logs/), under the name, the PC and the address of
+    whoever ran it - here the builder's. A release copy needs none of it; git starts new logs on the artist's PC."""
+    for data in git_data_folders(staging):
+        if (data / "logs").exists():
+            remove_tree(data / "logs")
+
+
+def builder_named_in(staging: Path) -> list[str]:
+    """The files of a release copy's git data (its objects aside: they are the published commits) that name this PC
+    or the builder's git address."""
+    marks = {mark.lower().encode() for mark in (os.environ.get("COMPUTERNAME", ""), os.environ.get("HOSTNAME", ""),
+                                                git(ROOT, "config", "user.email", check=False).strip())
+             if len(mark) >= 4}
+    found: list[str] = []
+    for data in git_data_folders(staging):
+        if (data / "logs").exists():
+            found.append(f"{rel_to(data / 'logs', staging)} (git's log of the build)")
+        for folder, dirs, files in os.walk(data):
+            dirs[:] = [d for d in dirs if d not in ("objects", "modules", "logs")]
+            for name in files:
+                path = Path(folder) / name
+                try:
+                    said = path.read_bytes().lower() if path.stat().st_size < 4_000_000 else b""
+                except OSError:
+                    continue
+                if any(mark in said for mark in marks):
+                    found.append(rel_to(path, staging))
+    return found
+
+
+def rel_to(path: Path, base: Path) -> str:
+    return path.relative_to(base).as_posix()
+
+
 def verify_staging(staging: Path, strict: bool, system: str = "windows") -> None:
     missing = [f for f in (*RELEASE_MUST_HAVE, *SYSTEM_MUST_HAVE[system]) if not (staging / f).is_file()]
     landmarks = {**SUBMODULE_LANDMARKS, **dict([HI3D_SUBMODULE] if HI3D_SUBMODULE[0] in dict(submodules()) else [])}
@@ -1889,6 +1929,9 @@ def verify_staging(staging: Path, strict: bool, system: str = "windows") -> None
     if (staging / TRIFLOW / ".git").exists():
         git_bad += [f"TriFlow is not byte-identical to its commits: {p}"
                     for p in nested.byte_identity_problems(git_exe(), staging / TRIFLOW, prefix=TRIFLOW + "/")][:15]
+    if (staging / ".git").is_dir():
+        git_bad += [f"{name} names this PC or the builder: it must not be in a release" for name in
+                    builder_named_in(staging)][:15]
     for g in git_bad:
         print(f"  [FAIL] {g}")
     if junk or folder_bad or lf_bats or git_bad or (missing and strict):
@@ -2015,6 +2058,7 @@ def build_for(system: str, staging: Path, args: argparse.Namespace) -> Path:
             shutil.copytree(tool_dir, staging / tool_dir.relative_to(ROOT),
                             ignore=shutil.ignore_patterns("__pycache__"))
     stage_config(staging)
+    drop_build_logs(staging)
     verify_staging(staging, strict=not args.from_worktree, system=system)
     version = read_version(staging)
     print_sizes(staging)

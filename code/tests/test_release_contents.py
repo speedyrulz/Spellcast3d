@@ -80,7 +80,12 @@ def test_the_folder_shows_what_an_artist_uses_and_every_root_entry_is_decided() 
     assert "LICENSE" not in pr.RELEASE_MUST_HAVE
     assert not pr.license_copy_differs(paths.ROOT), "code/LICENSE must be a copy of LICENSE"
     license_note = (paths.ROOT / "README - LICENSE.txt").read_text(encoding="utf-8")
-    assert "Full text: code\\LICENSE" in license_note and "(in this folder)" not in license_note
+    assert "(see code\\LICENSE)" in license_note and "(in this folder)" not in license_note
+    # the folder's two texts stay short, as an artist reads them: no other project's licence is quoted, each has a link
+    for short in ("README - LICENSE.txt", "HOW TO USE - INSTRUCTIONS.txt"):
+        assert len((paths.ROOT / short).read_text(encoding="utf-8")) < 3500, short
+    assert pr.MIT_TERMS in pr.RELEASE_MUST_HAVE and (paths.ROOT / pr.MIT_TERMS).is_file()
+    assert "MIT License" in (paths.ROOT / pr.MIT_TERMS).read_text(encoding="utf-8")
 
     done = subprocess.run([_git_exe(), "-C", str(paths.ROOT), "ls-files", "-z"], capture_output=True, text=True)
     if done.returncode != 0:
@@ -354,6 +359,29 @@ def test_a_linux_zip_carries_unix_modes_and_no_hidden_flag(tmp_path: Path) -> No
     assert modes["tools/environment.sh"] == 0o100644 and modes["code/a.py"] == 0o100644 == modes[".git/HEAD"]
     assert modes[".git/refs/tags/"] == 0o040755
     assert not any(info.external_attr & pr.ZIP_HIDDEN for info in entries.values())
+
+
+def test_a_release_holds_no_log_of_its_build(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """git notes every checkout in a log beside its data, under the name, the PC and the address of whoever ran it:
+    the builder's would go to every artist."""
+    release = _prepare_release()
+    monkeypatch.setenv("COMPUTERNAME", "BUILD-PC-01")
+    nested = ".git/modules/triflow/modules/third_party/TRELLIS"
+    for data in (".git", ".git/modules/pixal3d", ".git/modules/triflow", nested):
+        (tmp_path / data / "objects").mkdir(parents=True)
+        (tmp_path / data / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+        (tmp_path / data / "logs" / "refs").mkdir(parents=True)
+        (tmp_path / data / "logs" / "HEAD").write_text("0 1 BUILD-PC-01\\builder <b@example.org> 1 +0100\tclone\n",
+                                                       encoding="utf-8")
+    (tmp_path / ".git" / "refs" / "heads" / "logs").mkdir(parents=True)        # a branch folder of that name stays
+    assert [release.rel_to(p, tmp_path) for p in release.git_data_folders(tmp_path)] == [
+        ".git", ".git/modules/pixal3d", ".git/modules/triflow", nested]
+    assert len(release.builder_named_in(tmp_path)) == 4
+    release.drop_build_logs(tmp_path)
+    assert release.builder_named_in(tmp_path) == [] and not list(tmp_path.rglob("logs/HEAD"))
+    assert (tmp_path / ".git" / "refs" / "heads" / "logs").is_dir()
+    (tmp_path / nested / "FETCH_HEAD").write_text("fetched on build-pc-01\n", encoding="utf-8")
+    assert release.builder_named_in(tmp_path) == [nested + "/FETCH_HEAD"]
 
 
 def test_each_systems_release_must_have_its_own_scripts() -> None:
