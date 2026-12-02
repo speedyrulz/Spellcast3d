@@ -13,6 +13,9 @@ import { test } from 'node:test';
 
 class FakeNode {
   getBoundingClientRect() { return { left: 0, top: 0, width: 0, height: 0 }; }   // nothing is laid out here
+  // Always there, as on a page: a test's own remove() (on FakeEl.prototype) is deleted when it ends, and a timer
+  // that outlives it - a toast leaves 0.2 s after it is dismissed (ui.js), e.g. the slice hint at unmount - still finds this.
+  remove() { this.removed = true; }
 }
 class FakeEl extends FakeNode {
   constructor(tag) {
