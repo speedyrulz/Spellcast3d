@@ -109,9 +109,9 @@ def process_profile_json(json_path: str, output_txt_path: str):
         stats_list.sort(key=lambda x: x['total_time'], reverse=True)
         
         with open(output_txt_path, 'w', encoding='utf-8') as f:
-            f.write(f"--- AURA PERFORMANCE SUMMARY ---\n")
+            f.write("--- AURA PERFORMANCE SUMMARY ---\n")
             f.write(f"Source: {json_path}\n")
-            f.write(f"FUNCTION | TOTAL (s) | SELF (s) | CALLS | LOCATION\n")
+            f.write("FUNCTION | TOTAL (s) | SELF (s) | CALLS | LOCATION\n")
             f.write("---\n")
             
             for item in stats_list[:50]:
@@ -733,7 +733,7 @@ def process_torch_trace_json(json_path: str, output_txt_path: str, top_k=50):
                         - min(e['ts'] for e in events), 1.0)
 
     with open(output_txt_path, 'w', encoding='utf-8') as f:
-        f.write(f"--- AURA TORCH KERNEL SUMMARY ---\n")
+        f.write("--- AURA TORCH KERNEL SUMMARY ---\n")
         f.write(f"Source: {json_path}\n")
         # READ THIS FIRST. The active window is a handful of steps. A bursty loader (the shuffle pool
         # drains capacity/batch ready batches back-to-back) makes that window run far faster than the
@@ -756,7 +756,7 @@ def process_torch_trace_json(json_path: str, output_txt_path: str, top_k=50):
                     f"({100.0 * (gpu_busy - pageable_us) / window_us:.1f}%). cuda_trace_report counts them as "
                     f"waiting for host memory, not busy.\n")
         # Added INPUT SHAPES column
-        f.write(f"FUNCTION/KERNEL | SELF (ms) | TOTAL (ms) | CALLS | INPUT SHAPES (Top)\n")
+        f.write("FUNCTION/KERNEL | SELF (ms) | TOTAL (ms) | CALLS | INPUT SHAPES (Top)\n")
         f.write("---\n")
         
         for r in results[:top_k]:

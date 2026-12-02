@@ -1,0 +1,75 @@
+# The hub's and the page's tests on Windows and Linux, and lint, at every push to main and every pull request.
+# No GPU and no tool submodules: the tests that need them skip themselves (DEVELOPERS.md, "Tests").
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"      # the hub's own Python (tools/python)
+          cache: pip
+          cache-dependency-path: code/requirements-hub.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install the hub's requirements
+        run: python -m pip install -r code/requirements-hub.txt pytest==9.2.0
+
+      - name: The page's tests
+        shell: bash
+        run: node --test code/tests/web/*.test.mjs
+
+      - name: The hub's tests
+        run: python -m pytest -q -p no:cacheprovider -rfE code/tests
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Python (pyflakes rules)
+        run: |
+          python -m pip install ruff==0.17.6
+          ruff check --isolated --select F,E9 --target-version py311 code/spellcast code/install.py prepare_release.py
+
+      - name: The page's scripts (ESLint's recommended rules)
+        run: |
+          npm install --no-save --no-package-lock --no-audit --no-fund eslint@9.39.1 @eslint/js@9.39.1 globals@16.5.0
+          npx eslint -c .github/eslint.config.mjs code/spellcast/static/js
