@@ -11,7 +11,6 @@ import argparse
 import ast
 import base64
 import json
-import msvcrt
 import os
 import shutil
 import sys
@@ -25,7 +24,7 @@ from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from spellcast import config, forge_config, gpu, paths
+from spellcast import config, forge_config, gpu, locks, paths
 from spellcast.adapters import forge, imesh, lato2, pixal3d, triflow
 from spellcast.adapters.base import StageContext, StageError
 from spellcast.install import components, models, preflight, progress, state, venvs
@@ -40,6 +39,9 @@ if str(paths.LAUNCHERS) not in sys.path:     # the launchers import their guard 
 
 
 def _ansi_has(text: str) -> bool:
+    """Whether Windows' ANSI code page can write `text`. Other systems have no ANSI code page: True (nothing to test)."""
+    if os.name != "nt":
+        return True
     try:
         text.encode("mbcs", "strict")
     except UnicodeEncodeError:
@@ -47,7 +49,8 @@ def _ansi_has(text: str) -> bool:
     return True
 
 
-needs_non_ansi = pytest.mark.skipif(_ansi_has("Łukasz"), reason="this PC's ANSI code page has these letters")
+needs_non_ansi = pytest.mark.skipif(_ansi_has("Łukasz"),
+                                    reason="Windows only, on a PC whose ANSI code page lacks these letters")
 
 
 # ---- install/state.py and fingerprints ------------------------------------------------------------
@@ -215,11 +218,9 @@ def test_busy_check_sees_the_install_and_hub_locks(tmp_path: Path, monkeypatch: 
     assert install_main.main(["--busy-check"]) == install_main.EXIT_OK
     for lock in (tmp_path / ".install.lock", tmp_path / ".hub.lock"):
         with open(lock, "a+b") as f:
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            assert locks.take(f)
             assert install_main.main(["--busy-check"]) == install_main.EXIT_BUSY
-            f.seek(0)
-            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            locks.release(f)
     assert install_main.main(["--busy-check"]) == install_main.EXIT_OK
 
 
@@ -293,8 +294,7 @@ def test_main_runs_for_the_open_hub_with_a_progress_file(tmp_path: Path, monkeyp
     monkeypatch.setattr(install_main, "_plan", plan)
     progress_file = tmp_path / "install-progress.json"
     with open(tmp_path / ".hub.lock", "a+b") as f:              # Spellcast3D is open
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        assert locks.take(f)
         # The hub's own run: its part (hub) is left alone, and nothing to do is written as finished.
         assert install_main.main(["--if-needed", "--progress-file", str(progress_file)]) == install_main.EXIT_OK
         assert selected[-1] == ["imesh", "qwen", "pixal3d", "lato2", "triflow"]      # the configured generator
@@ -308,8 +308,7 @@ def test_main_runs_for_the_open_hub_with_a_progress_file(tmp_path: Path, monkeyp
         # Anyone else still waits for the open hub to close.
         todo["qwen"] = Pending("an update changed it")
         assert install_main.main(["--if-needed"]) == install_main.EXIT_BUSY
-        f.seek(0)
-        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        locks.release(f)
     assert install_main._parse(["--progress-file", "code/venvs/p.json"]).progress_file == \
         paths.ROOT / "code" / "venvs" / "p.json"
 

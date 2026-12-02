@@ -14,7 +14,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import msvcrt
 import os
 import sys
 import time
@@ -24,7 +23,7 @@ from typing import Any, Callable, Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import model_downloads, paths
+from spellcast import locks, model_downloads, paths
 from spellcast.install import models
 from spellcast.procman import ToolError
 from spellcast.projects import ProjectStore
@@ -239,7 +238,7 @@ def test_a_failed_download_says_why_and_continues_when_started_again(tmp_path: P
 def test_the_download_waits_for_an_installer_that_works_on_qwen(tmp_path: Path) -> None:
     dl = Download(tmp_path, complete=True)
     with open(dl.lock, "a+b") as lock:                             # an installer in another window
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        assert locks.take(lock)
 
         async def main() -> None:
             dl.bg.start()
@@ -247,8 +246,7 @@ def test_the_download_waits_for_an_installer_that_works_on_qwen(tmp_path: Path) 
             state = dl.bg.snapshot()
             assert dl.bg.proc is None and state["downloading"] is True and not dl.record.exists()
             assert state["waiting"] is True                          # the page: "Waiting for the installer…"
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            locks.release(lock)
             await _until(lambda: not dl.bg.downloading(), what="the download to end")
             assert dl.bg.snapshot()["available"] is True and dl.bg.snapshot()["waiting"] is False
 

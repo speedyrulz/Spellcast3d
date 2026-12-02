@@ -857,6 +857,8 @@ def test_membench_batch_body_passes_the_launchers_validation(tmp_path: Path, mon
     import pixal3d_server as server
 
     bench = _membench()
+    if not bench.MV_EXAMPLE.is_dir():
+        pytest.skip("code/pixal3d is not checked out")
     work = tmp_path / "work"
     pictures = tmp_path / "pics"
     pictures.mkdir()
@@ -929,6 +931,7 @@ def test_ram_ballast_arguments_and_its_safe_minimum() -> None:
     assert rb.main(["--pc-gib", "100000"]) == 2                       # refused before anything is allocated
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows only: the ballast locks pages with VirtualLock")
 def test_ram_ballast_locks_and_lets_go_of_a_small_block() -> None:
     from spellcast.profiling import ram_ballast as rb
 
@@ -943,6 +946,7 @@ def test_ram_ballast_locks_and_lets_go_of_a_small_block() -> None:
     assert ballast.locked_bytes == 0
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows only: the commit and private working set counters")
 def test_mem_watch_adds_columns_at_the_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(*args: Any) -> Any:
         raise OSError("not in this test")

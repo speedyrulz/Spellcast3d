@@ -2622,7 +2622,9 @@ def test_a_shifted_field_fails_the_round_trip(monkeypatch: pytest.MonkeyPatch) -
 
 def test_failures_to_load_the_runtime_are_explained() -> None:
     assert "not the version" in sdcpp.describe_failure(sdcpp.LayoutError("width is 1"))
-    assert "Visual C++" in sdcpp.describe_failure(OSError("[WinError 126] The specified module could not be found"))
+    said = sdcpp.describe_failure(OSError("[WinError 126] The specified module could not be found"))
+    assert sdcpp.NEEDS_ON_THIS_SYSTEM in said and sdcpp.ENGINE_FOLDER in said
+    assert ("Visual C++" in said) == (os.name == "nt")              # (Linux has no Visual C++ runtime to name)
     assert "run-spellcast3d.bat" in server.startup_hint(sdcpp.LayoutError("x"))
     assert "out of memory" in server.startup_hint(server.OutOfMemory("x"))
 
