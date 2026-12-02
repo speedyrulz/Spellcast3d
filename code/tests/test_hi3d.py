@@ -460,11 +460,17 @@ def hi3d_small(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, byt
     return data
 
 
-def test_hi3ds_models_are_no_part_of_pixal3ds_install(hi3d_small: dict[str, bytes],
+def test_hi3ds_models_are_no_part_of_pixal3ds_install(hi3d_small: dict[str, bytes], tmp_path: Path,
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     """Since 2026-11-03 nobody sits through Hi3D's 11.4 GB at the install: Pixal3D's install and repair fetch
     nothing of them, miss nothing of them and need no room for them; its texts say Hi3D is a separate download the
     3D stage offers. Its code and packages still come with Pixal3D (the tests above)."""
+    # Hi3D's code checked out in code/hi3d, as in a release or a developer's clone, whether or not this checkout has
+    # it (CI checks out no submodule): its models alone are the point here.
+    checkout = tmp_path / "code-hi3d"
+    (checkout / models.HI3D_CODE_LANDMARK).parent.mkdir(parents=True)
+    (checkout / models.HI3D_CODE_LANDMARK).write_text("", encoding="utf-8")
+    monkeypatch.setattr(paths, "HI3D_DIR", checkout)
     assert not hasattr(components, "HI3D_MODELS") and not hasattr(components.Pixal3D, "_fetch_hi3d")
     pixal = components.Pixal3D()
     assert "Hi3D" not in pixal.missing_files() and components.hi3d_work() is None

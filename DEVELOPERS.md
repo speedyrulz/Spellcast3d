@@ -93,8 +93,8 @@ The image server's tests run with its own environment (`code\venvs\qwen`), the b
 
 GitHub Actions runs the page's tests and all of `code/tests` on Windows and Linux at every pull request and every
 push to `main`, plus lint: ruff's pyflakes rules on the Python that ships, and ESLint's recommended rules on
-`static/js` (`.github/workflows/tests.yml`, `.github/eslint.config.mjs`). Tests that need a graphics card or a
-tool's submodule skip themselves there.
+`static/js` (`.github/workflows/tests.yml`, `.github/eslint.config.mjs`). CI checks out `code/pixal3d` alone of the
+submodules; tests that need a graphics card or another tool's submodule skip themselves there.
 
 ## Moving a tool to a newer commit
 

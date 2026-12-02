@@ -29,6 +29,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Pixal3D's code: the installer's tests read its install.py and examples (125 MB at depth 1, a few seconds).
+      # The other tools' submodules are not needed; the tests that would read them skip themselves.
+      - name: Check out code/pixal3d
+        run: git -c core.autocrlf=false submodule update --init --depth 1 -- code/pixal3d
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"      # the hub's own Python (tools/python)
