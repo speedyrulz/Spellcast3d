@@ -226,7 +226,7 @@ def test_a_jobs_work_folder_is_made_in_temp_and_removed_without_a_trace(tmp_path
     assert not (folder / "temp").exists()                       # temp/ itself goes with its last folder
     assert store.remove_work_dir("Props", "mesh-j_12ab34cd") is True and store.remove_work_dir("Nope", "x") is True
     assert _content(folder) == before
-    assert {p.name for p in folder.iterdir()} == {"project.json", "props", "deleted", "notes.txt"}
+    assert {p.name for p in folder.iterdir()} == {"project.json", "project.json.bak", "props", "deleted", "notes.txt"}
 
 
 def test_leftover_work_folders_are_swept_and_nothing_else_is_touched(tmp_path: Path) -> None:
