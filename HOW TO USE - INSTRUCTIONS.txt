@@ -1,7 +1,8 @@
 -------------------------------------------------------------------------------
 What:
 
-	A one-click installer for Microsoft Trellis.2
+	Spellcast3D makes many game-ready 3D assets at once, on your own PC, in your browser:
+	pictures, then 3D models, clean low-poly meshes and baked textures.
 	
 	You need an NVIDIA graphics card with 8 GB of video memory (GTX 10xx or newer, driver 570+),
 	16 GB of RAM and about 92 GB of free disk space. Nothing else to install.

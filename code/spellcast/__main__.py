@@ -97,6 +97,16 @@ def _is_spellcast_hub(port: int) -> bool:
         return False
 
 
+def remote_warning(host: str, port: int) -> str | None:
+    """What the console says when the hub listens beyond this computer (--host another address): its page's checks
+    against other websites are off then, and it asks no password. None for this computer alone."""
+    if host.strip("[]").lower() in LOOPBACK_NAMES:
+        return None
+    return (f"Spellcast3D listens on {host}, port {port}: any computer that can reach this one can use it - start "
+            f"and stop its tools, open and change your projects - and it asks no password. Do this only on a network "
+            f"you trust. Without --host, Spellcast3D is for this computer alone.")
+
+
 def _banner(url: str, open_browser: bool) -> str:
     line = "=" * 68
     how = ("Your web browser should open it by itself; if not, open that address."
@@ -122,7 +132,8 @@ async def _announce_when_listening(server: uvicorn.Server, url: str, open_browse
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m spellcast", description="Start the Spellcast3D hub.")
     parser.add_argument("--host", default="127.0.0.1",
-                        help="address to listen on (default 127.0.0.1 = this computer only)")
+                        help="address to listen on (default 127.0.0.1 = this computer only); any other address lets "
+                             "other computers use Spellcast3D, with no password: only on a network you trust")
     parser.add_argument("--port", type=int, default=None,
                         help="port to listen on (default: ports.hub from the settings, 7770); "
                              "if it is busy the next free port is used")
@@ -164,6 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     allow_remote = args.host.strip("[]").lower() not in LOOPBACK_NAMES
+    if (warning := remote_warning(args.host, port)) is not None:
+        log.warning(warning)
     local_host = "127.0.0.1" if not allow_remote or args.host in ("0.0.0.0", "::") else args.host
     url = f"http://{local_host}:{port}"
     log.info("Spellcast3D %s starting (hub log: %s)", __version__, paths.log_file("hub"))
