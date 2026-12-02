@@ -45,9 +45,9 @@ def deep_merge(base: dict[str, Any], override: dict[str, Any], *, null_removes: 
     return out
 
 
-def atomic_write_json(path: Path, data: Any) -> None:
-    """Write JSON atomically (paths.write_text_atomic), so a crash never leaves a half-written file."""
-    paths.write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+def atomic_write_json(path: Path, data: Any, *, durable: bool = False, keep: Path | None = None) -> None:
+    """Write JSON atomically (paths.write_text_atomic: durable, keep), so a crash never leaves a half-written file."""
+    paths.write_text_atomic(path, json.dumps(data, indent=2, ensure_ascii=False) + "\n", durable=durable, keep=keep)
 
 
 def _is_port(v: Any) -> bool:
@@ -195,7 +195,7 @@ class SettingsStore:
             bad = _invalid_keys(merged)
             if bad:
                 raise SettingsError(" ".join(f'"{".".join(k)}" must be {expect}.' for k, expect in bad))
-            atomic_write_json(self.user_file, new_user)
+            atomic_write_json(self.user_file, new_user, durable=True)
             self._user_mtime = None
             self._reload_if_changed()
             return copy.deepcopy(self._merged)

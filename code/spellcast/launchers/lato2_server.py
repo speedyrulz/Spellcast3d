@@ -554,8 +554,6 @@ def read_mesh(path: Path) -> tuple[Any, Any]:
 
 def frame_of(vertices: Any) -> tuple[Any, float]:
     """LATO.2's normalisation of a mesh (dataset/utils.py quantize_mesh_clustering): (bbox centre, largest extent)."""
-    import numpy as np
-
     lo, hi = vertices.min(axis=0), vertices.max(axis=0)
     return (lo + hi) / 2.0, max(float((hi - lo).max()), 1e-7)
 

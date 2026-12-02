@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-import msvcrt
 import os
 import subprocess
 import sys
@@ -23,7 +22,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import installer_bg, paths
+from spellcast import installer_bg, locks, paths
 from spellcast.gpu import GpuInfo
 from spellcast.installer_bg import IDLE, PROGRESS_FILE, STOPPED_EARLY, BackgroundInstall, installer_argv, tail_lines
 from spellcast.jobs import WAITING, JobQueue
@@ -234,7 +233,7 @@ def test_nothing_starts_before_the_plan_nor_while_another_installer_runs(tmp_pat
                                                                            forge=("pending", "", None))],
                                      ["wait_for", str(tmp_path / "never")]])
     with open(tmp_path / ".install.lock", "a+b") as lock:           # an installer in another window
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        assert locks.take(lock)
 
         async def main() -> None:
             async with running(tmp_path, adapters, installer.bg) as pm:
@@ -249,8 +248,7 @@ def test_nothing_starts_before_the_plan_nor_while_another_installer_runs(tmp_pat
                 await asyncio.sleep(0.3)
                 assert pm.status("imesh")["state"] == "starting" and pm.get("imesh").proc is None
 
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)  # the other installer finished
+                locks.release(lock)  # the other installer finished
                 await until(lambda: installer.bg.proc is not None, what="the installer to start")
                 assert installer.bg.snapshot()["running"] and not installer.bg.settled()
                 assert pm.install_wait("imesh") == "Checking which parts of Spellcast3D still need installing…"

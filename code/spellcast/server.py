@@ -255,7 +255,7 @@ class Hub:
         self.check_omnitexture_idle(project, prop_id)
         if self.jobs.active_projects():
             return {"ready": False, "busy": True}       # (worth asking again once the job is done)
-        block = self.store.get_prop(project, prop_id)["omnitexture"]
+        block = (await asyncio.to_thread(self.store.get_prop, project, prop_id))["omnitexture"]
         prop_dir = self.store.prop_dir(project, prop_id)
         if mask:
             return {"ready": await asyncio.to_thread(omnitexture.ready_to_repaint, prop_dir, block)}
@@ -271,7 +271,7 @@ class Hub:
             raise ProjectError(f"A repaint's fade is a number from 1 to {omnitexture.MAX_FADE:g}.", 422)
         self.fading.add((project, prop_id))
         try:
-            block = self.store.get_prop(project, prop_id)["omnitexture"]
+            block = (await asyncio.to_thread(self.store.get_prop, project, prop_id))["omnitexture"]
             try:
                 patch, renamed = await asyncio.to_thread(omnitexture.refade, self.store.prop_dir(project, prop_id),
                                                          block, glb, float(fade))
@@ -292,7 +292,7 @@ class Hub:
         self.check_omnitexture_idle(project, prop_id)
         self.fading.add((project, prop_id))
         try:
-            prop = self.store.get_prop(project, prop_id)
+            prop = await asyncio.to_thread(self.store.get_prop, project, prop_id)
             if glb != prop["omnitexture"].get("glb"):
                 raise ProjectError("This prop's Omni-Texture changed meanwhile. Reload the page and try again.", 409)
             prop_dir = self.store.prop_dir(project, prop_id)
@@ -322,7 +322,7 @@ class Hub:
         self.check_omnitexture_idle(project, prop_id)
         self.fading.add((project, prop_id))
         try:
-            prop = self.store.get_prop(project, prop_id)
+            prop = await asyncio.to_thread(self.store.get_prop, project, prop_id)
             if prop["omnitexture"].get("glb") and (omnitexture_fresh(prop) or not omnitexture_own(prop)):
                 return {"prop": prop}
             try:
@@ -345,7 +345,7 @@ class Hub:
         self.check_omnitexture_idle(project, prop_id)
         self.fading.add((project, prop_id))
         try:
-            prop = self.store.get_prop(project, prop_id)
+            prop = await asyncio.to_thread(self.store.get_prop, project, prop_id)
             if glb != prop["omnitexture"].get("glb"):
                 raise ProjectError("This prop's Omni-Texture changed meanwhile. Reload the page and try again.", 409)
             try:
@@ -741,19 +741,21 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         it]}, "config": config_status() as the hub started, "install", "multiview", "qwen_full", "flux3", "hi3d",
         "omnitexture_details": [{"kind", "ready"}], the detail a prop's Omni-Texture may have and whether its network
         is here (adapters/omnitexture_detail.py kinds)}."""
-        from .adapters import omnitexture_detail
-
         config_warnings = hub.config_watch.warnings() if hub.config_watch is not None else []
         return {"version": __version__, "gpu": await hub.gpu_info(),
                 "settings_warnings": hub.settings.warnings + config_warnings, "tools": hub.procman.all_status(),
                 "stage_tools": hub.stage_tools,
                 "config": {**hub.config, "changed": config_warnings[0] if config_warnings else None},
                 "install": hub.install.snapshot() if hub.install is not None else IDLE,
-                "multiview": await asyncio.to_thread(multiview_status),
-                "qwen_full": await asyncio.to_thread(qwen_full_status),
-                "flux3": await asyncio.to_thread(flux3_status),
-                "hi3d": await asyncio.to_thread(hi3d_status),
-                "omnitexture_details": await asyncio.to_thread(omnitexture_detail.kinds)}
+                **await asyncio.to_thread(models_status)}
+
+    def models_status() -> dict[str, Any]:
+        """The parts of /api/status that look at the models' files (a few stat calls each), in one thread: the page
+        asks every 2 seconds or so, from every tab."""
+        from .adapters import omnitexture_detail
+
+        return {"multiview": multiview_status(), "qwen_full": qwen_full_status(), "flux3": flux3_status(),
+                "hi3d": hi3d_status(), "omnitexture_details": omnitexture_detail.kinds()}
 
     def multiview_status() -> dict[str, Any]:
         """{"available", "downloading", "done_bytes", "total_bytes", "error"} of Pixal3D's multi-view models."""

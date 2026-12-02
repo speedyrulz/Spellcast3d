@@ -22,11 +22,12 @@ from .. import paths
 SHOWN: tuple[str, ...] = ("code", "models", "run-browser", "tools",
                           "HOW TO USE - INSTRUCTIONS.txt", "README - LICENSE.txt")
 # What every release's working tree leaves out, repo-relative (a folder ends with "/"): the tests, git's own files,
-# what is written for GitHub's pages and for developers (the licence's text is in code/LICENSE too). Still in git,
-# so an update never trips on them. Every tracked entry of the root is named here or in SHOWN.
+# what is written for GitHub's pages and for developers (the licence's text is in code/LICENSE too), and GitHub's own
+# settings (.github/: funding, CI). Still in git, so an update never trips on them. Every tracked entry of the root
+# is named here or in SHOWN.
 _ALWAYS_OUT: tuple[str, ...] = ("code/tests/", ".gitattributes", ".gitignore", ".gitmodules",
                                 "DEVELOPERS.md", "LICENSE", "README.md", "prepare_release.py",
-                                "spellcast_yt_video_demo_banner.jpg", "spellcast3d-stage-by-stage.gif")
+                                "spellcast_yt_video_demo_banner.jpg", "spellcast3d-stage-by-stage.gif", ".github/")
 # The scripts an artist starts and updates with, by the system they are for: a release has its own system's alone.
 SCRIPTS: dict[str, tuple[str, ...]] = {
     "windows": ("run-browser/run-spellcast3d.bat", "tools/environment.bat",

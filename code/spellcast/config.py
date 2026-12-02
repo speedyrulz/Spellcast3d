@@ -240,7 +240,7 @@ def read(path: Path) -> Config:
     stamp = _stamp(path)
     try:
         raw = path.read_bytes()
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):     # (Linux says the latter when a folder on the way is a file)
         return DEFAULTS
     except OSError as e:
         return Config(None, DEFAULT_QUALITY,

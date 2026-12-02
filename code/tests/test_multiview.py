@@ -12,7 +12,6 @@ from __future__ import annotations
 import ast
 import asyncio
 import json
-import msvcrt
 import os
 import re
 import sys
@@ -24,7 +23,7 @@ from typing import Any, Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import multiview, paths, projects
+from spellcast import locks, multiview, paths, projects
 from spellcast.adapters import pixal3d
 from spellcast.adapters.base import ToolAdapter
 from spellcast.adapters.images_common import results_patch
@@ -854,14 +853,13 @@ def test_the_download_waits_for_an_installer_and_continues_over_https(tmp_path: 
     monkeypatch.setattr(multiview, "RESUME_OVER_HTTPS_BYTES", 1000)
     (blobs / "big.incomplete").write_bytes(b"x" * 1000)           # an interrupted big file
     with open(dl.lock, "a+b") as lock:                             # an installer in another window
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        assert locks.take(lock)
 
         async def main() -> None:
             dl.bg.start()
             await asyncio.sleep(0.4)
             assert dl.bg.proc is None and dl.bg.snapshot()["downloading"] is True
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            locks.release(lock)
             await _until(lambda: not dl.bg.downloading(), what="the download to end")
             assert dl.bg.snapshot()["available"] is True
             assert dl.recorded()["env"]["HF_HUB_DISABLE_XET"] == "1"

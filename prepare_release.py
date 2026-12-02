@@ -1480,7 +1480,8 @@ def license_copy_differs(root: Path) -> bool:
 
 def undecided_root_entries(files: Iterable[str]) -> list[str]:
     """The root's entries among these repo-relative files that layout.py neither shows to an artist nor leaves out."""
-    decided = {*layout.SHOWN, *(entry for entry in RELEASE_LEAVES_OUT if "/" not in entry)}
+    # (a root folder left out is named with its "/": ".github/")
+    decided = {*layout.SHOWN, *(entry.rstrip("/") for entry in RELEASE_LEAVES_OUT if "/" not in entry.rstrip("/"))}
     return sorted({path.split("/", 1)[0] for path in files} - decided)
 
 
@@ -1844,6 +1845,7 @@ def git_data_folders(staging: Path) -> list[Path]:
     """Every folder of git data in a release copy: its own .git and, inside it, its checkouts' (modules/...)."""
     found: list[Path] = []
     for folder, dirs, files in os.walk(staging / ".git"):
+        dirs.sort()     # the same order on every system (NTFS lists names sorted, Linux's file systems may not)
         if "HEAD" in files and "objects" in dirs:
             found.append(Path(folder))
             dirs[:] = [d for d in dirs if d == "modules"]       # (its checkouts' data lies there alone)

@@ -138,9 +138,15 @@ def test_the_launch_is_the_hubs_but_for_the_projects_folder(tmp_path: Path, own_
     assert test.env["PATH"].split(os.pathsep)[0] == str(other)
     assert test.env["PATH"].split(os.pathsep)[1:] == spec.env["PATH"].split(os.pathsep)[1:]
     assert spec.env["PATH"].split(os.pathsep)[0] == str(paths.QWEN_SDCPP) == str(spec.cwd)
+    # On Linux the engine's libraries are found through LD_LIBRARY_PATH as well: the folder under test goes first.
+    searched = ("PATH",) if os.name == "nt" else ("PATH", "LD_LIBRARY_PATH")
+    if os.name != "nt":
+        assert test.env["LD_LIBRARY_PATH"].split(os.pathsep) == [
+            str(other), *spec.env["LD_LIBRARY_PATH"].split(os.pathsep)]
     at = test.argv.index("--sdcpp") + 1
     assert test.argv[:at] + test.argv[at + 1:] == spec.argv[:at] + spec.argv[at + 1:]
-    assert {k: v for k, v in test.env.items() if k != "PATH"} == {k: v for k, v in spec.env.items() if k != "PATH"}
+    assert ({k: v for k, v in test.env.items() if k not in searched}
+            == {k: v for k, v in spec.env.items() if k not in searched})
     assert (spec.cwd, spec.env, spec.ready_timeout) == (hub.cwd, hub.env, hub.ready_timeout)
 
 
@@ -257,6 +263,7 @@ def test_the_bench_starts_the_server_as_it_says_about_the_pin(given: list[str], 
     monkeypatch.setattr(bench, "SettingsStore", lambda: SimpleNamespace(get=lambda: {"ports": {paths.QWEN: 7790}}))
     monkeypatch.setattr(bench, "busy_gpu_warning", lambda: None)
     monkeypatch.setattr(bench, "hub_qwen_warning", lambda port: None)
+    monkeypatch.setattr(bench, "missing_models", lambda *args: [])     # (no model needs to be installed for this)
     monkeypatch.setattr(procman, "port_is_free", lambda port: True)
     monkeypatch.setenv(bench.PIN_ENV, "theirs")          # put back as it was after the test, whatever it is now
     if shell is None:

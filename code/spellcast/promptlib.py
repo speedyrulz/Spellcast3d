@@ -107,5 +107,6 @@ def write(path: Path, entries: Any) -> list[dict[str, Any]]:
     """Checks and saves the whole library -> the entries saved. Every default counts as offered and placed from then
     on: the page reads the library (read adds and places them) before it saves it."""
     checked = check(entries)
-    atomic_write_json(path, {"prompts": checked, "offered": [d["id"] for d in DEFAULTS], "placed": sorted(AFTER)})
+    atomic_write_json(path, {"prompts": checked, "offered": [d["id"] for d in DEFAULTS], "placed": sorted(AFTER)},
+                      durable=True)
     return checked
