@@ -40,6 +40,7 @@ import { toastSaved } from './preview.js';
 import { libraryPanel, promptBar } from './promptlib.js';
 import { groupPropFiles, severalProps } from './propfiles.js';
 import { viewsSignature, warmAsk } from './rules.js';
+import { createSliceHint, renderWatch } from './slicehint.js';
 import { VIEWS, createSlicer, importSides, viewChip } from './slicer.js';
 import { createTileRow } from './tilerow.js';
 
@@ -88,7 +89,9 @@ const SHAPES = [
   { value: '1216x832', name: 'Landscape', icon: 'landscape', title: 'Landscape · 1216 × 832' },
 ];
 // Qwen-Image's Resolution: the Shape's sides times this, on the engine's 32-pixel grid (adapters/qwen.py RESOLUTIONS).
-export const RESOLUTIONS = [{ value: 1, label: '1K' }, { value: 1.5, label: '1.5K' }, { value: 2, label: '2K' }];
+export const RESOLUTIONS = [
+  { value: 0.75, label: '0.7K' }, { value: 1, label: '1K' }, { value: 1.5, label: '1.5K' }, { value: 2, label: '2K' },
+];
 /** The picture's size for the Shape `shape` ('1024x1024') at `resolution` -> [width, height]. */
 export const sizeAt = (shape, resolution) => shape.split('x').map((side) => Math.round((side * resolution) / 32) * 32);
 const ADD_MODELS = '\u0000add';   // the "Add models…" entry of the model list
@@ -775,7 +778,10 @@ function buildBench(prop) {
     const [width, height] = sizeAt(`${now.width || 1024}x${now.height || 1024}`, factor);
     return { width, height, tileable: tilingOn() };
   }
-  const slicer = createSlicer(id, { toolbar: slicerTools, onSave: saveShown });
+  const slicer = createSlicer(id, { toolbar: slicerTools, onSave: saveShown, onSlice: () => sliceHint.hide() });
+  // After each render: "several views? slice them", pointing at the slicer's buttons (slicehint.js).
+  const sliceHint = createSliceHint({ attention: () => slicer.attention() });
+  const rendered = renderWatch();
 
   /** "Save": the picture the viewport shows, with the marks painted on it, into the prop's export folder. */
   async function saveShown() {
@@ -1288,7 +1294,8 @@ function buildBench(prop) {
     for (const [i, b] of resolution.buttons.entries()) {
       const { value } = RESOLUTIONS[i];
       b.title = `${sizeAt(picked, value).join(' × ')} pixels`
-        + (value > 1 ? `: finer detail; ${value * value} times the pixels of 1K, so it takes longer and needs more video memory` : '');
+        + (value > 1 ? `: finer detail; ${value * value} times the pixels of 1K, so it takes longer and needs more video memory`
+          : value < 1 ? ': quicker, with less detail; the 3D stage enlarges it to the size it reads' : '');
     }
     for (const [i, b] of shape.buttons.entries()) {
       if (SHAPES[i]) b.title = `${SHAPES[i].name} · ${sizeAt(SHAPES[i].value, factor).join(' × ')}`;
@@ -1487,13 +1494,14 @@ function buildBench(prop) {
       chip.classList.toggle('on', !terms.hidden);
     });
     const size = quality ? `. Model size ${quality} (spellcast3d-config.ini; a bigger size already in the models folder is used instead)` : '';
-    toolRow.replaceChildren(h('span', { class: 'field-label' }, 'Model'),
+    // (a model without a licence chip: nothing in its place - a browser writes a null child as the word "null")
+    toolRow.replaceChildren(...[h('span', { class: 'field-label' }, 'Model'),
       h('span', {
         class: 'sv-tool-name',
         title: licensed === 'flux3' ? `Black Forest Labs’ model, drawn by Spellcast3D’s built-in engine${size}.`
           : `Built into Spellcast3D${size}.`,
       }, licensed === 'flux3' ? 'FLUX.3 Image Klein' : toolName(backend)),
-      chip);
+      chip].filter(Boolean));
   }
 
   // More
@@ -1864,7 +1872,10 @@ function buildBench(prop) {
       renderExample(p);
       busy.sync(p);
       renderLive();
-      slicer.update({ busy: !!jobFor('images', id) });
+      const rendering = !!jobFor('images', id);
+      slicer.update({ busy: rendering });
+      if (rendering) sliceHint.hide();   // (the next render's picture brings it again)
+      if (rendered(rendering, p.images) && !slicer.slicing()) sliceHint.rendered();
       syncFoot();
       renderModels();
     },
@@ -1891,6 +1902,7 @@ function buildBench(prop) {
       library.destroy();
       importPanel.destroy();
       slicer.destroy();
+      sliceHint.hide();
     },
   };
   setMode(mode);

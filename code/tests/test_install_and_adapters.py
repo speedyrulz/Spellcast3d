@@ -794,9 +794,12 @@ def test_pixal3d_is_calibrated_once_for_this_pcs_card(layout: Path, monkeypatch:
     this = gpu.GpuInfo(0, RTX_3060.name, 8.6, 12288, 500, "596.36", uuid="GPU-aaaa-1111")
     other = gpu.GpuInfo(1, "NVIDIA GeForce RTX 4070", 8.9, 12288, 500, "596.36", uuid="GPU-bbbb-2222")
     _calibration_record("NVIDIA GeForce RTX 4070", card_uuid="bbbb-2222")        # torch spells it without GPU-
-    assert work(other, cards=(this, other)) is None                              # made on a card this PC has
-    assert work(this, cards=(this, other)) is None                               # ... whichever is index 0
+    assert work(other, cards=(this, other)) is None                              # made on the card the tools use
+    assert "graphics card changed" in work(this, cards=(this, other))            # another kind beside it: not its record
     assert "graphics card changed" in work(this, cards=(this,))                  # that card is gone
+    twin = gpu.GpuInfo(1, RTX_3060.name, 8.6, 12288, 500, "596.36", uuid="GPU-cccc-3333")
+    _calibration_record(RTX_3060.name, card_uuid="cccc-3333")
+    assert work(this, cards=(this, twin)) is None                                # its twin measures the same
     _calibration_record("NVIDIA GeForce RTX 4070")                               # an older record: by name
     assert work(this, cards=(this, other)) is None and "changed" in work(this, cards=(this,))
     # a run that ended with a reservation is never tried again by itself, however often: the artist's hours are
@@ -1500,6 +1503,23 @@ def test_retopo_numbers_match_the_retopology_adapters() -> None:
 
 
 # ---- launchers ------------------------------------------------------------------------------------------
+
+def test_a_tools_own_page_is_typed_whatever_the_pc_says(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Instant Meshes' viewer is served by the tool's own code, which asks Python's mimetypes; on Windows that answers
+    from the registry, and text/plain for .js there would leave the Retopo stage's viewer empty."""
+    import mimetypes
+
+    from _web_types import WEB_TYPES, set_web_types
+
+    mimetypes.guess_type("viewer.js")                           # (the table is read at the first question)
+    for suffix in WEB_TYPES:
+        monkeypatch.setitem(mimetypes.types_map, suffix, "text/plain")
+    set_web_types()
+    assert {suffix: mimetypes.guess_type("viewer" + suffix)[0] for suffix in WEB_TYPES} == WEB_TYPES
+    # ... and the tool's launcher has them set before its server exists
+    launcher = (paths.LAUNCHERS / "imesh_server.py").read_text(encoding="utf-8")
+    assert 0 < launcher.index("    set_web_types()") < launcher.index("server.build_app(registry)")
+
 
 def test_loopback_guard_refuses_other_hosts_and_origins() -> None:
     from _loopback_guard import LoopbackGuard
