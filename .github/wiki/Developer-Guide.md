@@ -21,8 +21,6 @@ python prepare_release.py fetch-tools
 run-browser\run-spellcast3d.bat
 ```
 
-Upstream lives at [IgorAherne/spellcast3d](https://github.com/IgorAherne/spellcast3d).
-
 - **Never clone with `--recursive`.** instant-meshes has a nested `ext/nanogui` submodule whose bundled Eigen breaks
   the MSVC build, and nothing needs it.
 - `fetch-tools` puts the portable Python 3.11.9 and MinGit into `tools/`, SHA-256-verified against

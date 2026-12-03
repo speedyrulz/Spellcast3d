@@ -7,7 +7,7 @@ Users install the release zip (see [README.md](README.md)). This page is for wor
 You need git and any Python 3.11+ (`prepare_release.py` uses only the standard library).
 
 ```bat
-git clone https://github.com/IgorAherne/spellcast3d.git
+git clone https://github.com/speedyrulz/Spellcast3d.git spellcast3d
 cd spellcast3d
 git -c core.autocrlf=false submodule update --init --depth 1 -- code/triflow
 git -C code/triflow config core.autocrlf false

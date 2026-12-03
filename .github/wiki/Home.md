@@ -67,9 +67,7 @@ Python, git and CUDA are bundled. You don't need to install them yourself.
 
 ## Links
 
-- Downloads: [Releases (upstream)](https://github.com/IgorAherne/spellcast3d/releases/latest)
+- Source code: [speedyrulz/Spellcast3d](https://github.com/speedyrulz/Spellcast3d)
+- Downloads: [Releases](https://github.com/speedyrulz/Spellcast3d/releases)
 - Video demo: [YouTube](https://www.youtube.com/watch?v=PVsLIxGTDQM)
 - Community: [Discord](https://discord.gg/yg4dABJpyZ) · [Website](https://spellcast3d.com)
-
-> This repository is a fork of [IgorAherne/spellcast3d](https://github.com/IgorAherne/spellcast3d), where
-> Spellcast3D is developed and its release zips are published.

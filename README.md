@@ -1,6 +1,6 @@
 # Spellcast3D
 
-**[Windows Installer (Zip)](https://github.com/IgorAherne/spellcast3d/releases/latest)** &nbsp;|&nbsp; **[Linux Installer (Zip)](https://github.com/IgorAherne/spellcast3d/releases/latest)**
+**[Windows Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/latest)** &nbsp;|&nbsp; **[Linux Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/latest)**
 
 A free, open-source app specifically designed to <b>efficiently</b> make many game-ready 3D assets.</br>
 Runs **on your own PC**, in a browser. You need 8GB vram NVIDIA gpu and 16GB ram.
@@ -45,7 +45,7 @@ Don't worry about Python, git or CUDA: they are inside the zip.
 ## Install
 
 1. Download `spellcast3d-<version>-windows.zip` from the
-   [Releases page](https://github.com/IgorAherne/spellcast3d/releases)
+   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases)
 2. Unzip it to a **short** place with only English letters, for example straight into `C:\`: the zip holds one
    folder, `spellcast3d`, so that gives `C:\spellcast3d`.
 3. Double-click `run-browser\run-spellcast3d.bat`.
@@ -60,7 +60,7 @@ Debian 12, Fedora 36, or later), NVIDIA's own driver 570 or newer, `git`, `curl`
 (Ubuntu / Debian: `sudo apt install git curl unzip build-essential`).</br>
 
 1. Download `spellcast3d-<version>-linux.zip` from the
-   [Releases page](https://github.com/IgorAherne/spellcast3d/releases)
+   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases)
 2. Unzip it into a short place, for example your home folder: the zip holds one folder, `spellcast3d`.
 3. In a terminal, in that folder: `./run-browser/run-spellcast3d.sh`
 
