@@ -89,6 +89,18 @@ jobs:
           python -B -c "import subprocess, sys; sys.path.insert(0, 'code'); from spellcast.install import submodules; submodules.init_triflow('git', lambda argv, cwd: subprocess.run(argv, check=True))"
           git -c submodule.triflow.update=none submodule update --init --depth 1
           git submodule status
+          # 'check' asks GitHub whether a branch holds each pinned commit, which a depth-1 clone of the default branch
+          # cannot see unless the commit is that branch's tip. So fetch the branch .gitmodules names for each tool,
+          # back to the day before its pinned commit.
+          git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read -r key path; do
+            name=${key#submodule.}; name=${name%.path}
+            branch=$(git config -f .gitmodules --get "submodule.$name.branch" || true)
+            [ -n "$branch" ] || continue
+            sha=$(git rev-parse "HEAD:$path")
+            since=$(date -u -d "@$(( $(git -C "$path" log -1 --format=%ct "$sha") - 86400 ))" +%Y-%m-%dT%H:%M:%SZ)
+            echo "$path: its branch $branch since $since"
+            git -C "$path" fetch -q --shallow-since="$since" origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+          done
 
       - name: Download tools\python and tools\git
         run: python prepare_release.py fetch-tools
