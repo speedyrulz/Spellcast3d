@@ -166,6 +166,8 @@ identical, or look the same where a change is allowed to alter rounding.
 4. Test the zips: unzip Windows' into `C:\` on a clean machine (it becomes `C:\spellcast3d`) and run it;
    unzip Linux' on a Linux machine and run `./run-browser/run-spellcast3d.sh`.
 5. On GitHub: draft a release, upload both zips as assets. Never commit a zip.
+6. Point the download links at the new release: `README.md` and the wiki's Home, Installation and sidebar
+   (`.github/wiki/`) name the version and its zips.
 
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (Actions → Release →
 Run workflow; `.github/workflows/release.yml`). On a Windows runner it runs `fetch-tools`, `check` and `build`,

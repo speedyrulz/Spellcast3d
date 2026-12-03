@@ -1,6 +1,6 @@
 # Spellcast3D
 
-**[Windows Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/latest)** &nbsp;|&nbsp; **[Linux Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/latest)**
+**[Windows Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-windows.zip)** &nbsp;|&nbsp; **[Linux Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip)**
 
 A free, open-source app specifically designed to <b>efficiently</b> make many game-ready 3D assets.</br>
 Runs **on your own PC**, in a browser. You need 8GB vram NVIDIA gpu and 16GB ram.
@@ -44,8 +44,8 @@ Don't worry about Python, git or CUDA: they are inside the zip.
 
 ## Install
 
-1. Download `spellcast3d-<version>-windows.zip` from the
-   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases)
+1. Download [`spellcast3d-1.0.4-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-windows.zip) (711 MB) from
+   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release
 2. Unzip it to a **short** place with only English letters, for example straight into `C:\`: the zip holds one
    folder, `spellcast3d`, so that gives `C:\spellcast3d`.
 3. Double-click `run-browser\run-spellcast3d.bat`.
@@ -59,8 +59,8 @@ The same cards and the same stages. You need a 64-bit Linux with glibc 2.35 or n
 Debian 12, Fedora 36, or later), NVIDIA's own driver 570 or newer, `git`, `curl`, `unzip` and a C compiler
 (Ubuntu / Debian: `sudo apt install git curl unzip build-essential`).</br>
 
-1. Download `spellcast3d-<version>-linux.zip` from the
-   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases)
+1. Download [`spellcast3d-1.0.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip) (654 MB) from
+   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release
 2. Unzip it into a short place, for example your home folder: the zip holds one folder, `spellcast3d`.
 3. In a terminal, in that folder: `./run-browser/run-spellcast3d.sh`
 
