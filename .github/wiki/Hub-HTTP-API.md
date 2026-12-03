@@ -1,0 +1,113 @@
+# Hub HTTP API
+
+The page talks to the hub through a JSON API on `http://127.0.0.1:7770/api/…`. It's an internal API: it changes with
+the page, so don't build on it without pinning a version. It's listed here for contributors and for scripting
+your own installation.
+
+Errors come back as `{"detail": "<a message meant for the artist>"}` with a 4xx/5xx status. Requests from other
+hosts or other websites are refused with 403 (see [Architecture → Security model](Architecture#security-model)).
+
+The hub turns off FastAPI's generated `/docs` pages. The source of truth is `code/spellcast/server.py`, where each
+route's docstring describes its body and answer.
+
+Project ids are folder names (e.g. `dungeon-props`, `untitled-20261203-101500`). Prop ids look like `p_1a2b3c`.
+
+## Status and tools
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/status` | version, GPU, tools' states, which tools run each stage, config problems, install progress, optional model downloads (`multiview`, `qwen_full`, `flux3`, `hi3d`), Omni-Texture detail networks |
+| POST | `/api/tools/{tool}/start` | start a tool |
+| POST | `/api/tools/{tool}/warm` | start a tool early, for the stage the artist is arriving at |
+| POST | `/api/tools/{tool}/stop` | stop a tool |
+| GET | `/api/tools/{tool}/log` | the tail of `code/logs/<tool>.log` |
+| POST | `/api/install/start` | start the background installer |
+| POST | `/api/install/calibrate` | answer the calibration notice |
+| GET | `/api/install/log` | the tail of `install.log` |
+| GET / PATCH | `/api/settings` | read / deep-merge `code/settings.json` (`null` removes an override) |
+
+Tool ids: `qwen`, `forge`, `pixal3d`, `imesh`, `lato2`, `triflow`.
+
+## Optional model downloads
+
+| Method | Path |
+|---|---|
+| POST | `/api/qwen/full/download` |
+| POST | `/api/flux3/download` |
+| POST | `/api/hi3d/download` |
+| POST | `/api/pixal3d/multiview/download` |
+
+Progress is reported in `/api/status` as `{"available", "downloading", "waiting", "done_bytes", "total_bytes", "error"}`.
+
+## Projects
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/projects` | list projects |
+| POST | `/api/projects` | create one |
+| POST | `/api/projects/open-last` | open the project used last (or a fresh untitled one) |
+| GET / PATCH | `/api/projects/{project}` | read / change a project |
+| POST | `/api/projects/{project}/rename` | rename (also renames its export folder) |
+| POST | `/api/projects/{project}/export-all` | save every prop's best result into `exports/` |
+| POST | `/api/projects/{project}/import-folder` | make props from a folder of pictures |
+| POST | `/api/projects/{project}/draft` | the draft prop |
+| POST | `/api/pick-folder` | open the native folder picker (local requests only) |
+| POST | `/api/open-folder` | open a folder in the file manager: `{"which": "project" \| "exports" \| "models" \| "forge_models" \| "logs" \| "config"}` (local requests only) |
+| GET / PUT | `/api/prompt-library` | read / replace the prompt library |
+
+## Props
+
+All under `/api/projects/{project}/props/{prop_id}`:
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/api/projects/{project}/props` | add a prop |
+| PATCH / DELETE | `…/{prop_id}` | change settings / delete (moved to `deleted/`) |
+| POST | `/api/projects/{project}/deleted/{name}/restore` | undo a delete |
+| POST | `…/pack` | turn the draft into a prop |
+| PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
+| POST | `…/export` | save one prop's model (`.glb` / `.fbx` / `.obj`) |
+| POST | `…/images/upload`, `…/images/select`, `…/images/remove`, `…/images/restore`, `…/images/save` | pictures |
+| PUT | `…/images/views` | the slices (front / back / left / right) |
+| POST / DELETE | `…/images/references` | example pictures |
+| POST | `…/images/viewport` | the picture with marks for *Re-Render Viewport* |
+| POST | `…/mesh/import`, `/api/projects/{project}/props/import-model`, `…/mesh/reimport` | your own 3D model |
+| POST | `…/retopo/pick` | pick a clean mesh variant |
+| PUT | `…/projection/paint` | save painting on a bake |
+| PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint |
+| POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
+
+Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's `temp/` is ever served.
+
+## Jobs
+
+| Method | Path | What |
+|---|---|---|
+| POST | `/api/jobs` | queue a job: `{"stage", "project", "prop_ids", "params"?, "tool"?}` |
+| GET | `/api/jobs?project=…` | recent jobs (up to 50) |
+| GET | `/api/jobs/{job_id}` | one job, with per-prop states |
+| GET | `/api/jobs/{job_id}/preview` | the picture being drawn so far (Qwen-Image only; 404 otherwise) |
+| POST | `/api/jobs/{job_id}/cancel` | cancel |
+
+A job's state is one of `queued`, `starting_tool`, `running`, `done`, `error` or `cancelled`. Each prop in a job has
+`{"state", "fraction", "message"}`, with state `waiting`, `working`, `resting`, `done`, `failed` or `cancelled`.
+
+In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
+409 while `spellcast3d-config.ini` has a mistake. Omni-Texture jobs fail with 409 unless the image generator is
+Qwen-Image 2.1.
+
+### Example
+
+```bash
+curl -s http://127.0.0.1:7770/api/jobs -H 'Content-Type: application/json' \
+  -d '{"stage": "mesh", "project": "dungeon-props", "prop_ids": ["p_1a2b3c", "p_4d5e6f"]}'
+```
+
+## Tool-specific
+
+| Method | Path | What |
+|---|---|---|
+| GET | `/api/forge/models` | Forge Neo's checkpoints, samplers, … |
+| POST | `/api/forge/refresh` | rescan Forge Neo's model folders |
+| POST | `/api/imesh/session` | open Instant Meshes' interactive viewer for a prop |
+| POST | `/api/imesh/session/{session_id}/save` | keep the mesh shaped in the viewer (*Accept*) |

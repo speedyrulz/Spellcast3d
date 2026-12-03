@@ -1,0 +1,1 @@
+Spellcast3D is free and open source under [AGPL-3.0](https://github.com/speedyrulz/Spellcast3d/blob/main/LICENSE); the AI tools it runs keep their own [licences](Licences). · These pages live in [`.github/wiki`](https://github.com/speedyrulz/Spellcast3d/tree/main/.github/wiki): see [Editing this Wiki](Editing-this-Wiki).
