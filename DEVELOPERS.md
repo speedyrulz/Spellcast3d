@@ -167,6 +167,12 @@ identical, or look the same where a change is allowed to alter rounding.
    unzip Linux' on a Linux machine and run `./run-browser/run-spellcast3d.sh`.
 5. On GitHub: draft a release, upload both zips as assets. Never commit a zip.
 
+Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (Actions → Release →
+Run workflow; `.github/workflows/release.yml`). On a Windows runner it runs `fetch-tools`, `check` and `build`,
+then publishes both zips as the release `v<version>`. Tick *draft* to test them first (step 4) and publish the
+draft yourself. It refuses a version that already has a release. A pull request that changes the release tooling
+builds both zips the same way without publishing them, and keeps them as the run's artifacts for a week.
+
 Never amend or force-push a released commit: users update from it.
 
 | Command | What it does |

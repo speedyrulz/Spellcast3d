@@ -150,6 +150,11 @@ git commit -m "Update Forge"
 4. Test each zip on a clean machine.
 5. Draft a GitHub release and upload both zips. **Never commit a zip.**
 
+Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (*Actions → Release → Run
+workflow*). On a Windows runner it runs `fetch-tools`, `check` and `build`, then publishes both zips as the release
+`v<version>`. Tick *draft* to test them first and publish the draft yourself. It refuses a version that already has
+a release.
+
 **Never amend or force-push a released commit**: users update from it.
 
 | Command | What it does |

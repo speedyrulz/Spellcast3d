@@ -1,0 +1,165 @@
+# Builds the Windows and the Linux zip with prepare_release.py (DEVELOPERS.md, "Making a release") on a Windows
+# runner, and publishes them as the assets of a GitHub Release tagged v<__version__>, which the download links of
+# README.md and the wiki lead to (releases/latest).
+#
+# To release: bump __version__ in code/spellcast/__init__.py on main, then Actions > Release > Run workflow on main.
+# A version that already has a release is refused. Tick "draft" to test the zips before anyone can download them,
+# then publish the draft on GitHub.
+#
+# A pull request that changes the release's tooling builds both zips the same way without publishing them, and keeps
+# them as the run's artifacts for a week.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "Save the release as a draft (publish it on GitHub after testing the zips)"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - ".github/workflows/release.yml"
+      - "prepare_release.py"
+      - "code/release/manifest.json"
+      - "code/spellcast/install/layout.py"
+
+permissions:
+  contents: write     # the tag, the release and its zips
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: ${{ github.event_name == 'workflow_dispatch' && 'Build and publish the zips' || 'Build the zips' }}
+    # A pull request from a fork has no branch in this repository for the build to clone.
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: windows-latest      # prepare_release.py runs on Windows only: it runs tools\python and tools\git
+    timeout-minutes: 90
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Release main only
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::Run this workflow on main. A release follows the branch it is built from: tools/update.bat updates from it."
+          exit 1
+
+      # A branch, not a detached commit: the build clones it, and the released copy's .git follows it. No token is
+      # left in .git/config, so none can reach the zips.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Version and tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -B -c "import sys; sys.path.insert(0, 'code'); import spellcast; print(spellcast.__version__)")
+          tag="v$version"
+          echo "Spellcast3D $version, tag $tag, commit $(git rev-parse --short HEAD)"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+               || [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+              echo "::error::$tag is already released. Bump __version__ in code/spellcast/__init__.py first: a released commit is never changed, users update from it."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # As DEVELOPERS.md checks them out ('check' reads them; 'build' fetches its own copies): TriFlow byte for byte,
+      # level by level (its licence), the others with this machine's line endings, never --recursive.
+      - name: Check out the tools (submodules)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git -c core.autocrlf=false submodule update --init --depth 1 -- code/triflow
+          python -B -c "import subprocess, sys; sys.path.insert(0, 'code'); from spellcast.install import submodules; submodules.init_triflow('git', lambda argv, cwd: subprocess.run(argv, check=True))"
+          git -c submodule.triflow.update=none submodule update --init --depth 1
+          git submodule status
+
+      - name: Download tools\python and tools\git
+        run: python prepare_release.py fetch-tools
+
+      - name: Is it ready to release?
+        run: python prepare_release.py check
+
+      - name: Build the zips
+        run: python prepare_release.py build
+
+      - name: List the zips
+        id: zips
+        shell: bash
+        run: |
+          set -euo pipefail
+          windows="release/spellcast3d-${{ steps.version.outputs.version }}-windows.zip"
+          linux="release/spellcast3d-${{ steps.version.outputs.version }}-linux.zip"
+          ls -l "$windows" "$linux"
+          {
+            echo "| Zip | Size | SHA-256 |"
+            echo "|---|---|---|"
+            for zip in "$windows" "$linux"; do
+              echo "| $(basename "$zip") | $(( $(stat -c %s "$zip") / 1048576 )) MB | \`$(sha256sum "$zip" | cut -d' ' -f1)\` |"
+            done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "linux=$linux" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the zips for testing
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spellcast3d-${{ steps.version.outputs.version }}-test-zips
+          path: |
+            ${{ steps.zips.outputs.windows }}
+            ${{ steps.zips.outputs.linux }}
+          compression-level: 0
+          retention-days: 7
+
+      - name: Publish the release
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ steps.version.outputs.sha }}
+          DRAFT: ${{ inputs.draft && '--draft' || '' }}
+        run: |
+          set -euo pipefail
+          wiki="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/wiki"
+          cat > release-notes.md <<EOF
+          ## Download
+
+          | Your system | Download |
+          |---|---|
+          | **Windows** 10 or 11, 64-bit | \`spellcast3d-$VERSION-windows.zip\` |
+          | **Linux**, 64-bit, glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or later) | \`spellcast3d-$VERSION-linux.zip\` |
+
+          You need an NVIDIA graphics card with 8 GB of video memory or more (GTX 10xx or newer), 16 GB of RAM and about 92 GB of free disk space.
+
+          **Windows:** unzip into a short place with only English letters, for example straight into \`C:\\\` (the zip holds one folder, \`spellcast3d\`, so that gives \`C:\\spellcast3d\`), then double-click \`run-browser\\run-spellcast3d.bat\`.
+
+          **Linux:** you also need NVIDIA's own driver 570 or newer, \`git\`, \`curl\`, \`unzip\` and a C compiler (Ubuntu / Debian: \`sudo apt install git curl unzip build-essential\`). Unzip into a short place, for example your home folder, then run \`./run-browser/run-spellcast3d.sh\` in that folder.
+
+          The first start takes a few minutes and opens your browser. The AI tools then install in the background (30 to 90 minutes, mostly downloads).
+
+          **Already installed?** Close Spellcast3D and run \`tools\\update.bat\` (Linux: \`tools/update.sh\`) instead: it keeps your projects, models and settings.
+
+          Help: [Installation]($wiki/Installation) · [Getting Started]($wiki/Getting-Started) · [Troubleshooting]($wiki/Troubleshooting)
+          EOF
+          gh release create "$TAG" "${{ steps.zips.outputs.windows }}" "${{ steps.zips.outputs.linux }}" \
+            --repo "$GITHUB_REPOSITORY" --target "$SHA" --title "Spellcast3D $VERSION" \
+            --notes-file release-notes.md $DRAFT
+          echo "Released: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG" | tee -a "$GITHUB_STEP_SUMMARY"
