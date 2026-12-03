@@ -82,7 +82,7 @@ exit /b 1
 echo.
 echo ERROR: This is Spellcast3D's source code, not the ready-to-use app.
 echo It has no Python and no AI tools inside, so it cannot start.
-echo Open  https://github.com/IgorAherne/spellcast3d/releases
+echo Open  https://github.com/speedyrulz/Spellcast3d/releases
 echo and under "Assets" download  spellcast3d-VERSION-windows.zip  (the big file).
 echo Do not use "Source code (zip)" or the green "Code" button - they give you this same folder.
 echo Developers: see DEVELOPERS.md.
