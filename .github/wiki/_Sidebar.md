@@ -23,6 +23,6 @@
 - [Editing this Wiki](Editing-this-Wiki)
 
 **Links**
-- [Releases](https://github.com/IgorAherne/spellcast3d/releases/latest)
+- [Releases](https://github.com/speedyrulz/Spellcast3d/releases)
 - [Discord](https://discord.gg/yg4dABJpyZ)
 - [spellcast3d.com](https://spellcast3d.com)
