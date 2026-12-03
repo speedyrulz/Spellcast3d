@@ -1,6 +1,8 @@
 # Spellcast3D for developers
 
-Users install the release zip (see [README.md](README.md)). This page is for working on the code.
+Users install a release zip; the newest release is
+[Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4) (see [README.md](README.md)).
+This page is for working on the code.
 
 ## Setup
 
@@ -51,8 +53,8 @@ as a pinned zip (`code/spellcast/install/sdcpp.py`) and called in-process by
 
 ## Linux
 
-Artists on Linux unpack `spellcast3d-<version>-linux.zip` (see [README.md](README.md)); a plain git clone
-runs the same way. The code is the same; what differs:
+Artists on Linux unpack `spellcast3d-<version>-linux.zip` (1.0.4's: [`spellcast3d-1.0.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip); see
+[README.md](README.md)); a plain git clone runs the same way. The code is the same; what differs:
 
 - **Start**: `run-browser/run-spellcast3d.sh` and `tools/update.sh`. `tools/environment.sh` downloads a
   pinned standalone Python 3.11 into `tools/python`; git is the system's. There is no `fetch-tools` step,
@@ -152,6 +154,9 @@ identical, or look the same where a change is allowed to alter rounding.
 
 ## Making a release
 
+The newest release is [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4) (tag `v1.0.4`), published by the Release
+workflow below.
+
 1. Bump `__version__` in `code/spellcast/__init__.py`, commit and push. The tools' pinned commits must
    already be on GitHub.
 2. `python prepare_release.py check` and fix every `[FAIL]`.
@@ -166,8 +171,8 @@ identical, or look the same where a change is allowed to alter rounding.
 4. Test the zips: unzip Windows' into `C:\` on a clean machine (it becomes `C:\spellcast3d`) and run it;
    unzip Linux' on a Linux machine and run `./run-browser/run-spellcast3d.sh`.
 5. On GitHub: draft a release, upload both zips as assets. Never commit a zip.
-6. Point the download links at the new release: `README.md` and the wiki's Home, Installation and sidebar
-   (`.github/wiki/`) name the version and its zips.
+6. Point the download links at the new release: `README.md`, `DEVELOPERS.md` and the wiki's Home,
+   Installation and sidebar (`.github/wiki/`) name the version and its zips.
 
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (Actions → Release →
 Run workflow; `.github/workflows/release.yml`). On a Windows runner it runs `fetch-tools`, `check` and `build`,
