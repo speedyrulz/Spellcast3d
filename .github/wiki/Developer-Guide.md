@@ -149,7 +149,7 @@ git commit -m "Update Forge"
    `release/spellcast3d-<version>-windows.zip` and `…-linux.zip`. Use `--system windows|linux` for one.
 4. Test each zip on a clean machine.
 5. Draft a GitHub release and upload both zips. **Never commit a zip.**
-6. Point the download links at the new release: `README.md` and the wiki's [Home](Home),
+6. Point the download links at the new release: `README.md`, `DEVELOPERS.md` and the wiki's [Home](Home),
    [Installation](Installation) and sidebar (`.github/wiki/_Sidebar.md`) name the version and its zips.
 
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (*Actions → Release → Run
