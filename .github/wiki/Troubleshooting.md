@@ -1,0 +1,107 @@
+# Troubleshooting
+
+## First steps
+
+1. **Read the black console window.** It says what happened, in plain words. Then start again: finished downloads
+   are kept, and only what's unfinished is redone.
+2. **Read the logs** in `code/logs`:
+   - `install.log`: installing and updating
+   - `hub.log`: the hub (the page's server)
+   - `<tool>.log`: each tool, e.g. `pixal3d.log`, `qwen.log`, `triflow.log`
+   - `multiview-download.log` and the other `*-download.log` files: optional model downloads
+   
+   You can follow any of them live in *Settings → Debugging*, or via **Details** on the status line or the install
+   card.
+3. **If nothing helps, delete `code/venvs` and start again.** Every tool's environment is rebuilt. Your projects and
+   AI models are kept, and so are the installer's big downloads if you keep `code/venvs/downloads`.
+
+## Common problems
+
+### The browser doesn't open
+
+Open Chrome or Edge and go to **http://127.0.0.1:7770**. If port 7770 was busy, the console says which port is used
+instead.
+
+### "Spellcast3D is already running in another window"
+
+Only one hub runs at a time. Use the existing window or tab, or close it first.
+
+### "Spellcast3D cannot run from inside the zip"
+
+Right-click the zip, choose *Extract All…*, then start `run-browser\run-spellcast3d.bat` in the extracted folder.
+
+### Installation fails, or paths are too long
+
+- Unzip to a short path with only English letters, such as `C:\spellcast3d`. Not the Desktop or Downloads.
+- Avoid `&`, `%` and `!` in the folder's path.
+- Make sure the drive has about 92 GB free. The installer checks this first.
+- Windows: the installer checks for the Visual C++ runtime; Linux: glibc 2.35+ and the system libraries the tools
+  load. The console names what's missing.
+
+### "Certificate verify failed"
+
+Something on your PC or network (antivirus, corporate proxy) re-signs secure connections with a certificate of its
+own. Spellcast3D already trusts both Windows' certificate authorities and Mozilla's list. A re-signing program's
+certificate is in neither, so allow Spellcast3D's downloads through it, or run the first install on another network.
+
+### Calibration seems stuck / 3D jobs wait
+
+At the first install, the installer measures the graphics card for Pixal3D. Close heavy programs and **press Enter in
+the console window**. 3D jobs wait until it's done.
+
+### A job waits with "installing"
+
+The tool is still being installed in the background. The header's install pill shows progress. The job starts
+by itself once the tool is ready. Jobs for other tools run meanwhile.
+
+### Out of video memory
+
+- Keep *Settings → Advanced → Share the GPU* **on**, unless you have 24 GB of video memory or more.
+- Close games, Blender and other GPU-heavy programs.
+- Use a smaller `quality` and `text_encoder` in [`spellcast3d-config.ini`](Configuration#model-size-quality)
+  (`Q3_K_M` suits 6 GB cards).
+- Pick *Standard 1K* instead of *High 1.5K* in the 3D stage.
+- *Settings → Debugging* shows the video memory in use.
+
+### A tool seems stuck
+
+*Settings → Debugging* shows each tool's state with **Stop** / **Start** and its live log. If a tool crashes during
+a job, it's restarted once per job and the job goes on with the next prop. In a batch job, the prop that was on the
+card when it crashed is marked failed, not sent again.
+
+### My 3D model was made from the front view only
+
+The prop has several views, but Pixal3D's multi-view models (22 GB) aren't downloaded. Start the download from the 3D
+stage. Afterwards, **Generate 3D** remakes those props from all their views.
+
+### Images or Omni-Texture say there's no image generator
+
+`spellcast3d-config.ini` has a mistake (two backend lines on, none, or an unknown one). The page names the line.
+Fix it, save, and restart. Omni-Texture also needs `backend = qwen`.
+
+### The update refuses: "a file it changes was edited"
+
+You edited a file inside the Spellcast3D folder that the update also changes. Git names it. Undo the edit or move
+the file away, then run the update again. See [Updating](Updating).
+
+### My project file was damaged (power cut, crash)
+
+Every save writes `project.json` safely to disk and keeps the previous version as `project.json.bak`. If
+`project.json` can't be read, Spellcast3D falls back to the backup, and the damaged file is kept as
+`project.json.broken`.
+
+### The 3D view is slow in the browser
+
+Turn on *Settings → Advanced → Faster 3D view: no anti-aliasing*. This helps most on high-resolution screens driven by a
+processor's built-in graphics.
+
+## Reporting a problem
+
+Ask on the [Discord](https://discord.gg/yg4dABJpyZ). Include:
+
+- what you did and what the console said
+- `code/logs/install.log` and the relevant tool log
+- your graphics card, driver version, and Windows or Linux version
+
+For a detailed install log, run the installer with `--verbose`, or set `SPELLCAST_VERBOSE_INSTALL=1` for the
+background installer.

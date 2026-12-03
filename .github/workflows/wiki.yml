@@ -1,0 +1,52 @@
+# Publishes .github/wiki/ to the repository's GitHub wiki (a git repository of its own, <repo>.wiki.git), so the wiki's
+# pages are reviewed in pull requests and kept beside the code. The folder is the source of truth: a page edited on
+# the wiki's web pages is replaced at the next publish, and a page removed from the folder is removed from the wiki.
+name: Wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/wiki/**"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write     # pushing to the wiki's repository
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish the wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/wiki
+
+      - name: Copy .github/wiki into the wiki and push it
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          wiki_url="https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.wiki.git"
+          if ! git clone --depth 1 "$wiki_url" wiki-checkout; then
+            echo "::error::The wiki's repository could not be cloned. Turn the wiki on (Settings > Features > Wikis) and create its first page once on GitHub, then run this workflow again."
+            exit 1
+          fi
+          rsync -a --delete --exclude .git .github/wiki/ wiki-checkout/
+          cd wiki-checkout
+          git add -A
+          if git diff --cached --quiet; then
+            echo "The wiki is up to date."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Wiki from ${GITHUB_SHA::7}: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}"
+          git push origin HEAD
+          echo "Published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/wiki"

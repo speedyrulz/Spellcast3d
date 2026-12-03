@@ -1,0 +1,83 @@
+# Project Files
+
+Where your work is stored, and how. Everything is plain files: back up a project by copying its folder.
+
+## The folders
+
+```
+spellcast3d/
+  projects/
+    .state.json                     which project was opened last
+    .trash/                         empty untitled projects are moved here, never erased
+    <project>/
+      project.json                  the project: its props, their settings and results
+      project.json.bak              the version before the last save
+      props/<prop_id>/              one folder per prop (below)
+      deleted/<prop_id>_<time>/     deleted props, so Ctrl+Z can restore them
+      temp/                         the tools' scratch space during a job; cleared afterwards
+  exports/
+    <project name>/<Prop_name>/     the files you save (see Projection and Export)
+  prompt-library.json               your prompt library, shared by every project
+  spellcast3d-config.ini            your image generator and model sizes
+  code/settings.json                your Settings overrides
+```
+
+None of these are tracked by git, so updates never touch them.
+
+### Project names
+
+A named project's folder name **is** its name, made safe for the file system. An untitled project lives in
+`untitled-YYYYMMDD-HHMMSS/` and shows as *Untitled*, *Untitled 2*, … until you **Save as**. Renaming a project
+renames its folder and its export folder.
+
+### Inside a prop folder
+
+| Path | What |
+|---|---|
+| `images/NNNN.png` | the prop's pictures, generated and imported, numbered in order |
+| `images/.given/NNNN/` | what Qwen-Image was given for a picture and what it answered (Alt + click) |
+| `reference/reference_NNN.<ext>` | example pictures, up to 10 |
+| `viewport/viewport.png` | the picture with marks that *Re-Render Viewport* sends |
+| `mesh/…` | the 3D model (GLB), or your imported model converted to GLB |
+| `omnitexture/ot_NNN/` | Omni-Texture results, each with its painted views, sheets and repaints; the two newest are kept |
+| `retopo/<size>k/` | one clean mesh per size, e.g. `retopo/2k/triflow.obj`, `retopo/0.25k/lato2.obj` |
+| `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; the two newest are kept |
+| `thumbs/<stage>.*` | small pictures for the props list and stage headings |
+| `export_cache/<stage>/<format>/` | FBX/OBJ conversions kept so a re-save is instant |
+
+## project.json
+
+Every change is a **read-modify-write under one lock**, written atomically: a temporary file is written and flushed
+to disk, then renamed over the old one. Before each save, the previous version is kept as `project.json.bak`. If
+`project.json` can't be read (a crash or power cut mid-save, a half-written edit), Spellcast3D loads the backup and keeps
+the unreadable file as `project.json.broken`.
+
+### A prop
+
+Each entry in `props` has an `id`, `name`, `created`, `draft` flag, `thumbs`, and one block per editable stage. Each
+block has `settings` (what you chose) and its results:
+
+| Block | Settings (main ones) | Results |
+|---|---|---|
+| `images` | `prompt`, `width`, `height`, `resolution`, `seed`, `batch_count`, `transparent`, `tileable`, `qwen_model` (`turbo`/`full`/`flux3`), `qwen_steps`, `first_block_cache`; Forge Neo: `negative_prompt`, `checkpoint`, `sampler`, `scheduler`, `steps`, `cfg_scale`, `denoising_strength` | `candidates`, `chosen`, `references`, `views` |
+| `mesh` | `seed`, `resolution` (1024/1536), `decimation_target`, `texture_size`, `geometry` (`pixal3d`/`hi3d`) | `glb`, `source`, `imported`, `geometry`, `textured` |
+| `omnitexture` | `chosen`, `detail` (`original`/`upscaled`/`detailed`), `detail_boldness` | `glb`, `views`, `sheets`, `steps`, `repaints`, `stale`, … |
+| `retopo` | `method` (`triflow`/`lato2`/`imesh`), `sizes`, Instant Meshes' viewer settings, `lato2_seed`, `triflow_quad_ratio`, `triflow_seed`, `uv_leniency` | `obj`, `method`, `source`, `variants`, `accepted`, `stale` |
+| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_retopo`, `stale` |
+
+### Freshness
+
+Results record what they were made from, for example `mesh.source` (the picture or views) and
+`projection.source_mesh` / `source_retopo`. When an input changes, the later results become **stale**, and the page
+shows the amber dot. The page's `stages/rules.js` and the hub's `projects.py` apply the same rules, and tests keep the
+two in step.
+
+### The draft
+
+A project has at most one **draft** prop: the Images workbench before it has a picture. It isn't shown in the props
+list. It becomes a normal prop, at the end of the list, the moment it gets its first chosen picture.
+
+### A new prop's settings
+
+A new prop copies the settings of the last prop, except results and per-prop choices such as `omnitexture.chosen`.
+The retopology method comes from your last pick in any project. The 3D *Shape* comes from the project's last pick.
