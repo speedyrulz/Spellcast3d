@@ -28,7 +28,7 @@ If the download fails, nothing is changed. Check your connection and try again.
 
 If your copy wasn't downloaded with git (no `.git` folder), it can't update itself:
 
-1. Download the newest release zip and unpack it into a **new** folder.
+1. Download the zip of the [newest release](https://github.com/speedyrulz/Spellcast3d/releases/latest) and unpack it into a **new** folder.
 2. Move your `projects` folder into the new one.
 3. To avoid downloading the AI models again, move the `models` folder over too, and `code/forge/models` if you put
    image models there.

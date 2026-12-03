@@ -18,8 +18,8 @@ Spellcast3D folder. Nothing is installed system-wide.
 
 ## Windows
 
-1. Download `spellcast3d-<version>-windows.zip` from the
-   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases).
+1. Download [`spellcast3d-1.0.4-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-windows.zip) (711 MB) from
+   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release.
 2. Unzip it to a **short path that uses only English letters**, for example straight into `C:\`. The zip holds a
    single folder, `spellcast3d`, so you end up with `C:\spellcast3d`.
    - Don't use the Desktop or the Downloads folder.
@@ -41,8 +41,8 @@ sudo apt install git curl unzip build-essential
 
 Then:
 
-1. Download `spellcast3d-<version>-linux.zip` from the
-   [Releases page](https://github.com/speedyrulz/Spellcast3d/releases).
+1. Download [`spellcast3d-1.0.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip) (654 MB) from
+   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release.
 2. Unzip it into a short path, for example your home folder. The zip holds one folder, `spellcast3d`.
 3. In a terminal, in that folder, run:
 
