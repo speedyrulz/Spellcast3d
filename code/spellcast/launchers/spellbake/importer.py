@@ -114,7 +114,9 @@ def _material(spec: MaterialSpec, warn: Callable[[str], None]) -> glb.Material:
                 material.normal = _texture(maps.normal, f"{spec.name} normal", sources.get("normal"))
         if maps.emissive is not None:
             material.emissive = _texture(maps.emissive, f"{spec.name} emissive", sources.get("emissive"))
-            if not any(material.emissive_factor):
+            # A map the artist gave this role glows; a glTF's own one with no factor is switched off in the file.
+            own = any(slot.key == "emissiveTexture" for slot in sources["emissive"].slots)
+            if not own and not any(material.emissive_factor):
                 material.emissive_factor = (1.0, 1.0, 1.0)
         if maps.height is not None:
             warn(f"{spec.name}: its height map has no place in a glTF material, so it was left out.")
