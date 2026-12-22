@@ -884,8 +884,8 @@ def main() -> int:
     try:
         uvicorn.run(LoopbackGuard(app) if is_loopback(args.host) else app, host=args.host, port=args.port,
                     log_level="warning")
-    except OSError as exc:
-        print(f"[spellcast] LATO.2 could not open port {args.port} ({exc}). Another program uses it: wait a moment "
+    except (OSError, SystemExit):       # uvicorn prints why itself, then exits
+        print(f"[spellcast] LATO.2 could not open port {args.port}. Another program uses it: wait a moment "
               "and start LATO.2 again, or change the LATO.2 port in Settings.", flush=True)
         return 1
     return 0
