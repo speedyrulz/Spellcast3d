@@ -781,6 +781,9 @@ function buildProp(prop) {
     boldValue.textContent = `${bold.value} %`;
     bold.style.setProperty('--fill', `${(100 * bold.value) / bold.max}%`);
   };
+  let holding = false;      // the slider is held: the page's updates leave its value alone (as fadeslider.js)
+  bold.addEventListener('pointerdown', () => { holding = true; });
+  for (const end of ['pointerup', 'pointercancel', 'change', 'blur']) bold.addEventListener(end, () => { holding = false; });
   bold.addEventListener('input', showBold);
   bold.addEventListener('change', () => setForAll(id, { detail_boldness: bold.value / 100 }));
   bold.addEventListener('pointerup', () => bold.blur());      // (the keys belong to the viewer again)
@@ -799,7 +802,7 @@ function buildProp(prop) {
     const asked = omniDetailAsked(p);
     detail.set(asked);
     boldRow.hidden = asked !== 'detailed';
-    bold.value = Math.round(omniBoldness(p) * 100);
+    if (!holding) bold.value = Math.round(omniBoldness(p) * 100);
     showBold();
     for (const [i, button] of detail.buttons.entries()) {
       const { value, title } = DETAILS[i];

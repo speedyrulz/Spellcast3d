@@ -126,9 +126,11 @@ export function replaceProp(prop) {
   emit('prop', prop);
 }
 
-/** A new prop at the end of the list, named `name` (the hub's settings for it are the last prop's) -> the prop. */
-export async function addProp(name) {
-  const pid = projectId();
+/**
+ * A new prop at the end of the list, named `name` (the hub's settings for it are the last prop's) -> the prop.
+ * `pid`: its project, the open one unless told.
+ */
+export async function addProp(name, pid = projectId()) {
   const prop = await api('POST', `${projectApi(pid)}/props`, { name });
   if (projectId() === pid && store.project && !store.project.props.some((p) => p.id === prop.id)) {
     store.project.props.push(prop);
@@ -162,8 +164,8 @@ export async function restoreProp(deleted) {
  * its views: `sides` gives the side each one shows (null: none; slicer.importSides), else front, ← left,
  * back, right →, in the order given. The front one (else the first) becomes the chosen picture.
  */
-export async function uploadImages(propId, files, onProgress, sides = null) {
-  const path = `${propApi(projectId(), propId)}/images/upload`;
+export async function uploadImages(propId, files, onProgress, sides = null, pid = projectId()) {
+  const path = `${propApi(pid, propId)}/images/upload`;
   bump('images', propId);
   replaceProp(await uploadFiles(path, files.map((file) => ({ file, path: file.name || 'image.png' })), {
     field: 'files', onProgress, fields: sides ? { sides: JSON.stringify(sides) } : {},
@@ -271,6 +273,7 @@ function applyPending(prop) {
   if (views) prop.images = { ...(prop.images || {}), views };
   const chosen = choosing[prop.id];
   if (chosen && prop.images?.candidates?.includes(chosen)) prop.images = { ...prop.images, chosen };
+  if (placingNow[prop.id]) prop.placement = placingNow[prop.id].placement;
 }
 
 /** Records a settings edit locally right away and saves it to the hub shortly after. */
@@ -285,6 +288,7 @@ export function queueSettings(propId, stage, patch) {
   saveTimer = setTimeout(flushSettings, 500);
 }
 
+const placingNow = {};   // propId -> the placement just set here, until the hub has answered (applyPending)
 let placing = Promise.resolve();   // the placements on their way to the hub, one after the other
 
 /**
@@ -296,8 +300,12 @@ export function savePlacement(propId, placement) {
   if (!prop) return placing;
   prop.placement = placement;
   const project = projectId();
+  const now = { placement };
+  placingNow[propId] = now;
   placing = placing.then(() => api('PATCH', propApi(project, propId), { placement })).catch((e) => {
     toast(`Where the model stands could not be saved: ${e.message || e}`, 'error');
+  }).then(() => inflight.catch(() => {})).then(() => {   // (a settings answer from before it may still come)
+    if (placingNow[propId] === now) delete placingNow[propId];
   });
   return placing;
 }

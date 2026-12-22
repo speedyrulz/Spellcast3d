@@ -484,15 +484,16 @@ function buildChooser(prop) {
    */
   async function importFolder() {
     if (picked || screen !== self) return;
+    const pid = projectId();   // the props go here, whatever project is open once the folder is picked
     picked = true;
     folder.disabled = true;
     try {
       const chosen = await attempt(() => api('POST', '/api/pick-folder'));
       if (!chosen?.folder) return;
-      const made = await attempt(() => api('POST', `${projectApi(projectId())}/import-folder`, { folder: chosen.folder }));
+      const made = await attempt(() => api('POST', `${projectApi(pid)}/import-folder`, { folder: chosen.folder }));
       if (!made) return;
-      await attempt(() => reloadProject());
-      if (made.props?.length) ctx?.select(made.props[0].id);
+      if (projectId() === pid) await attempt(() => reloadProject());
+      if (made.props?.length && projectId() === pid) ctx?.select(made.props[0].id);
       const said = (made.props || []).map((m) => `${m.name}${m.sides?.length ? ` (${m.sides.map((v) => VIEWS[v].short).join(', ')})` : ''}`);
       toast([
         made.props?.length ? `Imported ${plural(made.props.length, 'prop')}: ${said.join(' · ')}.` : 'No prop was imported.',
@@ -512,6 +513,7 @@ function buildChooser(prop) {
   async function importProps(files) {
     if (picked || screen !== self) return;
     const groups = groupPropFiles(files);
+    const pid = projectId();   // all of them go here, also when another project is opened meanwhile
     picked = true;   // no card is taken meanwhile
     folder.disabled = true;
     const made = [];
@@ -523,8 +525,8 @@ function buildChooser(prop) {
         if (g.files.length > MAX_IMPORT) skipped.push(`${g.name}: ${g.files.length - MAX_IMPORT} more than ${MAX_IMPORT}`);
         const sides = own.some((f) => f.side) ? own.map((f) => f.side) : null;
         try {
-          const fresh = await addProp(g.name);
-          await uploadImages(fresh.id, own.map((f) => f.file), null, own.length > 1 ? sides : null);
+          const fresh = await addProp(g.name, pid);
+          await uploadImages(fresh.id, own.map((f) => f.file), null, own.length > 1 ? sides : null, pid);
           made.push({ id: fresh.id, name: g.name, sides: own.map((f) => f.side).filter(Boolean) });
         } catch (e) {
           console.warn(e);
@@ -535,7 +537,7 @@ function buildChooser(prop) {
       picked = false;
       folder.disabled = false;
     }
-    if (made.length) {
+    if (made.length && projectId() === pid) {
       await attempt(() => reloadProject());
       ctx?.select(made[0].id);
     }

@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { emit, on, store } from '../store.js';
-import { attempt } from '../ui.js';
+import { attempt, toast } from '../ui.js';
 
 export const NAME_MAX = 10;
 const SAVE_MS = 500;
@@ -28,7 +28,8 @@ function loadLibrary() {
 }
 
 let saveTimer = null;
-const save = () => attempt(() => api('PUT', '/api/prompt-library', { prompts: store.promptLibrary || [] }));
+// (The PUT replaces the whole list: never before it has been read, or the prompts already there would be lost.)
+const save = () => store.promptLibrary && attempt(() => api('PUT', '/api/prompt-library', { prompts: store.promptLibrary }));
 /** The list changed here: the chips follow at once, the hub shortly after (savePending: at once). */
 function changed() {
   emit('prompts');
@@ -147,9 +148,14 @@ export function libraryPanel() {
     list.replaceChildren(...prompts.map(row));
   }
 
-  function add() {
+  async function add() {
+    if (!store.promptLibrary) await loadLibrary();
+    if (!store.promptLibrary) {
+      toast('Your prompt library could not be read, so nothing was added. Try again in a moment.', 'error');
+      return;
+    }
     const p = { id: `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: '', text: '', shown: true };
-    store.promptLibrary = [...(store.promptLibrary || []), p];
+    store.promptLibrary = [...store.promptLibrary, p];
     changed();
     render();
     const last = list.lastElementChild;
