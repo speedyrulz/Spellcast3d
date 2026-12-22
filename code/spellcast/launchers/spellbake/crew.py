@@ -46,6 +46,22 @@ class CrewError(Exception):
 # ---------------------------------------------------------------------- shared memory
 
 
+def _new_block(size: int) -> shared_memory.SharedMemory:
+    """A new block, its memory really there. Off Windows a block is only promised: with /dev/shm full (64 MB in a
+    Docker container) the first write past its end would kill the process (SIGBUS). CrewError instead."""
+    try:
+        block = shared_memory.SharedMemory(create=True, size=max(size, 1))
+    except OSError as error:
+        raise CrewError(f"no shared memory ({error})") from error
+    if hasattr(os, "posix_fallocate"):
+        try:
+            os.posix_fallocate(block._fd, 0, max(size, 1))      # type: ignore[attr-defined]
+        except OSError as error:
+            release(block)
+            raise CrewError(f"no shared memory ({error})") from error
+    return block
+
+
 def share(thing: Any) -> tuple[shared_memory.SharedMemory, dict[str, Any]]:
     """``thing`` pickled with its arrays laid end to end in a block of shared memory -> the block (keep it
     until every reader is done) and what a reader needs to load ``thing`` from it (``load``)."""
@@ -56,7 +72,7 @@ def share(thing: Any) -> tuple[shared_memory.SharedMemory, dict[str, Any]]:
     for view in views:
         spans.append((end, view.nbytes))
         end += -(-view.nbytes // 64) * 64               # each array on a cache line of its own
-    block = shared_memory.SharedMemory(create=True, size=max(end, 1))
+    block = _new_block(end)
     for (start, size), view in zip(spans, views):
         block.buf[start:start + size] = view
     return block, {"name": block.name, "pickle": base64.b64encode(data).decode("ascii"), "spans": spans}
@@ -84,8 +100,7 @@ def arrays_block(layout: list[tuple[tuple[int, ...], str]], name: str | None = N
     """Arrays of the given (shape, dtype)s in one block of shared memory: a new one, all zeros, or the block
     ``name`` another process made with the same layout."""
     sizes = [int(np.prod(shape)) * np.dtype(dtype).itemsize for shape, dtype in layout]
-    block = (_opened(name) if name is not None
-             else shared_memory.SharedMemory(create=True, size=max(sum(sizes), 1)))
+    block = _opened(name) if name is not None else _new_block(sum(sizes))
     arrays, start = [], 0
     for (shape, dtype), size in zip(layout, sizes):
         arrays.append(np.ndarray(shape, dtype=dtype, buffer=block.buf[start:start + size]))
@@ -250,6 +265,9 @@ class Crew:
         """Ends the workers (at once: whatever they were doing is no longer wanted)."""
         with self._lock:
             workers, self.workers = self.workers, []
+        for worker in workers:      # first: a thread that still waits for an answer holds the worker's stream
+            if worker.poll() is None:
+                worker.kill()
         for worker in workers:
             for stream in (worker.stdin, worker.stdout):
                 try:
@@ -257,8 +275,6 @@ class Crew:
                         stream.close()
                 except OSError:
                     pass
-            if worker.poll() is None:
-                worker.kill()
         for worker in workers:
             try:
                 worker.wait(timeout=5)

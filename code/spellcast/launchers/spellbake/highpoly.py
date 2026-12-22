@@ -16,6 +16,7 @@ through the high poly's own per-fragment MikkTSpace frame.
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -273,6 +274,13 @@ def load(path: str | Path, progress: Callable[[float, str], None] | None = None)
     for index, spec in enumerate(source.materials):
         report(0.3 + 0.5 * index / len(source.materials), f"Loading the textures of {spec.name}…")
         materials.append(_material(spec, warnings.append))
+
+    # The baked material has one cutoff, the lowest (bake._alpha_mode): a cutout with a higher one has its alpha
+    # brought down in proportion, so that the same parts of it stay cut away.
+    masks = [m.alpha_cutoff for m in materials if m.alpha_mode == "MASK"]
+    if masks and 0 < min(masks) < max(masks) and all(m.alpha_mode != "BLEND" for m in materials):
+        materials = [m if m.alpha_mode != "MASK" else dataclasses.replace(
+            m, base_color_factor=m.base_color_factor * [1.0, 1.0, 1.0, min(masks) / m.alpha_cutoff]) for m in materials]
 
     report(0.8, "Preparing the high-poly surface…")
     positions = source.vertices.astype(np.float64)

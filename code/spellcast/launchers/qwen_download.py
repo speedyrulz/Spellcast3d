@@ -38,6 +38,7 @@ import argparse
 import errno
 import sys
 import time
+import urllib.error
 from pathlib import Path
 from typing import Iterator
 
@@ -74,8 +75,11 @@ def disk_full(error: BaseException | None) -> bool:
 
 
 def access_denied(error: BaseException | None) -> bool:
-    """The folder cannot be written (or the file is held by another program): trying again later changes nothing."""
-    return any(isinstance(e, PermissionError) for e in _causes(error))
+    """The folder cannot be written (or the file is held by another program): trying again later changes nothing.
+    A connection that a firewall refuses is a PermissionError too, inside a URLError: no matter of the folder."""
+    causes = list(_causes(error))
+    return (any(isinstance(e, PermissionError) for e in causes)
+            and not any(isinstance(e, urllib.error.URLError) for e in causes))
 
 
 def part_bytes(dst: Path) -> int:

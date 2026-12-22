@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -151,3 +152,36 @@ def test_a_backup_that_cannot_be_moved_never_stops_a_save(tmp_path: Path, monkey
     paths.write_text_atomic(target, "new", durable=True, keep=keep)
     assert target.read_text(encoding="utf-8") == "new" and not keep.exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["x.json"]          # no temp file stays behind
+
+
+def _zipped(tmp_path: Path, spoil: Any) -> Path:
+    path = tmp_path / "chair.zip"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("chair.obj", "v 0 0 0\n" * 500)
+    data = bytearray(path.read_bytes())
+    spoil(data)
+    path.write_bytes(data)
+    return path
+
+
+def _spoil_contents(data: bytearray) -> None:
+    data[45:50] = b"\xff" * 5
+
+
+def _spoil_checksum(data: bytearray) -> None:
+    for at in (14, data.index(b"PK\x01\x02") + 16):
+        data[at] ^= 0xFF
+
+
+def _deflate64(data: bytearray) -> None:
+    for at in (8, data.index(b"PK\x01\x02") + 10):
+        data[at] = 9
+
+
+@pytest.mark.parametrize("spoil, words", [(_spoil_contents, "is damaged"), (_spoil_checksum, "is damaged"),
+                                          (_deflate64, "packed in a way Spellcast3D cannot read")])
+def test_a_zip_that_cannot_be_unpacked_is_said(tmp_path: Path, spoil: Any, words: str) -> None:
+    path = _zipped(tmp_path, spoil)
+    (tmp_path / "out").mkdir()
+    with path.open("rb") as src, pytest.raises(ProjectError, match=words):
+        projects.save_model_files(tmp_path / "out", [("chair.zip", src)])

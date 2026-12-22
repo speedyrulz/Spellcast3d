@@ -389,7 +389,8 @@ export function createPropList(handlers) {
       if (refocus) t.el.focus({ preventScroll: true });
       if (save && value && value !== t.propName) {
         t.name.textContent = value;
-        await attempt(() => renameProp(t.id, value));
+        const saved = await attempt(() => renameProp(t.id, value).then(() => true));
+        if (!saved) t.name.textContent = t.propName;   // the hub did not take it: the name it has
       }
     };
     input.addEventListener('keydown', (e) => {

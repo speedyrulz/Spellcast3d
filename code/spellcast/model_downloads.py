@@ -130,7 +130,7 @@ def downloaded_bytes(model: str, quality: str, folder: Path | None = None, names
     <name>.part so far."""
     files = manifest(model, quality, folder)
     if names is not None:
-        files = {name: files[name] for name in names}
+        files = {name: files[name] for name in names if name in files}     # (as BackgroundDownload._total)
     return models.present_bytes(folder or MODELS[model].folder, files)
 
 
@@ -298,7 +298,9 @@ class BackgroundDownload:
 
     def _total(self, names: list[str]) -> int:
         files = manifest(self.model, self.quality, self.folder)
-        return sum(files[name][0] for name in names) if names else total_bytes(self.model, self.quality, self.folder)
+        # A bigger file the artist puts there meanwhile takes the place of the one being downloaded (manifest).
+        return (sum(files[name][0] for name in names if name in files) if names
+                else total_bytes(self.model, self.quality, self.folder))
 
     def snapshot(self) -> dict[str, Any]:
         """/api/status "qwen_full" | "flux3": {"available", "downloading", "waiting", "done_bytes", "total_bytes",

@@ -429,7 +429,11 @@ def _bake_texels_with(workers: crew.Crew, job: _Job, ring: float, report: Progre
     resolution = job.resolution
     rows = CREW_BAND_ROWS
     shared, parts = crew.share(job_parts(job, ring, rows))
-    block, maps = shared_maps(job)
+    try:
+        block, maps = shared_maps(job)
+    except BaseException:
+        crew.release(shared)
+        raise
     maps.block = block
     try:
         workers.everyone({"job": parts, "maps": block.name})

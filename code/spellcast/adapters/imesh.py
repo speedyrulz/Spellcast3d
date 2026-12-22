@@ -204,8 +204,10 @@ class ImeshAdapter(ToolAdapter):
             stats = {key: result.get(key) for key in ("vertices", "faces", "has_uv", "seconds", "warning")}
             return {"size": size, "obj": obj, "stats": stats}
 
-        made = await variants.make_each(ctx, variants.to_make(prop, params), 1.0, make)
+        sizes = variants.to_make(prop, params)
+        made = await variants.make_each(ctx, sizes, 1.0, make)
         ctx.report(1.0, "Clean meshes saved.")
+        ctx.completed = len(made) == len(sizes)    # a solve can't be stopped: made in full, though cancelled meanwhile
         return {"variants": [mesh for _size, mesh in made], "method": paths.IMESH, "source": glb,
                 "saved_from": "auto"}
 

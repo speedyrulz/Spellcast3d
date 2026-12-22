@@ -14,6 +14,7 @@ from .base import StageContext, StageError, ToolNeedsRestart
 
 NO_SIZES = ("This prop asks for no clean mesh: type how many thousand vertices it should have in a box on its "
             "tile in the Retopo stage.")
+Failed = list[tuple[float, StageError]]
 
 
 def sizes_of(settings: Mapping[str, Any]) -> list[float]:
@@ -64,7 +65,7 @@ async def make_each(ctx: StageContext, sizes: list[float], share: float,
     failure is raised. A cancel stops before the next size, and keeps what was made; ToolNeedsRestart (the tool must
     start afresh) stops at once."""
     made: list[tuple[float, Any]] = []
-    failed: list[tuple[float, StageError]] = []
+    failed: Failed = []
     for index, size in enumerate(sizes):
         if index and ctx.cancelled():
             break
@@ -76,8 +77,30 @@ async def make_each(ctx: StageContext, sizes: list[float], share: float,
             if ctx.cancelled() and made:
                 break
             failed.append((size, e))
+    _tell(ctx, made, failed)
+    return made
+
+
+async def unwrap_each(ctx: StageContext, made: list[tuple[float, Any]],
+                      unwrap: Callable[[float, Any], Awaitable[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """unwrap(size, what make_each returned for it) for each clean mesh -> the variants. One that fails is told and
+    the others are kept, as in make_each."""
+    meshes: list[dict[str, Any]] = []
+    failed: Failed = []
+    for size, result in made:
+        try:
+            meshes.append(await unwrap(size, result))
+        except ToolNeedsRestart:
+            raise
+        except StageError as e:
+            failed.append((size, e))
+    _tell(ctx, meshes, failed)
+    return meshes
+
+
+def _tell(ctx: StageContext, made: list[Any], failed: Failed) -> None:
+    """The sizes that failed, told with the result; raises the first failure when there is no result."""
     if not made:
         raise failed[0][1]
     if failed and ctx.warn is not None:
         ctx.warn(" ".join(f"{projects.retopo_size_name(size)} vertices: {e}" for size, e in failed))
-    return made

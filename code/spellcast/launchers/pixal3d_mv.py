@@ -286,6 +286,8 @@ def open_crop(path: str, rect: Sequence[int] | None, azimuth: int = 0) -> Any:
 
     with Image.open(path) as source:
         picture = ImageOps.exif_transpose(source)
+        if picture.mode.startswith("I;16"):     # Pillow's convert cuts 16-bit grey off at 255 (white) instead
+            picture = picture.point(lambda value: value * (1 / 256)).convert("L")
         # Palette, grey, 16-bit: the resize and the matte need RGB(A). A colour key (PNG tRNS on RGB) becomes
         # an alpha here: resized, its pixels blend with their neighbours and no longer match the key.
         transparent = "A" in picture.getbands() or "transparency" in picture.info

@@ -43,6 +43,7 @@ import threading
 import time
 import unicodedata
 import zipfile
+import zlib
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -2822,8 +2823,15 @@ class _ModelFileWriter:
                 if member.flag_bits & 0x1:
                     raise ProjectError(f'"{name}" is password-protected. Unpack it yourself and choose '
                                        f"the files instead.")
-                with archive.open(member) as src:
-                    self.add(member.filename, src)
+                try:
+                    with archive.open(member) as src:
+                        self.add(member.filename, src)
+                except NotImplementedError as e:        # Deflate64, say: Windows' own .zip of a file over 2 GB
+                    raise ProjectError(f'"{name}" is packed in a way Spellcast3D cannot read. Unpack it yourself '
+                                       f"and choose the files instead.") from e
+                except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+                    raise ProjectError(f'"{name}" is damaged: "{member.filename}" in it cannot be read. Download '
+                                       f"or pack it again.") from e
 
 
 def _import_path(name: str) -> str | None:

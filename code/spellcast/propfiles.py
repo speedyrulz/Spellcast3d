@@ -9,7 +9,8 @@ A side word ("front", "back" or "rear", "left", "right") at the start or the end
 separators: "_", "-", a space, a dot) is the side; the rest, with the separators as spaces, is the prop's name
 ("Knight", "Dragon", "Ork"). A file that is nothing but a side word ("front.png" in a folder "knight") takes its
 folder's name. A name without a side word is a prop of its own, with that one picture ("barrel.png" -> "Barrel").
-Two files with the same prop and side are not the same prop: the second keeps what is left of its name.
+Two files with the same prop and side are not the same prop: the second keeps what is left of its name. Nor are two
+files of the same name without a side word (in two subfolders): the second is "Barrel 2".
 """
 
 from __future__ import annotations
@@ -76,7 +77,12 @@ def group_prop_files(paths: list[str]) -> list[tuple[str, list[tuple[str, str | 
     for path in paths:
         prop, side = prop_of(path)
         if not side:
-            claim(prop_name(_parts(path)[0]) or prop or "Prop", path, None)
+            own = name = prop_name(_parts(path)[0]) or prop or "Prop"
+            n = 2                       # "a/barrel.png" and "b/barrel.png": two props, not two sides of one
+            while any(s is None for _, s in groups.get(name.lower(), {"files": []})["files"]):
+                name = f"{own} {n}"
+                n += 1
+            claim(name, path, None)
             continue
         if side not in groups.get(prop.lower(), {"sides": set()})["sides"]:
             claim(prop, path, side)

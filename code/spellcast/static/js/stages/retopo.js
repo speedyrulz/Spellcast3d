@@ -880,7 +880,7 @@ export default {
   id: 'retopo',
   title: 'Retopo',
   ctaLabel: 'Project textures',
-  ctaHover: () => waitingHint(boxesOf()) || CTA_HOVER,
+  ctaHover: () => waitingHint(boxesOf().filter(inStage)) || CTA_HOVER,
   plus: null,
 
   mount(el, c) {

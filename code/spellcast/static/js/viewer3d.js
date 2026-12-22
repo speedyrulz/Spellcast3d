@@ -210,6 +210,7 @@ class ModelViews {
     // An OBJ (loadObj) brings its own lines, the file's polygon edges: they are its wireframe.
     this.edges = object.userData.edges || null;
     this.back = new WeakSet();   // the materials setBack moved back in depth
+    this.shaders = new Map();    // own material -> its shader hooks before replaceMap patched it
     this.layers = new Map();     // url -> a picture laid out like the base colour map (applyLayer)
     this.layerMade = new Map();  // 'all' | 'flat' | 'clay' -> Map(own material -> the material that carries a layer)
   }
@@ -269,8 +270,8 @@ class ModelViews {
       if (!m) {
         if (kind === 'all') {
           m = own.clone();
-          m.onBeforeCompile = own.onBeforeCompile;   // (a baked model's Mikk tangent frame: patchMikk)
-          m.customProgramCacheKey = own.customProgramCacheKey;
+          // (a baked model's Mikk tangent frame: patchMikk)
+          [m.onBeforeCompile, m.customProgramCacheKey] = this.shaders.get(own) || [own.onBeforeCompile, own.customProgramCacheKey];
         } else if (kind === 'flat') {
           m = mapMaterial(MAP_VIEWS.basecolor, own, texture);
         } else {
@@ -362,6 +363,8 @@ class ModelViews {
     for (const { own } of this.meshes) {
       for (const m of [own].flat()) {
         if (m.map !== from) continue;
+        // (a layer's texture needs no patch: applyLayer takes the shader from before it)
+        if (!this.shaders.has(m)) this.shaders.set(m, [m.onBeforeCompile, m.customProgramCacheKey]);
         m.map = to;
         patch?.(m);
         for (const mode of ['basecolor', 'opacity']) {

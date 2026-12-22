@@ -495,7 +495,7 @@ def test_the_folder_grouping_rules_are_the_same_on_the_page_and_in_the_hub() -> 
     names = ["knight_front.png", "dragon_front.png", "knight_back.png", "dragon-left.png", "Front_Ork.png", "ork back.jpg",
              "barrel.png", "knight_right.png", "knight_front (2).png", "Knight-Front.png", "knight front.jpg",
              "frontier_post.png", "props/knight/front.png", "props/knight/back.png", "front.png", "KNIGHT_left.png",
-             "knight.png", "old_barrel-01.webp", "Left-old_barrel.webp", "art/dragon.right.png"]
+             "knight.png", "old_barrel-01.webp", "Left-old_barrel.webp", "art/dragon.right.png", "a/barrel.png", "b/barrel.jpg"]
     script = (
         "import { groupPropFiles } from 'file:///" + str(WEB_TESTS.parents[1] / "spellcast" / "static" / "js" / "stages" / "propfiles.js").replace("\\", "/") + "';\n"
         "const names = " + json.dumps(names) + ";\n"

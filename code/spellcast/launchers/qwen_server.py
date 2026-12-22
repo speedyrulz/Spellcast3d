@@ -1929,8 +1929,9 @@ class QwenEngine:
 # ---- pictures in and out (Pillow) ----------------------------------------------------------------------------------
 
 def open_picture(path: Path) -> Any:
-    """A picture file decoded (PIL; the file is closed again)."""
-    from PIL import Image
+    """A picture file decoded (PIL; the file is closed again), turned as the browser shows it: what the artist brushes
+    over a photo lies on it upright."""
+    from PIL import Image, ImageOps
 
     picture = Image.open(path)
     try:
@@ -1938,6 +1939,9 @@ def open_picture(path: Path) -> Any:
     except BaseException:
         picture.close()
         raise
+    if picture.mode.startswith("I;16"):     # 16-bit grey: Pillow's convert cuts it off at 255 (white) instead
+        picture = picture.point(lambda value: value * (1 / 256)).convert("L")
+    ImageOps.exif_transpose(picture, in_place=True)
     return picture
 
 
@@ -2003,9 +2007,7 @@ def load_reference(path: Path, decoded: Callable[[Path], Any] | None = None) -> 
             picture = ImageOps.exif_transpose(decoded(path))
             picture.load()
         else:
-            with Image.open(path) as opened:
-                picture = ImageOps.exif_transpose(opened)
-                picture.load()
+            picture = open_picture(path)
     except Exception as exc:
         raise InputProblem(f"The example picture {path.name} could not be read ({type(exc).__name__}). Use a PNG, "
                            f"JPG or WEBP picture.") from exc
@@ -3569,8 +3571,8 @@ def main() -> int:
     try:
         uvicorn.run(LoopbackGuard(app) if is_loopback(args.host) else app, host=args.host, port=args.port,
                     log_level="warning")
-    except OSError as exc:
-        print(f"[spellcast] Qwen-Image could not open port {args.port} ({exc}). Another program uses it: wait a "
+    except (OSError, SystemExit):       # uvicorn prints why itself, then exits
+        print(f"[spellcast] Qwen-Image could not open port {args.port}. Another program uses it: wait a "
               "moment and start Qwen-Image again, or change the Qwen-Image port in Settings.", flush=True)
         code = 1
     sys.stdout.flush()

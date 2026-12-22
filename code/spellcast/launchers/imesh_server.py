@@ -672,8 +672,14 @@ def _kill_tree(proc: subprocess.Popen[str]) -> None:
     """The worker and anything it started (Windows: taskkill /T /F; elsewhere its process group), then make sure
     it is gone."""
     if proc.poll() is None and os.name != "nt":
-        with contextlib.suppress(OSError):
-            os.killpg(proc.pid, signal.SIGKILL)
+        # SIGTERM first: it ends them at once too, but spares Python's resource tracker, which then frees the bake's
+        # shared memory (/dev/shm); killed with them, that memory stays taken until the computer starts again.
+        for ending in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, ending)
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(5)
+                break
     elif proc.poll() is None:
         taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
         subprocess.run([str(taskkill), "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,

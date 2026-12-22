@@ -56,6 +56,12 @@ test('names differing only in case are one prop; a sideless picture joins its na
   assert.deepEqual(summary(got), [['Knight', [['Knight_front.png', 'front'], ['KNIGHT_back.png', 'back'], ['knight.png', null]]]]);
 });
 
+test('two sideless pictures of one name (in two folders) are two props, not two sides of one', () => {
+  const got = groupPropFiles(files('a/barrel.png', 'b/barrel.png', 'Barrel.jpg', 'barrel_back.png'));
+  assert.deepEqual(got.map((g) => [g.name, g.files.map((f) => f.side)]),
+    [['Barrel', [null, 'back']], ['Barrel 2', [null]], ['Barrel 3', [null]]]);
+});
+
 test('a drop is "several props" only when more than one prop has a side word', () => {
   assert.equal(severalProps(files('knight_front.png', 'knight_back.png')), false, 'one prop: the usual import');
   assert.equal(severalProps(files('knight_front.png', 'dragon_front.png')), true);

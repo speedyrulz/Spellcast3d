@@ -339,7 +339,7 @@ export function createSlicer(propId, { toolbar = null, onSave = null, onSlice = 
   let drag = null;          // {id, a, b, x, y, far, square} while a slice is drawn
   let moving = null;        // {id, x, y, rect, btn} while a slice is moved by its move button
   let drawn = null;
-  let copiedTimer = null;
+  const flashing = new Map();   // button -> the timer that ends its "Copied" / "Saved"
   const past = history();
   const dropUndo = undoList(() => past.newest);
 
@@ -418,11 +418,11 @@ export function createSlicer(propId, { toolbar = null, onSave = null, onSlice = 
   function flash(btn, label, word, done) {
     label.textContent = done;
     btn.classList.add('done');
-    clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
+    clearTimeout(flashing.get(btn));
+    flashing.set(btn, setTimeout(() => {
       label.textContent = word;
       btn.classList.remove('done');
-    }, 1600);
+    }, 1600));
   }
 
   // ---- changes, undo --------------------------------------------------------------------------------
@@ -782,7 +782,7 @@ export function createSlicer(propId, { toolbar = null, onSave = null, onSlice = 
 
     destroy() {
       clearTimeout(glowTimer);
-      clearTimeout(copiedTimer);
+      for (const timer of flashing.values()) clearTimeout(timer);
       if (inToolbar) toolbar.replaceChildren();
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('keyup', onKey, true);

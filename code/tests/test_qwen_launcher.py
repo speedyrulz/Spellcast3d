@@ -3150,3 +3150,24 @@ def test_what_the_model_was_given_is_kept_for_the_artist_to_look_at(root: Path) 
     blocked.parent.mkdir(parents=True, exist_ok=True)
     blocked.write_text("a file where the folder would be", encoding="utf-8")
     assert client.post("/spellcast/generate", json=_request(root, given_dir=str(blocked)).model_dump()).status_code == 200
+
+
+@needs_pil
+def test_a_photo_is_opened_as_the_browser_shows_it(tmp_path: Path) -> None:
+    """The camera's "turned" mark applied, for the picture under a mask as for an example; 16-bit grey keeps its greys."""
+    from PIL import Image
+
+    photo = Image.new("RGB", (64, 32), (200, 0, 0))
+    photo.paste((0, 0, 200), (0, 16, 64, 32))
+    turned = Image.Exif()
+    turned[0x0112] = 3                      # upside down
+    photo.save(tmp_path / "photo.png", exif=turned)
+    mask = Image.new("L", (64, 32), 0)
+    mask.paste(255, (0, 0, 8, 8))
+    mask.save(tmp_path / "mask.png")
+    rest, _brushed = server.change_of(str(tmp_path / "photo.png"), str(tmp_path / "mask.png"), (64, 32))
+    assert rest.getpixel((5, 2))[:3] == (0, 0, 200) and rest.getpixel((5, 30))[:3] == (200, 0, 0)
+    assert server.load_reference(tmp_path / "photo.png").getpixel((5, 2))[:3] == (0, 0, 200)
+
+    Image.new("I;16", (8, 8), 0x8000).save(tmp_path / "grey.png")
+    assert server.load_reference(tmp_path / "grey.png").getpixel((0, 0)) == (128, 128, 128, 255)

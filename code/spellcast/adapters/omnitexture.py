@@ -1139,7 +1139,7 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
     if lost:
         log.warning("Omni-Texture: %s", lost)
         if ctx.warn is not None:
-            ctx.warn(" ".join(words for words in (painted.warning, lost) if words))
+            ctx.warn(lost)
     ctx.report(1.0, "OmniTextured.")
     if ctx.cancelled():                 # a cancel after the last view: made in full all the same, and saved
         ctx.completed = True

@@ -8,7 +8,8 @@
 // ("Knight", "Dragon", "Ork"). A file that is nothing but a side word ("front.png" in a folder "knight") takes its
 // folder's name. A name without a side word is a prop of its own, with that one picture ("barrel.png" -> "Barrel").
 // Two files with the same prop and side ("knight_front.png" and "knight_front (2).png") are not the same prop:
-// the second keeps what is left of its name ("Knight (2)"). Pure functions: code/tests/web/propfiles.test.mjs.
+// the second keeps what is left of its name ("Knight (2)"). Nor are two of the same name without a side word (in two
+// folders): the second is "Barrel 2". Pure functions: code/tests/web/propfiles.test.mjs.
 
 const SIDES = { front: 'front', back: 'back', rear: 'back', left: 'left', right: 'right' };
 const SEP = '[\\s_\\-.]+';
@@ -71,7 +72,10 @@ export function groupPropFiles(files) {
     const path = file.webkitRelativePath || file.name || '';
     const { prop, side } = propOf(path);
     if (!side) {
-      claim(propName(parts(path).stem) || prop || 'Prop', file, null);
+      const own = propName(parts(path).stem) || prop || 'Prop';
+      let name = own;   // "a/barrel.png" and "b/barrel.png": two props, not two sides of one
+      for (let n = 2; groups.get(name.toLowerCase())?.files.some((f) => !f.side); n++) name = `${own} ${n}`;
+      claim(name, file, null);
       continue;
     }
     const taken = groups.get(prop.toLowerCase())?.sides.has(side);
