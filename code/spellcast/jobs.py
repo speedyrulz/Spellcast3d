@@ -209,6 +209,10 @@ class Job:
         return {prop_id: base.PROP_DONE if index < whole else base.PROP_CANCELLED
                 for index, prop_id in enumerate(self.prop_ids[:self.done])}
 
+    def warn(self, prop_id: str, text: str) -> None:
+        """What the artist is told with the prop's result, after what was said of it before, if anything."""
+        self.warnings[prop_id] = " ".join(words for words in (self.warnings.get(prop_id), str(text)) if words)
+
     def to_dict(self) -> dict[str, Any]:
         # progress.preview only while there is a picture: GET url answers with it, and v changes with every new one
         # (and the prop it is of: the one on the card)
@@ -692,11 +696,8 @@ class JobQueue:
             job.current_prop = current if current in job.props else None
             self._tally(job)
 
-        def warn(prop_id: str, text: str) -> None:      # (after what its own stage said, if anything)
-            job.warnings[prop_id] = " ".join(words for words in (job.warnings.get(prop_id), str(text)) if words)
-
         return AfterContext(project=job.project, stage=job.stage, settings=self.settings.get(),
-                            cancelled=lambda: job.cancel_requested, update=update, finish=finish, warn=warn,
+                            cancelled=lambda: job.cancel_requested, update=update, finish=finish, warn=job.warn,
                             set_part=set_part, lend_card=self.procman.lend_card)
 
     # ---- a job whose tool takes all the props at once -------------------------------------------
@@ -984,7 +985,7 @@ class JobQueue:
             ctx = StageContext(project=job.project, prop_id=prop_id, prop_dir=prop_dir, base_url=tp.base_url,
                                client=self.client, settings=self.settings.get(), report=report,
                                cancelled=lambda: job.cancel_requested, stage=job.stage, unwrapper=unwrapper,
-                               warn=lambda text: job.warnings.__setitem__(prop_id, str(text)), preview=preview,
+                               warn=lambda text: job.warn(prop_id, text), preview=preview,
                                release=release, upcoming=upcoming)
             job.message = f"Working on {prop.get('name') or prop_id}…"
             patch = await adapter.run_stage(ctx, prop, params)

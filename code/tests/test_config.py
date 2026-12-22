@@ -8,6 +8,7 @@ Fast (no network, no GPU). Run with the hub venv:  python -m pytest -p no:cachep
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -19,7 +20,7 @@ from fastapi.testclient import TestClient
 from spellcast import config, paths
 from spellcast.install import state
 from spellcast.projects import ProjectStore
-from spellcast.server import ConfigWatch, config_changed, create_app
+from spellcast.server import ConfigWatch, _config_choice, config_changed, create_app
 from spellcast.settings import SettingsStore
 
 TEMPLATE = paths.CONFIG_TEMPLATE.read_text(encoding="utf-8")
@@ -363,6 +364,13 @@ def test_what_the_hub_says_when_the_file_changed() -> None:
     assert config_changed(qwen, big) == ("spellcast3d-config.ini now picks Qwen-Image 2.1's model size Q8_0. Close "
                                          "Spellcast3D and start it again to use it (it downloads that size first; "
                                          "Q4_K_M runs until then).")
+    # Its text encoder alone (read once, at the start): said as well.
+    encoder = config.parse(TEMPLATE.replace("text_encoder = UD-Q4_K_XL", "text_encoder = Q8_0"))
+    assert config_changed(qwen, encoder) == ("spellcast3d-config.ini now picks Qwen-Image 2.1's text encoder Q8_0. "
+                                             "Close Spellcast3D and start it again to use it (it downloads it first; "
+                                             "UD-Q4_K_XL runs until then).")
+    assert _config_choice(qwen) != _config_choice(encoder)
+    assert _config_choice(forge) == _config_choice(dataclasses.replace(forge, text_encoder="Q8_0"))     # not Forge's
     said = config_changed(qwen, typo)
     assert said.startswith('spellcast3d-config.ini was changed and has a mistake now: spellcast3d-config.ini, line 6: '
                            '"forg" is not an image generator')

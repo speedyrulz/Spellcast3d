@@ -250,7 +250,7 @@ async def run(ctx: AfterContext, items: list[BatchItem]) -> None:
                                                                   "models": str(paths.MODELS_DETAIL)})
                             loaded = True
                         await _enlarge(ctx, worker, item, kind, network)
-                    except StageError as exc:
+                    except (StageError, OSError) as exc:    # (OSError: another program holds the new picture)
                         if not ctx.cancelled():
                             ctx.warn(item.prop_id, f"Its painted views were not made larger. {exc} {KEPT}")
                             await ctx.finish(item.prop_id, None)

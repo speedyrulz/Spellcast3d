@@ -305,3 +305,20 @@ def test_the_plan_a_jobs_worker_kept_goes_once_the_pass_is_over_or_never_comes(t
     assert [plan.is_file() for plan in plans] == [True, True, False]
     made.run(items)
     assert not any(plan.exists() for plan in plans)
+
+
+def test_a_picture_another_program_holds_costs_its_own_prop_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows an antivirus can hold the picture just made: its prop keeps its painting, and is told."""
+    made = Pass(monkeypatch)
+    real, refused = omnitexture_detail.os.replace, []
+
+    def replace(src: Any, dst: Any) -> None:
+        if not refused:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied", str(src))
+        real(src, dst)
+
+    monkeypatch.setattr(omnitexture_detail.os, "replace", replace)
+    made.run([_item(tmp_path, name) for name in "abc"])
+    assert made.finished["a"] is None and made.finished["b"] and made.finished["c"]
+    assert list(made.warnings) == ["a"] and "Access is denied" in made.warnings["a"]

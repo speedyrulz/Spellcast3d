@@ -143,14 +143,17 @@ class Lato2Adapter(ToolAdapter):
 
         made = await variants.make_each(ctx, sizes, GENERATING, make)
         ctx.report(GENERATING, "Unwrapping the UVs (xatlas, on the CPU)…")
-        meshes = []
-        for size, (raw, result) in made:
+
+        async def unwrap(size: float, done: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+            raw, result = done
             obj = f"{variants.folder(size)}/{OBJ}"
             unwrapped = await ctx.unwrap(raw, obj, settings["uv_leniency"])
             _remove(ctx.prop_dir / raw)        # only the unwrapped copy is kept (as TriFlow's adapter does)
-            meshes.append({"size": size, "obj": obj, "stats": self._stats(size, settings, result, unwrapped)})
+            return {"size": size, "obj": obj, "stats": self._stats(size, settings, result, unwrapped)}
+
+        meshes = await variants.unwrap_each(ctx, made, unwrap)
         ctx.report(1.0, "Clean meshes saved.")
-        ctx.completed = len(made) == len(sizes)    # made in full, even when the job was cancelled meanwhile
+        ctx.completed = len(meshes) == len(sizes)    # made in full, even when the job was cancelled meanwhile
         return {"variants": meshes, "method": self.tool_id, "source": glb, "saved_from": "auto"}
 
     @staticmethod

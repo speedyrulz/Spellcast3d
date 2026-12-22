@@ -9,6 +9,7 @@ stable-diffusion.cpp, so download.pytorch.org and pip's room for PyTorch do not 
 
 from __future__ import annotations
 
+import http.client
 import math
 import os
 import platform
@@ -352,7 +353,7 @@ def _reachable(url: str) -> str | None:
     except urllib.error.HTTPError as e:
         # 404/405 still prove the server is there; 403/407/429/5xx usually mean a proxy or firewall.
         return None if e.code in (404, 405) else f"the server answered HTTP {e.code}"
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:    # (the last: no HTTP answer at all)
         return str(getattr(e, "reason", e))
 
 

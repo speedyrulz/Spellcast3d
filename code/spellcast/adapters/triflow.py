@@ -193,15 +193,18 @@ class TriflowAdapter(ToolAdapter):
             leniency = min(max(float(params.get("uv_leniency", projects.UV_LENIENCY)), 0.0), 1.0)
         except (TypeError, ValueError):
             leniency = projects.UV_LENIENCY
-        meshes = []
-        for size, (raw, result) in made:
+
+        async def unwrap(size: float, done: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+            raw, result = done
             obj = f"{variants.folder(size)}/{OBJ}"
             unwrapped = await ctx.unwrap(raw, obj, leniency)
             _remove(ctx.prop_dir / raw)
-            meshes.append({"size": size, "obj": obj, "stats": self._stats(size, wanted, result, unwrapped)})
+            return {"size": size, "obj": obj, "stats": self._stats(size, wanted, result, unwrapped)}
+
+        meshes = await variants.unwrap_each(ctx, made, unwrap)
         ctx.report(1.0, "Clean meshes saved.")
         # TriFlow can't stop in the middle of a mesh: after a cancel the one under way is still made, and saved
-        ctx.completed = len(made) == len(sizes)
+        ctx.completed = len(meshes) == len(sizes)
         return {"variants": meshes, "method": self.tool_id, "source": glb, "saved_from": "auto"}
 
     @staticmethod
