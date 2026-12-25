@@ -2,25 +2,27 @@
 // run by Instant Meshes' process). The high poly is the 3D model, or its Omni-Texture while the prop is chosen for
 // one and has a fresh one (rules.highPoly). The workbench shows the baked low poly - or the high poly, to compare
 // up close - with the map bar, the bake settings, the bake's numbers and the [.glb] [.fbx] [.obj] buttons
-// that save it into the project folder. Once a prop's bake is fresh, those lead and its settings fold
-// away. "Export all" saves every prop's best result into that folder and opens it in File Explorer.
+// that save the model shown into the project folder (the bake as L_ files, the high poly as H_ files), and the bake
+// of the one prop (only once the props were baked together since the project was opened, by the call to action or
+// "Bake N props" - or once it is baked and no prop is left for that button: common.forOneShows). Once a prop's bake
+// is fresh, those lead and its settings fold away. The Export stage saves both of every prop there.
 // The baked low poly can be painted in the viewport (paintbar.js): a marker and a clone stamp, saved into the
-// bake's base colour; baking again starts from new textures, so it asks first when the prop was painted.
+// bake's map the view shows; baking again starts from new textures, so it asks first when the prop was painted.
 
-import { api, projectApi } from '../api.js';
-import { h, plural } from '../dom.js';
+import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { boxesOf, getProp, jobFor, projectId } from '../store.js';
-import { queueSettings, startJob } from '../actions.js';
+import { queueSettings, startForAll, startJob } from '../actions.js';
 import { field, segmented, sliderField, toggle } from '../controls.js';
 import { attempt, confirmDialog } from '../ui.js';
 import {
-  afterMove, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn, focusBox, gateLine, gateOpen,
-  jobState, rowAction, stageJob, statsBlock, thumbUrl, toolGate,
+  afterMove, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn,
+  focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, rowAction, rowUnfinished, stageJob, statsBlock, thumbUrl,
+  toolGate,
 } from './common.js';
-import { bakeFresh, highPoly, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSkipped } from './rules.js';
+import { bakeFresh, carryPlan, highPoly, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSkipped } from './rules.js';
 import { createPaintBar } from './paintbar.js';
-import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, toastSaved, wireframeOn } from './preview.js';
+import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
 // The ray distance slider, in % of the model's size (the hub takes 0.05-20: typed values stay valid).
 const RAY_MIN = 0.1;
@@ -74,6 +76,11 @@ export function bakeFacts(p) {
   };
 }
 
+/** What the save buttons ask the hub for while `shown` ('high' | 'low') is on screen: the high poly or the bake. */
+export const savedStage = (shown) => (shown === 'high' ? 'high' : 'projection');
+/** Whether the save buttons show for `p` while `shown` is on screen: it has that model. */
+export const savable = (p, shown) => !!(shown === 'high' ? p.mesh?.glb : p.projection?.glb);
+
 const STALE = 'Retopo, 3D model or Omni-Texture changed: bake again';
 /** A chosen prop whose Omni-Texture is not made: the row action and the call to action bake it once it is. */
 const awaitsOmniTexture = (p) => omniChosen(p) && !omniTextured(p);
@@ -107,6 +114,7 @@ function buildProp(prop) {
   ], side, (v) => {
     side = v;
     renderMedia(cur());
+    sync(cur());          // the save buttons save what is shown
   });
   const pane = modelPane({ tools: [sides], onView: (mode) => { lastView = mode; }, discord: true });
   const busy = busyLayer('projection');
@@ -255,7 +263,8 @@ function buildProp(prop) {
     'An OBJ with its MTL and the maps, for programs that read neither GLB nor FBX.');
 
   const stats = h('div', { class: 'sv-group tight' });
-  const exports = exportButtons('projection', { before: () => paint.flush() });
+  // High on: the high poly the bake reads (H_ files); Low: the bake (L_ files).
+  const exports = exportButtons(() => savedStage(side), { before: () => paint.flush() });
 
   let starting = false;   // until the job is queued: a double click must not queue it twice
   const bakeLabel = h('span');
@@ -316,13 +325,14 @@ function buildProp(prop) {
   function sync(p, auto = false) {
     const j = jobFor('projection', id);
     const reason = notReady(p);
+    bakeBtn.hidden = !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'));
     bakeBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
     bakeBtn.classList.toggle('working', !!j);
     bakeLabel.textContent = j ? (j.phase === 'running' ? 'Baking…' : 'Waiting…')
       : p.projection?.glb ? 'Bake again' : 'Bake textures';
     // A fresh bake: its export buttons lead, baking again is there quietly, the settings fold away.
     const fresh = !j && bakeFresh(p);
-    exports.sync(p.projection?.glb ? p : null, !j);
+    exports.sync(savable(p, side) ? p : null, !j);
     bakeBtn.classList.toggle('primary', !fresh);
     bakeBtn.classList.toggle('big', !fresh);
     bakeBtn.classList.toggle('ghost', fresh);
@@ -386,9 +396,6 @@ function status(prop) {
   return { state: 'idle', message: 'Not baked yet' };
 }
 
-/** Some prop has something to export: a bake, a clean mesh or a 3D model. */
-const exportable = () => boxesOf().some((b) => b.projection?.glb || b.retopo?.obj || b.mesh?.glb);
-
 // ---- the stage view -------------------------------------------------------------------------------
 
 function render() {
@@ -407,9 +414,13 @@ function render() {
 export default {
   id: 'projection',
   title: 'Projection',
-  ctaLabel: 'Export all',
-  ctaIcon: 'folder',
-  ctaHover: 'Saves every prop’s finished model, each prop in its own folder of the project’s exports folder, ready to drag into your game engine.',
+  // The call to action that leads here: it bakes the textures of every prop that lacks a fresh bake.
+  enter: {
+    label: 'Project textures',
+    hover: 'Bakes the detail and colours of every 3D model (or its Omni-Texture) onto its picked clean mesh, in one pass.',
+    // (the stage's work for every prop, as its own button's: the panel's button for one prop shows after it)
+    run: () => startForAll('projection', carryPlan('projection', boxesOf(), liveDeps())),
+  },
   plus: null,
 
   mount(el, c) {
@@ -434,20 +445,11 @@ export default {
   /** The prop the workbench shows. */
   shownId: () => shownId,
 
-  ctaEnabled() {
-    return exportable() ? { enabled: true } : { enabled: false, hint: 'Nothing to export yet: bake a prop first.' };
-  },
+  /** Nothing is held back here: a prop without a bake is exported as far as it got. */
+  ctaEnabled: () => ({ enabled: true }),
 
-  /**
-   * Saves every prop's best result (the bake, else the clean mesh, else the 3D model) into the project's
-   * export folder, each prop in its own folder there; the hub opens the project's folder in File Explorer.
-   * A failure reaches the shell, which toasts it.
-   */
-  async onCta() {
-    await view?.flush?.();   // the painting still on its way into the bake's files gets there first
-    const answer = await api('POST', `${projectApi(projectId())}/export-all`, {});
-    toastSaved(plural(answer?.props ?? boxesOf().length, 'prop'), answer);
-  },
+  /** Before the call to action's work: the painting still on its way into the bake's files gets there first. */
+  leave: () => view?.flush?.(),
 
   /** "Bake 4 props": every clean mesh without a fresh bake, baked right here. */
   rowAction: () => rowAction('projection', shownId, 'Bake', 'sun'),

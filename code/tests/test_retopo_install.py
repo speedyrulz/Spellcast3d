@@ -29,7 +29,7 @@ import pytest
 
 from spellcast import gpu, paths
 from spellcast.gpu import GpuInfo
-from spellcast.install import components, models, preflight, state, submodules, venvs, wheels
+from spellcast.install import components, venv_locks, models, preflight, state, submodules, venvs, wheels
 from spellcast.install import main as install_main
 from spellcast.install.main import Pending
 from spellcast.install.runner import Ctx, InstallError, Output
@@ -172,12 +172,14 @@ def test_components_are_installed_after_pixal3d() -> None:
 
 @pytest.fixture
 def install_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """components.INSTALL_DIR in tmp_path, with a requirements file for both tools."""
+    """components.INSTALL_DIR (and the locks') in tmp_path, with a requirements file and a lock for both tools."""
     folder = tmp_path / "install"
     folder.mkdir()
     for tool in ("lato2", "triflow"):
         (folder / f"requirements-{tool}.txt").write_text("numpy==2.2.6\n", encoding="utf-8")
+        (folder / f"constraints-{tool}.txt").write_text("numpy==2.2.6\n", encoding="utf-8")
     monkeypatch.setattr(components, "INSTALL_DIR", folder)
+    monkeypatch.setattr(venv_locks, "INSTALL_DIR", folder)
     return folder
 
 
@@ -191,7 +193,7 @@ def test_fingerprints_follow_their_own_inputs_only(install_dir: Path, tmp_path: 
     after = prints()
     assert [k for k in before if before[k] != after[k]] == ["lato2"]
     before = after
-    (install_dir / "constraints-triflow.txt").write_text("scipy==1.17.1\n", encoding="utf-8")   # optional files count
+    (install_dir / "constraints-triflow.txt").write_text("scipy==1.17.1\n", encoding="utf-8")   # its lock
     after = prints()
     assert [k for k in before if before[k] != after[k]] == ["triflow"]
     before = after
@@ -290,17 +292,18 @@ def test_retopology_tools_install_torch_packages_and_wheels(install_dir: Path, t
     shared: list[str] = []
     monkeypatch.setattr(components._RetopoTool, "_share_files", lambda self, ctx, what, until: shared.append(what))
     monkeypatch.setattr(components._RetopoTool, "_fetch_models", lambda self, ctx, until: shared.append("models"))
-    (install_dir / "constraints-triflow.txt").write_text("scipy==1.17.1\n", encoding="utf-8")
     (install_dir / "requirements-triflow-nodeps.txt").write_text("meshiki==0.0.7\n", encoding="utf-8")
     ctx = _RecordingCtx()
     _triflow().install(ctx)
     pips = [cmd[cmd.index("install") + 1:] for cmd in ctx.commands if "pip" in cmd]
-    assert pips[0] == ["--progress-bar", "raw", *components.TORCH, "--index-url", components.TORCH_INDEX]
-    assert pips[1] == ["--progress-bar", "raw", "-r", str(install_dir / "requirements-triflow.txt"),
-                       "-c", str(install_dir / "constraints-triflow.txt")]
+    locked = venv_locks.pip_options("triflow")      # every pip install: its lock (and pip's conflict list left out)
+    assert locked == ["-c", str(install_dir / "constraints-triflow.txt"), "--build-constraint",
+                      str(venv_locks.BUILD_LOCK), "--no-warn-conflicts"]
+    assert pips[0] == ["--progress-bar", "raw", *components.TORCH, "--index-url", components.TORCH_INDEX, *locked]
+    assert pips[1] == ["--progress-bar", "raw", "-r", str(install_dir / "requirements-triflow.txt"), *locked]
     assert pips[2][2:5] == ["--no-deps", "-r", str(install_dir / "requirements-triflow-nodeps.txt")]
     # ours and Pixal3D's alike: a wheel rebuilt under the same version must replace the installed one
-    assert pips[3] == ["--progress-bar", "raw", "--no-deps", "--force-reinstall", str(ours), str(reused)]
+    assert pips[3] == ["--progress-bar", "raw", "--no-deps", "--force-reinstall", str(ours), str(reused), *locked]
     assert len(pips) == 4
     assert shared == ["PyTorch", "its packages", "models"]                      # torch shared before the rest
     assert ctx.commands[-1][1] == "-c" and "TriFlow packages OK" in ctx.commands[-1][2]
@@ -337,7 +340,7 @@ def _requirements(name: str) -> dict[str, str]:
     """{normalised project name: its requirement line} of install/<name> (comments left out)."""
     lines = [line.split("#")[0].strip() for line in (components.INSTALL_DIR / name).read_text(
         encoding="utf-8").splitlines()]
-    return {components._package_key(re.split(r"[=@ ]", line)[0]): line for line in lines if line}
+    return {venv_locks.key(re.split(r"[=@ ]", line)[0]): line for line in lines if line}
 
 
 def test_the_retopology_requirement_files_are_pinned_and_leave_out_what_must_not_come() -> None:
@@ -907,6 +910,46 @@ def test_preflight_budgets_the_disk_a_shared_venv_gives_back(tmp_path: Path, mon
     assert r.blocked == {}                                                  # LATO.2 keeps ~7 GB less
 
 
+def test_an_update_books_each_components_peak_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A release that changes every lock installs every installed component again, in place, one after another:
+    what pip holds while it replaces packages comes back after each, so with 9 GB free all five go through (each was
+    booked its peak for the rest of the run, and TriFlow was refused). A first install that does not fit is still
+    refused, and so is a venv whose PyTorch is replaced."""
+    monkeypatch.setattr(paths, "VENVS", tmp_path / "venvs")
+    ids = (paths.HUB, paths.IMESH, paths.QWEN, paths.PIXAL3D, paths.TRIFLOW)
+    todo = [c for c in components.COMPONENTS if c.id in ids]
+    for c in todo:
+        monkeypatch.setattr(type(c), "models_present_gb", lambda self: self.models_gb)
+        _write(paths.venv_python(c.id).parent, {paths.venv_python(c.id).name: b"x"})
+    monkeypatch.setattr(components.state, "load", lambda: {i: {"status": "installed"} for i in ids})
+
+    class Usage:
+        free = int(9e9)
+
+    monkeypatch.setattr(preflight.shutil, "disk_usage", lambda p: Usage)
+
+    def blocked(of: list[components.Component] = todo) -> set[str]:
+        r = preflight.Report()
+        preflight._check_disk(r, of)
+        return set(r.blocked)
+
+    assert blocked() == set()
+    for c in todo:
+        assert c.disk_needed_gb() == pytest.approx(min(components.UPDATE_GB, c.size_gb))
+        assert c.disk_kept_gb(torch_twin=True) == pytest.approx(min(components.UPDATE_KEPT_GB, c.size_gb))
+    pixal3d = next(c for c in todo if c.id == paths.PIXAL3D)
+    Usage.free = int((components.UPDATE_GB + preflight.DISK_MARGIN_GB - 0.1) * 1e9)
+    assert blocked([pixal3d]) == {paths.PIXAL3D}, "a peak that does not fit is refused"
+    # TriFlow not installed yet: a first install's disk
+    Usage.free = int(9e9)
+    shutil.rmtree(paths.venv_dir(paths.TRIFLOW))
+    assert blocked() == {paths.TRIFLOW}
+    # Pixal3D's venv holds another PyTorch: pip replaces nearly all of it
+    _venv(paths.venv_dir(paths.PIXAL3D), {"torch-2.7.1+cu128.dist-info/METADATA": b"m"})
+    assert pixal3d.disk_needed_gb() == pytest.approx(pixal3d.size_gb - pixal3d.models_gb)
+    assert paths.PIXAL3D in blocked()
+
+
 # ---- downloads with git ---------------------------------------------------------------------------------------
 
 def test_a_download_with_git_is_tried_again_and_its_failure_carries_gits_word(tmp_path: Path,
@@ -973,7 +1016,7 @@ def test_a_download_with_git_is_tried_again_and_its_failure_carries_gits_word(tm
     monkeypatch.setattr(type(triflow), "submodule", tmp_path / "triflow")
     (tmp_path / "triflow" / ".git").mkdir(parents=True)
     monkeypatch.setattr(submodules, "init_triflow",
-                        lambda git, run, everything=False: [run([git, "-C", "x", "config", "core.autocrlf", "false"], tmp_path),
+                        lambda git, run, dry_run=False, say=None: [run([git, "-C", "x", "config", "core.autocrlf", "false"], tmp_path),
                                                             run([git, "-C", "x", "submodule", "update", "--init", "y"], tmp_path)])
     monkeypatch.setattr(type(triflow), "_check_untouched", lambda self, ctx, git: None)
     monkeypatch.setattr(submodules, "triflow_missing", lambda triflow=None: [])
@@ -1199,7 +1242,7 @@ def test_the_retopology_submodules_are_pinned() -> None:
                                   "branch": "spellcast3d", "ignore": "untracked", "shallow": "true"}
     staged = _git(paths.ROOT, "ls-files", "-s", "--", "code/lato2", "code/triflow").split()
     assert staged[:2] == ["160000", "fbb1f5a5755e6db8700cf6922fd506830b7cdccd"]
-    assert staged[4:6] == ["160000", "5cf7f00e4f5d5745a1cafbb21ff5d7d28bb4f878"]
+    assert staged[4:6] == ["160000", "7cc7c49644ac1c591ad93c91c197af3946d30008"]
 
 
 @needs_git
@@ -1253,7 +1296,8 @@ def test_prepare_release_knows_the_retopology_tools() -> None:
     assert pr.license_text_gaps("forge neo PIXAL3D Instant Meshes lato.2") == [
         "TriFlow", "Qwen-Image 2.1", "ADPNCL", "MeshLib", "stable-diffusion.cpp", "Qwen RESEARCH LICENSE AGREEMENT",
         "Hangzhou Tongyi Laboratory", "FLUX Kommunity License", "Hi3D Open License Agreement Version 1.0",
-        "OCEANO HK HOLDING LIMITED", "Powered by Hi3D 1.0"]
+        "OCEANO HK HOLDING LIMITED", "Powered by Hi3D 1.0", "Haoxuan Li", "Direct3D-V3",
+        "MostAadTech", "DINOv3 License", "MoGe-2", "CC BY-NC-SA 4.0"]
     assert pr.license_text_gaps(" ".join(pr.LICENSE_MUST_NAME).upper()) == []
 
 

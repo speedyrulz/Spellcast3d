@@ -34,7 +34,7 @@ Right-click the zip, choose *Extract All…*, then start `run-browser\run-spellc
 
 - Unzip to a short path with only English letters, such as `C:\spellcast3d`. Not the Desktop or Downloads.
 - Avoid `&`, `%` and `!` in the folder's path.
-- Make sure the drive has about 92 GB free. The installer checks this first.
+- Make sure the drive has about 103 GB free. The installer checks this first.
 - Windows: the installer checks for the Visual C++ runtime; Linux: glibc 2.35+ and the system libraries the tools
   load. The console names what's missing.
 

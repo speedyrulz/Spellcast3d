@@ -117,14 +117,25 @@ globalThis.window = globalThis;
 globalThis.addEventListener ??= () => {};
 globalThis.removeEventListener ??= () => {};
 globalThis.location = { href: 'http://127.0.0.1:7770/', origin: 'http://127.0.0.1:7770', hostname: '127.0.0.1' };
+// The page's key listeners, so that a test can press a key (press).
+const pageKeys = new Set();
 globalThis.document = {
-  addEventListener: () => {}, removeEventListener: () => {},
+  addEventListener: (type, fn) => { if (type === 'keydown') pageKeys.add(fn); },
+  removeEventListener: (type, fn) => { if (type === 'keydown') pageKeys.delete(fn); },
   hidden: false, activeElement: null, documentElement: { dataset: {} }, body: new FakeEl('body'),
   querySelector: () => null,
   getElementById: () => new FakeEl('div'),
   createElement: (tag) => (tag === 'template' ? new FakeTemplate(tag) : new FakeEl(tag)),
   createElementNS: (ns, tag) => new FakeEl(tag),
 };
+/** A key pressed on the page -> whether a listener took it (prevented its default). */
+function press(key, mods = {}) {
+  let taken = false;
+  const event = { key, type: 'keydown', repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, ...mods,
+    preventDefault() { taken = true; }, stopImmediatePropagation() {}, stopPropagation() {} };
+  for (const fn of [...pageKeys]) fn(event);
+  return taken;
+}
 // The page's polls and toasts wait a second or more: here they never come.
 const realTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 1000 ? 0 : realTimeout(fn, ms, ...rest));
@@ -149,7 +160,7 @@ const STATIC = new URL('../../spellcast/static/js/', import.meta.url);
 const load = (path) => import(new URL(path, STATIC));
 
 const { on, store, TOOL_NAMES, TOOL_ROLES, STAGE_TOOLS, stageTool } = await load('store.js');
-const { flushSettings } = await load('actions.js');
+const { completeStages, flushSettings } = await load('actions.js');
 const { carryDown, jobState, liveDeps, toolGate } = await load('stages/common.js');
 const {
   RETOPO_KEEP_VERTICES, RETOPO_SIZES, RETOPO_VERTICES, retopoFresh, retopoSizeName, retopoSkipped, retopoSwitched,
@@ -158,7 +169,9 @@ const {
 const { default: PROJECTION } = await load('stages/projection.js');
 const { licenseOf, nonCommercial } = await load('licenses.js');
 const { default: RETOPO, methodFollowers, pickMethod, settingsChanged, waitingHint } = await load('stages/retopo.js');
-const { default: EXPORT } = await load('stages/rig.js');
+const { default: PIVOTS } = await load('stages/pivots.js');
+const { default: EXPORT } = await load('stages/export.js');
+const { callToAction } = await load('shell/stages.js');
 const { default: MESH } = await load('stages/mesh.js');
 const { placementOrNone } = await load('stages/placebar.js');
 const { toastSaved } = await load('stages/preview.js');
@@ -194,20 +207,25 @@ function reset(props, status = { tools: tools() }) {
   store.jobs = [];
   store.jobErrors = {};
   store.status = status;
+  // ("Retopo All" did its work since it was opened: the panel's "Make clean mesh" shows - a test of before says so)
   store.project = { id: 'Props', name: 'Props', props, ui: {} };
+  store.completed = { retopo: true };
   store.bust = {};
 }
 
 // What the page asked of the hub (its polls left out), and how the hub answers: a job queued, a clean mesh picked.
 const hub = { calls: [], bodies: [], saved: null };      // saved(prop): the prop as the hub has it after a save
+// The answer to POST .../export-all (the Export page saves the props one by one with it).
+hub.exportAll = () => ({ status: 200, text: async () => JSON.stringify({ folder: 'exports\\Props', files: [], props: 1, warnings: [] }) });
 const answer = (body) => ({ status: 200, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (path, init = {}) => {
   const method = init.method || 'GET';
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
-  if (method === 'GET') return answer(path.startsWith('/api/jobs') ? store.jobs : {});
+  if (method === 'GET') return answer(path.startsWith('/api/jobs') ? store.jobs : path === '/api/projects/Props' ? store.project : {});
   hub.calls.push(`${method} ${path}`);
   hub.bodies.push(body);
   if (path === '/api/jobs') return answer(hubJob({ id: `j${hub.calls.length}`, status: 'queued', progress: {}, ...body }));
+  if (path.endsWith('/export-all')) return hub.exportAll(body);
   const pick = /\/props\/([^/]+)\/retopo\/pick$/.exec(path);
   if (pick) {
     const p = structuredClone(store.project.props.find((x) => x.id === pick[1]));
@@ -221,6 +239,11 @@ globalThis.fetch = async (path, init = {}) => {
   return answer(patched && hub.saved ? hub.saved(structuredClone(kept)) : kept);
 };
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((resolve) => realTimeout(resolve, 0)); };
+/** The one job on its way ends: 'done', its prop made, or 'cancelled'. */
+function jobEnds(status) {
+  store.jobs = store.jobs.slice(0, 1).map((job) => hubJob({ ...job, status, progress: { done: status === 'done' ? 1 : 0 } }));
+  completeStages();
+}
 
 let nudged = 0;
 /** The stage on screen with `props`, the first selected (the shell's context: refresh draws it again). */
@@ -383,6 +406,96 @@ test('boxes brought down to one size that is made: the hub picks it at the save,
 
 // ---- Retopo All, the clean meshes, the pick ----------------------------------------------------------------
 
+// ---- a stage's own button: one maker, one way it is found and popped ------------------------------------------------
+
+/** What animates while `run` and the `wait` ms after it go on: [element, its moves, ms after the start]. */
+async function animated(run, wait) {
+  const played = [];
+  const { animate } = FakeEl.prototype;
+  const t0 = Date.now();
+  FakeEl.prototype.animate = function (frames, timing) {
+    played.push([this, frames.map((f) => f.transform || f.boxShadow).join(' '), Date.now() - t0]);
+    return animate.call(this, frames, timing);
+  };
+  try {
+    run();
+    await new Promise((resolve) => realTimeout(resolve, wait));
+    await settle();
+  } finally {
+    FakeEl.prototype.animate = animate;
+  }
+  return played;
+}
+const POP = 'none scale(1.18) none';
+
+test('a stage\'s own button made by its one maker pops as the cues before it fade - pressable or not, in a stage added later too; a hidden one, or a button made otherwise, never', async () => {
+  const { popAfterCues, stageButton } = await load('stages/common.js');
+  // A stage added later: its button made by the maker, pressable or not yet, beside a button made by hand.
+  const host = new FakeEl('div');
+  const mine = stageButton('my-go', () => {});
+  mine.show({ words: 'Do it all', icon: 'grid', count: 2 });
+  mine.disabled = true;
+  const other = new FakeEl('button');
+  other.className = 'btn primary';
+  host.append(other, mine);
+  assert.deepEqual([mine.textContent, mine.classList.contains('stage-go')], ['Do it all2', true]);
+  // After a ring of 900 ms: not while it is on, then as it fades (at three quarters of it), and only that button.
+  let played = await animated(() => popAfterCues([900, 0], host), 450);
+  assert.deepEqual(played, [], 'nothing while the ring is on');
+  played = await animated(() => {}, 400);
+  assert.deepEqual(played.map(([el, moves]) => [el, moves]), [[mine, POP]], 'then the button, once');
+  // Nothing rang: at once. Hidden, or in a box that is: not at all.
+  played = await animated(() => popAfterCues([0, 0], host), 0);
+  assert.deepEqual(played.map(([el, moves]) => [el, moves]), [[mine, POP]]);
+  mine.hidden = true;
+  assert.deepEqual(await animated(() => popAfterCues([0], host), 0), []);
+  mine.hidden = false;
+  host.hidden = true;
+  assert.deepEqual(await animated(() => popAfterCues([0], host), 0), []);
+});
+
+test('arriving at Retopo: its "Retopo All" pops after the size boxes\' ring, and never rings itself', async () => {
+  const { popAfterCues } = await load('stages/common.js');
+  const { host, go } = await mount([prop('a', 'lato2'), prop('b', 'lato2')]);
+  const played = await animated(() => popAfterCues([900], host), 800);
+  assert.deepEqual(played.map(([el, moves]) => [el, moves]), [[go(), POP]]);
+  assert.ok(played[0][2] >= 650, `as the ring fades (${played[0][2]} ms)`);
+});
+
+test('the pointer on "Retopo All" while no tile has a size rings their boxes, once each time it comes; not while it waits for anything else, nor once it can act', async () => {
+  const { on } = await load('store.js');
+  const asked = [];
+  const off = on('beckon-tiles', () => asked.push('ring'));
+  try {
+    const { go, update } = await mount([prop('a', 'lato2', {}, []), prop('b', 'lato2', {}, [])]);
+    const hover = () => {
+      go().fire('pointerenter');
+      go().fire('pointermove');
+    };
+    assert.equal(go().disabled, true);
+    hover();
+    go().fire('pointerleave');
+    hover();
+    assert.deepEqual(asked, ['ring', 'ring'], 'no size anywhere: the boxes ring, once each time it comes');
+    // its tool cannot run here; a job at work; a size given (it can act): no ring
+    store.status.tools.lato2 = { ...store.status.tools.lato2, installed: false, state: 'not_installed' };
+    update();
+    hover();
+    store.status.tools.lato2 = { ...store.status.tools.lato2, installed: true, state: 'stopped' };
+    store.jobs = [hubJob({ id: 'j_1', stage: 'retopo', tool: 'lato2', status: 'running', prop_ids: ['a'], progress: {} })];
+    update();
+    hover();
+    store.jobs = [];
+    store.project.props[0].retopo.settings.sizes = [2];
+    update();
+    assert.equal(go().disabled, false);
+    hover();
+    assert.equal(asked.length, 2);
+  } finally {
+    off();
+  }
+});
+
 test('going down to Retopo starts no retopology; Retopo All queues one job per method for the props that lack a size', async () => {
   const props = [prop('a'), prop('b', 'triflow', {}, [4, 22]), prop('c', 'lato2'), prop('d', 'lato2'), prop('e', 'imesh'),
     made(prop('f', 'lato2'), 'lato2', { 2: 2000 }, { picked: 2 }),
@@ -409,6 +522,54 @@ test('going down to Retopo starts no retopology; Retopo All queues one job per m
   assert.equal(RETOPO.warmWish(), null, 'everything is queued: nothing to load ahead');
   RETOPO.update({ selectedId: null, stageId: 'retopo', project: store.project, select() {}, goto() {}, moving: false });
   assert.deepEqual([button.textContent, button.disabled], ['Retopologizing…', true]);
+});
+
+test('the panel\'s "Make clean mesh" waits until "Retopo All" did its work since the project was opened, in a project with clean meshes too, and while that button waits for a size on the tiles; stopped, it goes on waiting; pressed with every clean mesh made, the stage is complete; no file keeps it', async () => {
+  const cleaned = (id) => made(prop(id, 'lato2'), 'lato2', { 2: 2000 }, { picked: 2 });
+  const footButton = (host) => host.byClass('sv-foot')[0].all((e) => e.tagName === 'BUTTON' && /^Make /.test(e.textContent))[0];
+  // A project one of whose props got its clean mesh on an earlier day: that does not count.
+  const { go, host, update } = await mount([prop('a', 'lato2'), cleaned('b')], 'a');
+  store.completed = {};
+  update();
+  const make = footButton(host);
+  assert.deepEqual([go().textContent, make.textContent, make.hidden], ['Retopo All1', 'Make clean mesh', true],
+    'not before the button for every prop');
+  for (const [status, waits] of [['cancelled', true], ['done', false]]) {
+    go().click();
+    await settle();
+    update();
+    assert.deepEqual([go().textContent, make.hidden], ['Retopologizing…', true]);
+    jobEnds(status);
+    update();
+    assert.equal(make.hidden, waits, status);
+  }
+  await new Promise((resolve) => realTimeout(resolve, 450));          // (longer than the pause before a project's ui is saved)
+  assert.equal(JSON.stringify([hub.bodies, store.project.ui]).includes('completed'), false, 'no file keeps it');
+  // Every prop has its clean meshes: "Retopo All again" is on offer, so the panel's button still waits for it ...
+  const all = await mount([cleaned('a'), cleaned('b')], 'a');
+  store.completed = {};
+  all.update();
+  assert.deepEqual([all.go().textContent, footButton(all.host).textContent, footButton(all.host).hidden],
+    ['Retopo All again2', 'Make it again', true]);
+  // ... and pressed, the stage is complete, also when the artist then says no to making every clean mesh again.
+  all.go().click();
+  await settle();
+  const dialog = document.body.byClass('modal').at(-1);
+  assert.match(dialog.textContent, /To make only one prop’s again, press “Make it again” in its panel on the right instead\./);
+  dialog.querySelectorAll('.btn').find((b) => b.textContent === 'Cancel').click();
+  await settle();
+  assert.deepEqual([hub.calls, footButton(all.host).hidden], [[], false], 'nothing started; this prop alone can be');
+  // No size in any box on the tiles: the button waits for one, and the panel's button for it.
+  const sizeless = await mount([prop('a', 'lato2', {}, []), prop('b', 'lato2', {}, [])], 'a');
+  store.completed = {};
+  sizeless.update();
+  assert.deepEqual([sizeless.go().disabled, footButton(sizeless.host).hidden], [true, true]);
+  // Nothing it could do - its tool is not installed: the panel's button waits as ever.
+  const stuck = await mount([prop('a', 'lato2'), prop('b', 'lato2')], 'a');
+  store.completed = {};
+  store.status.tools.lato2 = { ...store.status.tools.lato2, installed: false, state: 'not_installed' };
+  stuck.update();
+  assert.deepEqual([stuck.go().disabled, footButton(stuck.host).hidden], [true, true]);
 });
 
 test('with nothing left to make, Retopo All asks before making every clean mesh again', async () => {
@@ -511,7 +672,6 @@ test('a prop picked shows its Low side with the edges on again, whatever was cho
     await settle();
   };
   await settle();
-  assert.equal(viewer.lightReach, 1.95, 'Retopo\'s clay lit by the same lights from further');
   assert.equal(wire().getAttribute('aria-pressed'), 'true');
   wire().click();
   assert.equal(wire().getAttribute('aria-pressed'), 'false', 'the artist turned it off');
@@ -530,14 +690,17 @@ test('the call to action goes on to Projection only once every prop has a picked
   const gate = RETOPO.ctaEnabled();
   assert.deepEqual(gate, { enabled: false, blocked: true, hint: 'Every prop needs a picked clean mesh first: 1 prop needs a '
     + 'pick (click a size under the model), 1 prop needs its clean meshes (Retopo All).' });
-  assert.equal(RETOPO.ctaHover(), gate.hint, 'its hover says why');
+  const callTo = () => callToAction({ retopo: RETOPO, projection: PROJECTION, pivots: PIVOTS }, 'retopo', () => ({}), []);
+  assert.deepEqual([callTo().next, callTo().label, callTo().gate], ['projection', 'Project textures', gate]);
+  assert.equal(callTo().hover, gate.hint, 'its hover says why');
   made(none, 'triflow', { 2: 2100 }, { picked: 2 });
   pick.retopo.accepted = true;
   store.jobs = [hubJob({ id: 'j1', stage: 'retopo', tool: 'triflow', status: 'queued', prop_ids: ['c'], progress: {} })];
   assert.match(RETOPO.ctaEnabled().hint, /1 prop is being retopologized\.$/);
   store.jobs = [];
   assert.deepEqual(RETOPO.ctaEnabled(), { enabled: true });
-  assert.match(RETOPO.ctaHover(), /^Bakes the detail and colours/);
+  assert.match(callTo().hover, /^Bakes the detail and colours/);
+  assert.deepEqual(callTo().gate, { enabled: true });
   assert.equal(waitingHint([]), '', 'no props: nothing holds the call to action');
   // The props the stage is about hold it back: one without a 3D model has nothing to make clean - unless its 3D model
   // is being made -, and a tileable texture never has.
@@ -713,26 +876,141 @@ test('the Move / Rotate bar: where the prop stands in its saved files - off at f
   assert.equal(viewer.gizmo, null);
 });
 
-test('the Export page shows the finished model where it stands in its saved files, the Move handles up from the start', async () => {
+test('All Pivots shows the finished model where it stands in its saved files, the Move handles up from the start', async () => {
   const placed = { move: [0, 0.47, 0], turn: [0, 0, 0, 1] };
   const a = made(prop('a', 'triflow', { placement: placed, projection: { glb: 'projection/bake_001/projection.glb' } }),
     'triflow', { 2: 2000 }, { picked: 2 });
   RETOPO.unmount();
+  const listening = pageKeys.size;
   reset([a], { tools: tools(), install: { components: {} } });
   const host = new FakeEl('div');
-  const ctx = { selectedId: 'a', stageId: 'rig', project: store.project, select() {}, goto() {}, moving: false, settled: Promise.resolve() };
-  EXPORT.mount(host, ctx);
+  const ctx = { selectedId: 'a', stageId: 'pivots', project: store.project, select() {}, goto() {}, moving: false, settled: Promise.resolve() };
+  PIVOTS.mount(host, ctx);
   await settle();
   try {
     assert.match(viewer.shown.at(-1), /projection\.glb/);
     assert.deepEqual([viewer.placements.at(-1), viewer.gizmo], [placed, 'move']);
     assert.match(host.byClass('sv-place-hint')[0].textContent, /the grid is the floor of the saved files/);
+    // W and E take up the handles; Ctrl+Z takes a placement back, Ctrl+Y brings it back, each saved.
+    const saved = () => hub.bodies.filter((body, i) => hub.calls[i] === 'PATCH /api/projects/Props/props/a').at(-1);
+    assert.equal(press('e'), true);
+    assert.equal(viewer.gizmo, 'turn');
+    assert.equal(press('W'), true);
+    assert.equal(viewer.gizmo, 'move');
+    assert.deepEqual([press('w', { ctrlKey: true }), press('z')], [false, false], 'Ctrl+W and others are the browser\'s');
+    assert.equal(press('z', { ctrlKey: true }), false, 'nothing placed here yet');
+    const moved = { move: [0.2, 0.47, 0], turn: [0, 0, 0, 1] };
+    const turned = { move: [0.2, 0.47, 0], turn: [0, 0.7071068, 0, 0.7071068] };
+    viewer.drag(moved);
+    viewer.drag(turned);
+    await settle();
+    assert.equal(press('z', { ctrlKey: true }), true);
+    await settle();
+    assert.deepEqual([viewer.placed, store.project.props[0].placement, saved()], [moved, moved, { placement: moved }]);
+    press('z', { ctrlKey: true });
+    await settle();
+    assert.deepEqual([viewer.placed, saved()], [placed, { placement: placed }], 'back where it stood when the page opened');
+    assert.equal(press('z', { ctrlKey: true }), false, 'nothing older');
+    assert.equal(press('y', { ctrlKey: true }), true);
+    await settle();
+    assert.deepEqual([viewer.placed, saved()], [moved, { placement: moved }]);
+    // Back as it was made is a change of its own; a new change drops what was taken back.
+    host.byClass('sv-place')[0].all((e) => e.getAttribute?.('aria-label') === 'Back as it was made')[0].click();
+    await settle();
+    assert.equal(press('y', { ctrlKey: true }), false);
+    press('z', { ctrlKey: true });
+    await settle();
+    assert.deepEqual(store.project.props[0].placement, moved);
+    // Placed elsewhere meanwhile (the other page): this page's history no longer fits it and is let go.
+    store.project.props[0].placement = turned;
+    assert.equal(press('z', { ctrlKey: true }), false);
+    assert.equal(store.project.props[0].placement, turned);
     // Another page's model is shown as it was made, without handles.
-    EXPORT.unmount();
+    PIVOTS.unmount();
     await mount([prop('b', 'triflow', { placement: placed })]);
     assert.deepEqual([viewer.placements.at(-1), viewer.gizmo], [placed, null]);
   } finally {
+    PIVOTS.unmount();
+  }
+  RETOPO.unmount();
+  assert.equal(press('w'), false, 'no page with the bar: the keys are nobody\'s');
+  assert.equal(pageKeys.size, listening, 'and the bar no longer listens');
+});
+
+test('Export saves the props one after another, the page there at once: the tiles and the panel say how far it is', async () => {
+  const placed = { move: [0, 0.47, 0], turn: [0, 0, 0, 1] };
+  const baked = made(prop('a', 'triflow', { placement: placed, projection: { glb: 'projection/bake_001/projection.glb' } }),
+    'triflow', { 2: 2000 }, { picked: 2 });
+  const plain = prop('b', 'triflow');
+  const picture = prop('c', 'triflow', { mesh: { glb: null } });
+  const last = prop('d', 'triflow');
+  RETOPO.unmount();
+  reset([baked, plain, picture, last], { tools: tools(), install: { components: {} } });
+  hub.calls = [];
+  hub.bodies = [];
+  const toasts = new FakeEl('div');
+  const byId = document.getElementById;
+  document.getElementById = (id) => (id === 'toasts' ? toasts : byId(id));
+  const held = [];
+  const answerWas = hub.exportAll;
+  hub.exportAll = (body) => new Promise((resolve) => held.push([body, resolve]));
+  const host = new FakeEl('div');
+  const ctx = { selectedId: 'a', stageId: 'export', project: store.project, select() {}, goto() {}, moving: false, settled: Promise.resolve() };
+  const states = () => ['a', 'b', 'c', 'd'].map((id) => EXPORT.status(store.project.props.find((p) => p.id === id))?.state ?? null);
+  const panel = () => host.byClass('ex-box')[0];
+  const said = () => [panel().byClass('ex-title')[0].textContent, panel().byClass('hint')[0].textContent];
+  try {
+    assert.deepEqual([EXPORT.enter.label, EXPORT.enter.gate().enabled], ['Export all', true]);
+    assert.deepEqual(states(), [null, null, 'unreachable', null], 'before: only what has nothing to save says so');
+    EXPORT.mount(host, ctx);
+    await settle();
+    assert.deepEqual([viewer.shown.at(-1).includes('projection.glb'), viewer.placements.at(-1), viewer.gizmo], [true, placed, null],
+      'the finished model where it stands, no handles');
+    assert.equal(said()[0], 'Not saved yet');
+    // The call to action starts the saving and leaves at once: the shell moves the page while it runs.
+    assert.equal(EXPORT.enter.run(), undefined);
+    await settle();
+    EXPORT.update(ctx);
+    assert.deepEqual(states(), ['processing', 'waiting', 'unreachable', 'waiting']);
+    assert.deepEqual(said(), ['Saving 1 of 3 props…', 'a']);
+    EXPORT.enter.run();                 // (pressed again meanwhile: nothing more)
+    await settle();
+    assert.deepEqual(held.map(([body]) => body), [{ props: ['a'] }]);
+    held[0][1]({ status: 200, text: async () => JSON.stringify({ folder: 'exports\\Props', files: ['a\\L_a.glb', 'a\\H_a.glb'],
+      props: 1, warnings: ['a: its roughness map is missing.'] }) });
+    await settle();
+    EXPORT.update(ctx);
+    assert.deepEqual([states(), said()], [['done', 'processing', 'unreachable', 'waiting'], ['Saving 2 of 3 props…', 'b']]);
+    assert.deepEqual(held.map(([body]) => body), [{ props: ['a'] }, { props: ['b'] }], 'one prop at a time, those with a model');
+    // A prop that cannot be saved says why; the next one is saved all the same.
+    held[1][1]({ status: 409, text: async () => JSON.stringify({ detail: 'H_b.fbx is open in another program.' }) });
+    await settle();
+    EXPORT.update(ctx);
+    assert.deepEqual([states(), said()[0]], [['done', 'error', 'unreachable', 'processing'], 'Saving 3 of 3 props…']);
+    held[2][1]({ status: 200, text: async () => JSON.stringify({ folder: 'exports\\Props', files: ['d\\H_d.glb'], props: 1, warnings: [] }) });
+    await settle();
+    EXPORT.update(ctx);
+    assert.deepEqual(states(), ['done', 'error', 'unreachable', 'done']);
+    assert.equal(EXPORT.status(store.project.props[1]).message, 'H_b.fbx is open in another program.');
+    // Each tile says which versions of its prop were saved; the panel and the toast the versions saved in all.
+    assert.equal(EXPORT.status(store.project.props[0]).message, 'Saved into the exports folder: high and low poly');
+    assert.equal(EXPORT.status(store.project.props[3]).message, 'Saved into the exports folder: high poly');
+    assert.equal(said()[0], 'Saved 2 props (high and low poly) into exports\\Props');
+    assert.match(panel().byClass('hint').at(-1).textContent, /L_ files are the low poly .*, H_ files the high poly/);
+    assert.deepEqual(panel().byClass('ex-problems')[0].children.map((li) => li.textContent),
+      ['a: its roughness map is missing.', 'b: H_b.fbx is open in another program.']);
+    const again = panel().all((e) => e.tagName === 'BUTTON' && e.textContent === 'Export all again')[0];
+    assert.equal(again.disabled, false);
+    assert.match(toasts.textContent, /Saved 2 props \(high and low poly\) to exports\\Props\. a: its roughness map is missing\./);
+    assert.match(toasts.textContent, /b: H_b\.fbx is open in another program\./);
+    // Another project: its own page, nothing of this saving.
+    store.project = { ...store.project, id: 'Other' };
+    assert.deepEqual(states(), [null, null, 'unreachable', null]);
+    assert.deepEqual(EXPORT.ctaEnabled(), { enabled: false, hint: 'This is the last stage.' });
+  } finally {
     EXPORT.unmount();
+    hub.exportAll = answerWas;
+    document.getElementById = byId;
   }
 });
 
@@ -794,10 +1072,112 @@ test('while clean meshes are made, or textures baked, no model is drawn: the pro
   }
 });
 
-test('the map view the artist picked stays from prop to prop: in 3D and in Export, as in Projection', async () => {
+test('Projection\'s "Bake textures" waits until the props were baked together since the project was opened - the button over the call to action bakes even the prop shown alone -, in a project with bakes too: not while they are baked, nor once that was stopped; once no prop is left for that button, "Bake again" does not wait; no file keeps it', async () => {
+  const ready = (id = 'a') => made(prop(id, 'triflow'), 'triflow', { 2: 2000 }, { picked: 2 });
+  const baked = (id) => ({ ...ready(id), projection: { glb: 'projection/bake_001/projection.glb' } });
+  const stage = await mountStage(PROJECTION, 'projection', [ready()]);
+  try {
+    store.completed = { mesh: true, refine: true, omnitexture: true, retopo: true };     // (the stages before it: theirs alone)
+    await stage.update();
+    const ctx = { selectedId: 'a', stageId: 'projection', project: store.project };
+    const bake = () => stage.host.byClass('sv-foot')[0].all((e) => e.tagName === 'BUTTON' && /^Bake/.test(e.textContent))[0];
+    assert.deepEqual([bake().textContent, bake().hidden], ['Bake textures', true], 'not before the props are baked together');
+    const row = PROJECTION.rowAction(ctx);
+    assert.equal(row.label, 'Bake 1 prop', 'the prop on the workbench too');
+    await row.run();
+    await settle();
+    assert.equal(hub.calls.at(-1), 'POST /api/jobs');
+    const button = bake();
+    await stage.update();
+    assert.deepEqual([button.textContent, button.hidden], ['Waiting…', true], 'being baked');
+    jobEnds('cancelled');
+    await stage.update();
+    assert.deepEqual([PROJECTION.rowAction(ctx).label, bake().hidden], ['Bake 1 prop', true], 'stopped');
+    await PROJECTION.rowAction(ctx).run();
+    await settle();
+    jobEnds('done');
+    await stage.update();
+    assert.equal(bake().hidden, false);
+    assert.equal(PROJECTION.rowAction(ctx), null, 'the prop on the workbench alone: its own button does it now');
+    // The call to action into Projection bakes every prop: the panel's button shows after it as well.
+    store.completed = {};
+    await stage.update();
+    assert.equal(bake().hidden, true);
+    await PROJECTION.enter.run();
+    await settle();
+    assert.equal(hub.calls.at(-1), 'POST /api/jobs');
+    jobEnds('done');
+    await stage.update();
+    assert.equal(bake().hidden, false);
+    // A project one of whose props was baked on an earlier day, opened anew: the other is still to bake, by the
+    // button for all - on the baked one's panel too.
+    store.completed = {};
+    store.project.props = [baked('a'), ready('b')];
+    await stage.update();
+    assert.deepEqual([PROJECTION.rowAction(ctx).label, bake().textContent, bake().hidden], ['Bake 1 prop', 'Bake again', true]);
+    // ... also while the other is being baked.
+    store.jobs = [hubJob({ id: 'j_b', stage: 'projection', status: 'running', prop_ids: ['b'], progress: {} })];
+    await stage.update();
+    assert.deepEqual([PROJECTION.rowAction(ctx), bake().hidden], [null, true]);
+    store.jobs = [];
+    // Every prop baked: that button is gone (it bakes none again), so "Bake again" is there for each prop.
+    store.project.props = [baked('a'), baked('b')];
+    await stage.update();
+    assert.deepEqual([PROJECTION.rowAction(ctx), bake().textContent, bake().hidden], [null, 'Bake again', false]);
+  } finally {
+    PROJECTION.unmount();
+  }
+  await new Promise((resolve) => realTimeout(resolve, 450));          // (longer than the pause before a project's ui is saved)
+  assert.equal(JSON.stringify([hub.bodies, store.project.ui]).includes('completed'), false, 'no file keeps it');
+});
+
+test('the light the artist turned in the 3D stage stays from prop to prop there, and the other stages have theirs as made', async () => {
+  const two = () => ['a', 'b'].map((id) => made(prop(id, 'triflow'), 'triflow', { 2: 2000 }, { picked: 2 }));
+  // The bar listens on the document for the pointer: its listeners are kept here, to be told of moves.
+  const moves = [];
+  const listen = document.addEventListener;
+  document.addEventListener = (type, fn) => { if (type === 'pointermove') moves.push(fn); };
+  const move = (x, y, ctrlKey) => moves.forEach((fn) => fn({ target: viewer.renderer.domElement, clientX: x, clientY: y, ctrlKey, buttons: 0 }));
+  const asMade = [0, 0, 0, 1];
+  try {
+    const { pick } = await mountStage(MESH, 'mesh', two());
+    assert.deepEqual([viewer.lightTurns.at(-1), viewer.lightTurn.toArray()], [null, asMade]);
+    move(100, 100, false);
+    move(160, 100, false);
+    assert.deepEqual(viewer.lightTurn.toArray(), asMade, 'moving the pointer alone turns nothing');
+    move(160, 100, true);
+    move(162, 100, true);
+    assert.deepEqual(viewer.lightTurn.toArray(), asMade, 'nor do two pixels with Ctrl held: Ctrl+Z with a restless hand');
+    move(200, 130, true);
+    move(220, 130, true);
+    const left = viewer.lightTurn.toArray();
+    assert.deepEqual(left, [60, 30, 0, 1], 'Ctrl + moving over the model: the light goes with the pointer');
+    move(300, 130, false);
+    assert.deepEqual(viewer.lightTurn.toArray(), left, 'Ctrl let go: it stays');
+    await pick('b');
+    assert.deepEqual([viewer.shown.at(-1).includes('/b/'), viewer.lightTurns.at(-1), viewer.lightTurn.toArray()], [true, left, left], 'the next prop: as it was left');
+    MESH.unmount();
+    assert.deepEqual([viewer.lightTurns.at(-1), viewer.lightTurn.toArray()], [null, asMade], 'the stage left: as made');
+    const turns = viewer.lightTurns.length;
+    await mountStage(PIVOTS, 'pivots', two());
+    move(100, 100, true);
+    move(180, 100, true);
+    assert.deepEqual([viewer.lightTurns.length, viewer.lightTurn.toArray()], [turns, asMade], 'All Pivots: nothing turns its light');
+    PIVOTS.unmount();
+    await mountStage(MESH, 'mesh', two());
+    assert.deepEqual(viewer.lightTurn.toArray(), left, 'back in 3D: as the artist left it');
+  } finally {
+    document.addEventListener = listen;
+    MESH.unmount();
+    PIVOTS.unmount();
+    viewer.setLightTurn(null);
+  }
+});
+
+test('the map view the artist picked stays from prop to prop: in 3D and in All Pivots, as in Projection', async () => {
   const two = () => ['a', 'b'].map((id) => made(prop(id, 'triflow', { projection: { glb: 'projection/bake_001/projection.glb' } }),
     'triflow', { 2: 2000 }, { picked: 2 }));
-  for (const [stage, id] of [[MESH, 'mesh'], [EXPORT, 'rig'], [PROJECTION, 'projection']]) {
+  for (const [stage, id] of [[MESH, 'mesh'], [PIVOTS, 'pivots'], [PROJECTION, 'projection']]) {
     const { host, pick } = await mountStage(stage, id, two());
     try {
       const button = (words) => host.all((e) => e.tagName === 'BUTTON' && e.textContent === words)[0];

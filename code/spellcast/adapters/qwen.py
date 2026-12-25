@@ -311,7 +311,7 @@ class QwenAdapter(ToolAdapter):
         self.models_dir = models_dir or paths.MODELS_QWEN     # where the launcher reads them (--models)
         self.flux3_dir = flux3_dir or paths.MODELS_FLUX3      # FLUX.3 Image Klein's (--flux3-models)
         self.first_model: str | None = None                   # the next start's (aim); None: the Turbo
-        self.first_stage: str = "images"                      # ... whose arithmetic it takes (matmul_arg)
+        self.first_stage: str = "images"                      # ... and the stage it is for (--matmul, --first-stage)
 
     def full_model_on_disk(self) -> bool:
         """Whether the full model's denoiser of the hub's size is in the models folder, whole (a few stat calls)."""
@@ -373,10 +373,12 @@ class QwenAdapter(ToolAdapter):
     # ---- process lifecycle ----------------------------------------------
     def launch_spec(self, port: int, settings: dict[str, Any]) -> LaunchSpec:
         global _holding, _matmul
-        # this start alone loads the model an early start asked for: a later one (a job's, a hand-off's) the Turbo;
-        # and it takes the arithmetic of the stage it was asked for (Images' when none was)
+        # this start alone loads the model an early start asked for: a later one (a job's) the Turbo;
+        # and it is for the stage it was asked for (Images' when none was): that stage's arithmetic, and for
+        # Omni-Texture the launcher's warm-up, so that the first view does not pay the first use
         _holding, self.first_model = self.first_model or DEFAULT_MODEL, None
-        _matmul, self.first_stage = matmul_arg(settings, self.first_stage), "images"
+        stage, self.first_stage = self.first_stage, "images"
+        _matmul = matmul_arg(settings, stage)
         sdcpp = paths.QWEN_SDCPP
         if not sdcpp.is_dir():
             raise StageError("Qwen-Image 2.1's image engine (stable-diffusion.cpp) is missing. Close Spellcast3D and "
@@ -401,7 +403,8 @@ class QwenAdapter(ToolAdapter):
                   "--quality", self.quality,
                   "--text-encoder", self.text_encoder,
                   "--first-model", _holding,
-                  "--matmul", _matmul],
+                  "--matmul", _matmul,
+                  "--first-stage", stage],
             cwd=sdcpp,
             env=env,
             ready_timeout=READY_TIMEOUT,
@@ -421,23 +424,11 @@ class QwenAdapter(ToolAdapter):
         except httpx.HTTPError:
             pass
 
-    async def warm_up(self, client: httpx.AsyncClient, base_url: str, stage: str) -> None:
-        """Started early for `stage` (the job runner's hand-off, once ready): for Omni-Texture, have Qwen-Image draw
-        a small picture and its albedo now (POST /spellcast/warm_up), so that the first view of the job does not pay
-        the add-on's loading and the first use of the engine's graphs. Never raises: it only saves time."""
-        if stage != "omnitexture":
-            return
-        try:
-            await client.post(f"{base_url}/spellcast/warm_up", json={"albedo": True}, timeout=10.0)
-        except httpx.HTTPError:
-            pass
-
     def prop_order(self, stage: str, props: list[dict[str, Any]], running: bool = True) -> list[str]:
         """The order a job takes its props in: Omni-Texture's grouped by the Qwen-Image model each one draws with
         (the launcher holds one model and switches at every change), the one the launcher holds first, so the model
         is switched at most once: while it runs (`running`) the one it holds (_holding), else the Turbo, which a
-        job's start loads and the hand-off's warm-up warms. The artist's order within a group, and for the other
-        stages."""
+        job's start loads. The artist's order within a group, and for the other stages."""
         ids = [str(prop["id"]) for prop in props]
         if stage != "omnitexture":
             return ids
@@ -555,7 +546,7 @@ class QwenAdapter(ToolAdapter):
                                    "so it was stopped (it starts again for the next prop). Try a smaller shape or "
                                    "fewer variations, or close other programs that use the graphics card.") from None
         except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError, httpx.CloseError):
-            raise ToolNeedsRestart(CRASHED) from None
+            raise ToolNeedsRestart(CRASHED, crash=True) from None
         except httpx.HTTPError:
             raise StageError("Qwen-Image 2.1 stopped responding while making the picture (it may have crashed or run "
                              "out of memory). Check its log in Settings > Debugging, close other programs and try "
@@ -579,7 +570,8 @@ class QwenAdapter(ToolAdapter):
             # "restart": the graphics card stopped answering after an error (the process exits); "busy": it still
             # works on pictures the hub gave up on. Either way the next prop needs a fresh Qwen-Image.
             raise ToolNeedsRestart(detail if isinstance(detail, str) and detail else
-                                   "Qwen-Image 2.1 has to start again after an error. Press Generate again.")
+                                   "Qwen-Image 2.1 has to start again after an error. Press Generate again.",
+                                   crash=kind == "restart")
         if kind == "oom":
             raise StageError(OUT_OF_MEMORY)
         if isinstance(detail, str) and detail:
@@ -744,7 +736,7 @@ async def albedo(ctx: StageContext, picture: Path, out: Path, model: str) -> Pat
                                f"{ALBEDO_TIMEOUT / 60:.0f} minutes (it starts again for the next prop). Try again, "
                                "and close other programs that use the graphics card.") from None
     except (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError, httpx.CloseError):
-        raise ToolNeedsRestart(CRASHED) from None
+        raise ToolNeedsRestart(CRASHED, crash=True) from None
     except httpx.HTTPError:
         raise StageError("Qwen-Image 2.1 stopped responding while taking the lighting off a picture. Check its log "
                          "in Settings > Debugging and try again.") from None
@@ -758,7 +750,7 @@ async def albedo(ctx: StageContext, picture: Path, out: Path, model: str) -> Pat
     kind, detail = data.get("kind"), data.get("detail")
     if kind in ("restart", "busy"):
         raise ToolNeedsRestart(detail if isinstance(detail, str) and detail else
-                               "Qwen-Image 2.1 has to start again after an error. Try again.")
+                               "Qwen-Image 2.1 has to start again after an error. Try again.", crash=kind == "restart")
     if kind == "oom":
         raise StageError(ALBEDO_OUT_OF_MEMORY)
     if isinstance(detail, str) and detail:

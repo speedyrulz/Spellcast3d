@@ -11,7 +11,7 @@ the launcher scripts. The first start installs the rest, in the background, whil
 | Graphics card | NVIDIA, **8 GB** of video memory or more, GTX 10xx series or newer (RTX 30xx and newer are the fastest) |
 | Driver | NVIDIA driver **570 or newer** (the CUDA 12.8 builds need it) |
 | Memory | **16 GB** of RAM |
-| Disk | about **92 GB** free: libraries, per-tool environments and AI models |
+| Disk | about **103 GB** free: libraries, per-tool environments and AI models |
 
 You don't need to install Python, git or CUDA yourself. They come in the zip or are downloaded into the
 Spellcast3D folder. Nothing is installed system-wide.

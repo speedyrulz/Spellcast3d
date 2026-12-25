@@ -21,7 +21,7 @@ files between folders and tools, and links only work within one drive.
 | `models/lato2` | LATO.2 (+ DINOv2) | 4.8 GB | first start |
 | `models/triflow` | TriFlow | 1.3 GB | first start |
 
-The rest of the ~92 GB is the tools' Python environments (`code/venvs`, one per tool) and the installer's kept
+The rest of the ~103 GB is the tools' Python environments (`code/venvs`, one per tool) and the installer's kept
 downloads (`code/venvs/downloads`).
 
 ## Already have the models?

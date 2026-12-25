@@ -433,8 +433,208 @@ def test_the_shape_a_prop_makes_is_the_hubs() -> None:
     choices, page = json.loads(run.stdout)
     assert choices == list(GEOMETRIES)
     assert page == [mesh_geometry(s) for s in settings] == ["pixal3d", "hi3d", "pixal3d", "pixal3d", "pixal3d"]
-    mesh_js = (RULES.parent / "mesh.js").read_text(encoding="utf-8")
-    assert f"const HI3D_BYTES = {models.HI3D_BYTES:_};" in mesh_js
+    hi3d_js = (RULES.parent / "hi3d.js").read_text(encoding="utf-8")
+    assert f"const HI3D_BYTES = {models.HI3D_BYTES:_};" in hi3d_js
+
+
+def test_the_passes_a_refinement_runs_are_the_hubs() -> None:
+    """rules.js REFINE_PASSES / meshGrid / refineChoices / refinePasses == projects.REFINE_PASSES / mesh_grid /
+    refine_choices / refine_passes, for models made at either grid (or with none noted), the artist's own, and every
+    pick, also ones that are none."""
+    from spellcast.projects import REFINE_PASSES, mesh_grid, refine_choices, refine_passes
+
+    picks = [None, *[list(passes) for passes in REFINE_PASSES], [512], [1536, 1024], "1536", []]
+    meshes = [{"glb": "mesh/mesh.glb", "stats": stats, "imported": imported,
+               "settings": {"resolution": quality, "refine_passes": picked}}
+              for stats in ({"resolution": 1024}, {"resolution": 1536}, {"resolution": 1280}, {})
+              for imported in (None, {"materials": []})
+              for quality in (1024, 1536) for picked in picks]
+    script = (f"import {{ REFINE_PASSES, meshGrid, refineChoices, refinePasses }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify([REFINE_PASSES, {json.dumps(meshes)}"
+              f".map((mesh) => [meshGrid({{ mesh }}), refineChoices({{ mesh }}), refinePasses({{ mesh }})])]));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    known, page = json.loads(run.stdout)
+    assert [tuple(passes) for passes in known] == list(REFINE_PASSES)
+    assert page == [[mesh_grid(mesh), [list(p) for p in refine_choices(mesh)], list(refine_passes(mesh))]
+                    for mesh in meshes]
+
+
+def test_the_high_poly_detail_of_a_new_prop_is_the_hubs() -> None:
+    """The 3D stage's High-poly detail of a prop that has none saved is half a million triangles: the hub's one value
+    (projects.DEFAULT_DETAIL, a new prop's setting), which the page's slider starts from (rules.js DEFAULT_DETAIL)."""
+    from spellcast.projects import DEFAULT_DETAIL, STAGE_DEFAULTS
+
+    run = _node("--input-type=module", "-e",
+                f"import {{ DEFAULT_DETAIL }} from {json.dumps(RULES.as_uri())};\nconsole.log(DEFAULT_DETAIL);")
+    assert run.returncode == 0, run.stderr
+    assert int(run.stdout) == DEFAULT_DETAIL == STAGE_DEFAULTS["mesh"]["settings"]["decimation_target"] == 500_000
+
+
+def test_the_refiner_and_its_stages_are_the_hubs() -> None:
+    """rules.js REFINERS / DEFAULT_REFINER / DIRECT3D_WAYS / direct3dStages / refinedBy == projects.REFINERS /
+    DEFAULT_REFINER / DIRECT3D_WAYS / direct3d_stages / refined_by, for each way and grid and for records with and
+    without refiners (a pass recorded without one is Hi3D's, whichever refiner is the default); the page's sizes of
+    Direct3D-V3's downloads are the hub's."""
+    from spellcast.install import models
+    from spellcast.projects import DEFAULT_REFINER, DIRECT3D_WAYS, REFINERS, direct3d_stages, refined_by
+
+    asks = [[way, grid] for way in (*DIRECT3D_WAYS, None, "wild") for grid in (1024, 1536)]
+    meshes = [{"refined": refined} for refined in (None, {"passes": [1536]}, {"passes": [1024, 1536]},
+                                                   {"passes": [1536, 1536], "refiners": ["direct3d"]},
+                                                   {"passes": [1536], "refiners": ["direct3d"]},
+                                                   {"passes": [1536], "refiners": ["vecshape"]})]
+    script = (f"import {{ REFINERS, DEFAULT_REFINER, DIRECT3D_WAYS, direct3dStages, refinedBy }} from "
+              f"{json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify([REFINERS, DEFAULT_REFINER, DIRECT3D_WAYS, {json.dumps(asks)}"
+              f".map(([way, grid]) => direct3dStages(way, grid)), {json.dumps(meshes)}"
+              f".map((mesh) => refinedBy({{ mesh }}))]));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    refiners, default, ways, stages, by = json.loads(run.stdout)
+    assert (tuple(refiners), default, tuple(ways)) == (REFINERS, DEFAULT_REFINER, DIRECT3D_WAYS)
+    assert stages == [list(direct3d_stages(way, grid)) for way, grid in asks]
+    assert by == [refined_by(mesh) for mesh in meshes]
+    assert by[1:3] == [["hi3d"], ["hi3d", "hi3d"]] and by[3] == ["hi3d", "direct3d"]
+    sizes = {model: sum(size for size, _sha in models.direct3d_manifest(model == "direct3d_bold").values())
+             for model in ("direct3d", "direct3d_bold")}
+    direct3d_js = (RULES.parent / "direct3d.js").read_text(encoding="utf-8")
+    assert f"const DIRECT3D_BYTES = {{ direct3d: {sizes['direct3d']:_}, direct3d_bold: {sizes['direct3d_bold']:_} }};" \
+        in direct3d_js
+
+
+def test_what_a_refinement_did_with_the_unseen_side_is_the_hubs() -> None:
+    """rules.js REFINE_UNSEEN / refinedUnseen == projects.REFINE_UNSEEN / refined_unseen: records without the choice,
+    with it for some passes or all, with a value that is none, and with one that is no list."""
+    from spellcast.projects import REFINE_UNSEEN, refined_unseen
+
+    meshes = [{"refined": refined} for refined in (None, {"passes": [1536]}, {"passes": [1024, 1536]},
+                                                   {"passes": [1536, 1536], "unseen": ["keep"]},
+                                                   {"passes": [1536, 1536], "unseen": ["redraw", "keep"]},
+                                                   {"passes": [1536], "unseen": ["guess"]},
+                                                   {"passes": [1536], "unseen": "keep"})]
+    script = (f"import {{ REFINE_UNSEEN, refinedUnseen }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify([REFINE_UNSEEN, {json.dumps(meshes)}.map((mesh) => refinedUnseen({{ mesh }}))]));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    known, page = json.loads(run.stdout)
+    assert tuple(known) == REFINE_UNSEEN
+    assert page == [refined_unseen(mesh) for mesh in meshes]
+    assert page[3] == ["redraw", "keep"], "a pass from before the choice redrew it"
+
+
+def test_whether_a_refinement_makes_the_texture_again_is_the_hubs() -> None:
+    """rules.js refineTextured == projects.refine_textured: a model made here, with or without its texture (always:
+    its pictures paint it); the artist's own with or without a base colour map, as imported - also when it is the
+    prop's own again beside its refinements - and one of its refinements (its own flag then)."""
+    from spellcast.projects import refine_textured
+
+    maps = [[], [{"role": "normal"}], [{"role": "basecolor"}], [{"role": "orm"}, {"role": "basecolor"}]]
+    picked_again = {"passes": [1536], "kept": [{"glb": "mesh/refined-1.glb", "textured": True}], "current": 0}
+    meshes = [{"glb": "mesh/mesh.glb", "textured": textured} for textured in (True, False, None)]
+    meshes += [{"glb": "mesh/imported_001.glb", "textured": textured, "refined": refined,
+                "imported": {"materials": [{"name": "a", "maps": found}, {"name": "b", "maps": []}]}}
+               for found in maps for textured in (True, False) for refined in (None, {"passes": [1536]})]
+    again = [{"glb": "mesh/mesh.glb", "textured": textured, "refined": picked_again,
+              "imported": {"materials": [{"name": "a", "maps": found}]}} for found in maps for textured in (True, False)]
+    assert [refine_textured(mesh) for mesh in meshes[:3]] == [True, True, True], "made here: \"Textures now\" decides"
+    assert [refine_textured(mesh) for mesh in again] == [False, False, False, False, True, True, True, True]
+    meshes += again
+    script = (f"import {{ refineTextured }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify({json.dumps(meshes)}.map((mesh) => refineTextured({{ mesh }}))));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == [refine_textured(mesh) for mesh in meshes]
+    assert [refine_textured(mesh) for mesh in meshes[3:19:4]] == [False, False, True, True], "imported, not refined"
+
+
+def test_the_models_of_the_refinements_are_the_hubs() -> None:
+    """rules.js refinedModels / refinedCurrent == projects.refined_models / refinements: a model never refined, refined
+    before the refinements' models were kept, with them kept (some missing), with a record that names other files, is
+    no list, or has no model; and records that say which model is the prop's own, in or out of their range."""
+    from spellcast.projects import refined_models, refinements
+
+    parked = [{"glb": "mesh/refined-1.glb", "textured": False}, {"glb": "mesh/refined-2.glb"}, None]
+    records = [None, {}, "refined", {"passes": [1536]}, {"passes": [1536, 1536, 1024]}, {"passes": "1536"},
+               *[{"passes": [1536] * 3, "kept": parked, "current": current} for current in (0, 1, 2, 3, 7, -2, "2", True, None)],
+               {"passes": [1536] * 2, "kept": [{"glb": "mesh/unrefined.glb"}, ["mesh/refined-2.glb"]], "current": 0},
+               {"passes": [1536] * 3, "kept": ["mesh/refined-1.glb", "mesh/refined-2.glb"]},
+               {"passes": [1536] * 3, "kept": [None, "mesh/refined-2.glb"]}, {"passes": [1536], "kept": []},
+               {"passes": [1536] * 2, "kept": ["mesh/mesh.glb"]}, {"passes": [1536] * 2, "kept": ["../refined-1.glb"]},
+               {"passes": [1536] * 2, "kept": [7]}, {"passes": [1536] * 2, "kept": "mesh/refined-1.glb"}]
+    meshes = [{"glb": glb, "refined": record} for record in records for glb in ("mesh/mesh.glb", None)]
+    script = (f"import {{ refinedCurrent, refinedModels }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify({json.dumps(meshes)}.map((mesh) => [refinedModels({{ mesh }}), "
+              f"refinedCurrent({{ mesh }})])));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    assert json.loads(run.stdout) == [[refined_models(mesh), refinements(mesh)[1]] for mesh in meshes]
+    assert [len(refined_models(mesh)) for mesh in meshes[::2]] == [0, 0, 0, 1, 3, 1, *[3] * 6, *[4] * 3, 2, 3, 3, 1, 2, 2, 2, 2]
+    assert [refinements(mesh)[1] for mesh in meshes[12:30:2]] == [0, 1, 2, 3, 3, 0, 4, 4, 4]
+
+
+def test_the_side_a_refinement_reads_is_the_hubs() -> None:
+    """rules.js REFINE_SIDES / refinedSides / refineSide == projects.REFINE_SIDES / refined_sides / refine_side: a model
+    never refined, refined before the sides were noted, by either side last, with a record that is no list or names
+    something else, and each with and without a picture of its back."""
+    from spellcast.projects import REFINE_SIDES, refine_side, refined_sides
+
+    records = [None, {}, {"passes": [1536]}, {"passes": [1024, 1536]}, {"passes": [1536], "sides": ["front"]},
+               {"passes": [1536, 1536], "sides": ["front", "back"]}, {"passes": [1536, 1536], "sides": ["back"]},
+               {"passes": [1536, 1536, 1536], "sides": ["front", "back", "front"]}, {"passes": [1536], "sides": "back"},
+               {"passes": [1536, 1536], "sides": ["front", "left"]}, {"passes": [1536], "sides": ["front", "back"]},
+               {"passes": "1536", "sides": ["back"]}, "refined"]
+    # ... and where the artist picked which model is the prop's own: the side goes by that one
+    turns = {"passes": [1536] * 3, "sides": ["front", "back", "front"],
+             "kept": [{"glb": "mesh/refined-1.glb"}, {"glb": "mesh/refined-2.glb"}, {"glb": "mesh/refined-3.glb"}]}
+    records += [{**turns, "current": current} for current in (0, 1, 2, 3)]
+    meshes = [{"glb": "mesh/mesh.glb", "refined": record} for record in records]
+    script = (f"import {{ REFINE_SIDES, refinedSides, refineSide }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify([REFINE_SIDES, {json.dumps(meshes)}"
+              f".map((mesh) => [refinedSides({{ mesh }}), refineSide({{ mesh }}, true), refineSide({{ mesh }}, false)])]));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    sides, page = json.loads(run.stdout)
+    assert tuple(sides) == REFINE_SIDES == ("front", "back")
+    assert page == [[refined_sides(mesh), refine_side(mesh, True), refine_side(mesh, False)] for mesh in meshes]
+    assert [refine_side(mesh, True) for mesh in meshes[:8]] == ["front", "front", "back", "back", "back", "front",
+                                                                "front", "back"]
+    assert [refine_side(mesh, True) for mesh in meshes[-4:]] == ["front", "back", "front", "back"]
+    assert {refine_side(mesh, False) for mesh in meshes} == {"front"}, "no picture of its back: its front, always"
+
+
+def test_a_model_made_from_the_front_alone_is_refined_by_the_back_view_the_page_marks(tmp_path: Path) -> None:
+    """A model made from the front view alone, refined once by its front: the page marks the Back slot as the next
+    (rules.js frontOnly and refineSide over the slots the hub fills: adapters/omnitexture.py examples_shown) where the
+    job reads the back (projects.front_only, refine_side over adapters/pixal3d.py back_picture) - the prop's own back
+    view, whole or sliced out of a sheet -, and neither while the views are not those the model was made from."""
+    from spellcast.adapters import omnitexture, pixal3d
+    from spellcast.projects import mesh_source, refine_side
+
+    for rel in ("images/0001.png", "images/0002.png", "images/0003.png", "mesh/views/0_front.png"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"picture")
+    pair = [{"view": "front", "src": "images/0001.png", "rect": None}, {"view": "back", "src": "images/0002.png", "rect": None}]
+    sheet = [{"view": "front", "src": "images/0001.png", "rect": [0, 0, 32, 32]},
+             {"view": "back", "src": "images/0001.png", "rect": [32, 0, 32, 32]}]
+
+    def box(views: list[dict[str, Any]], chosen: str = "images/0001.png",
+            made_of: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        return {"id": "p_000001", "images": {"chosen": chosen, "views": views},
+                "mesh": {"glb": "mesh/mesh.glb", "source": mesh_source({"chosen": "images/0001.png", "views": made_of or views}),
+                         "stats": {"mode": "single", "views": 1}, "refined": {"passes": [1536], "sides": ["front"]}},
+                "omnitexture": {"settings": {}}}
+
+    boxes = [box(pair), box(sheet), box(pair, chosen="images/0003.png"),
+             box([pair[0], {"view": "back", "src": "images/0003.png", "rect": None}], made_of=pair)]
+    shows = [any(e["side"] == "back" for e in omnitexture.examples_shown(tmp_path, b)) for b in boxes]
+    script = (f"import {{ frontOnly, refineSide }} from {json.dumps(RULES.as_uri())};\n"
+              f"const boxes = {json.dumps(boxes)}, shows = {json.dumps(shows)};\n"
+              f"console.log(JSON.stringify(boxes.map((b, i) => [frontOnly(b), refineSide(b, shows[i])])));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    hub = [[front_only(b), refine_side(b["mesh"], pixal3d.back_picture(b, tmp_path) is not None)] for b in boxes]
+    assert json.loads(run.stdout) == hub == [[True, "back"], [True, "back"], [False, "front"], [False, "front"]]
 
 
 _ST = "omnitexture/ot_002/omnitexture.glb"

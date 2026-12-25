@@ -1,5 +1,5 @@
 // The 3D preview of a stage view: the shared three.js viewer (viewer3d.js, loaded on first use) in a
-// dark stage, with a loading layer, a message layer, badges, "reset the view", the navigation hint in
+// dark stage, with a loading layer, a message layer, badges, the navigation hint (F frames the model) in
 // its bottom-right corner, Donate in its bottom-left one and the map bar under it, on the right (None |
 // All | the model's maps). While the stages swipe, a model waits for them to settle, with the prop's
 // snapshot standing in: loading one takes the page's full attention for a moment.
@@ -38,18 +38,17 @@ export const wireframeOn = (stage, stageDefault) => (wireChoice[stage] ?? stageD
 export const rememberWireframe = (stage, on) => { wireChoice[stage] = !!on; };
 
 /**
- * tools: nodes placed over the model's top right corner, next to "reset the view" (e.g. the High | Low
+ * tools: nodes placed over the model's top right corner (e.g. the High | Low
  * switch). onView(mode): the artist picked a map view. maps: false leaves the map buttons out (the model
  * is shown in the view show() asks for); the Wireframe toggle (maps.offerWireframe) still shows under it,
- * alone, for every model, so the view keeps its size whatever the model has. wideLights: the lights of "All" reach
- * further (Retopo's bare clay: viewer3d.js ORBIT_REACH_WIDE). groundLights: "All" is lit by two lights shining down
- * at the model from above that hold still (Export, where it is stood on the floor). placing ({stage, get, set, start}: placebar.js): the
+ * alone, for every model, so the view keeps its size whatever the model has. groundLights: "All" is lit by two lights shining down
+ * at the model from above that hold still (Export, where it is stood on the floor). placing ({stage, id, get, set, start}: placebar.js): the
  * model is shown where the prop stands in its saved files, with the Move / Rotate bar on the view's left edge.
  * Returns {el, stage (the dark area, for layers of the view on top), maps, show(), message(), badges(),
  * destroy()}.
  */
 export function modelPane({
-  tools = [], onView, maps: withMaps = true, discord = false, wideLights = false, groundLights = false, placing = null,
+  tools = [], onView, maps: withMaps = true, discord = false, groundLights = false, placing = null,
 } = {}) {
   const host = h('div', { class: 'sv-viewer-host' });
   const bar = progressBar(null);
@@ -57,15 +56,11 @@ export function modelPane({
   const still = h('img', { class: 'sv-viewer-still', alt: '', draggable: 'false', hidden: true });
   const msg = h('div', { class: 'sv-viewer-msg', hidden: true });
   const badges = h('div', { class: 'sv-badges' });
-  const reset = h('button', {
-    class: 'icon-btn glass', title: 'Reset the view (F frames the model from where you look)', hidden: true,
-    onclick: () => viewer?.frame(),
-  }, icon('reset'));
   const help = h('div', { class: 'sv-viewer-help', hidden: true }, NAV_HINT);
   const maps = mapBar({ onChange: onView, buttons: withMaps });
   const place = placing && placeBar(placing);
   const stage = h('div', { class: 'sv-stagebox dark' }, host, still, loading, msg, badges,
-    h('div', { class: 'sv-viewer-tools' }, tools, reset), place?.el, help, donateCorner(), discord && discordCorner());
+    h('div', { class: 'sv-viewer-tools' }, tools), place?.el, help, donateCorner(), discord && discordCorner());
   // While a model loads, the bar keeps its place (or takes it), so the viewport does not jump.
   const mediabar = h('div', { class: 'sv-mediabar' }, maps);
   const el = h('div', { class: 'sv-model' }, stage, mediabar);   // the bar hides itself when it has nothing to show
@@ -81,7 +76,7 @@ export function modelPane({
     maps.unbind();
     place?.unbind();
     mediabar.classList.remove('reserve');
-    reset.hidden = help.hidden = loading.hidden = still.hidden = true;
+    help.hidden = loading.hidden = still.hidden = true;
   };
   const showStill = (src) => {
     still.hidden = !src;
@@ -97,9 +92,10 @@ export function modelPane({
      * Shows the GLB / OBJ at `url` (see viewer3d.js show()); view: the map view to pick (the one the
      * artist picked last, where the stage keeps it), else DEFAULT_VIEW, else the lit render; after: a
      * promise to wait for first (the stages swiping: stages/common.js afterMove), with the picture
-     * `snapshot` meanwhile. Resolves true once shown, false when superseded; a failure shows a message.
+     * `snapshot` meanwhile; placement: where the model stands in its saved files, shown without handles (a pane with
+     * `placing` reads the prop's own). Resolves true once shown, false when superseded; a failure shows a message.
      */
-    async show(url, kind, { extraMaps, keepView = false, view = DEFAULT_VIEW, after = null, snapshot = null } = {}) {
+    async show(url, kind, { extraMaps, keepView = false, view = DEFAULT_VIEW, after = null, snapshot = null, placement = null } = {}) {
       const mine = ++token;
       shown = false;
       msg.hidden = true;
@@ -121,14 +117,13 @@ export function modelPane({
         viewer ||= three.viewer;
         if (destroyed || mine !== token) return false;
         viewer.attach(host, stage);
-        viewer.setLightReach(wideLights ? three.ORBIT_REACH_WIDE : undefined);
         viewer.setGroundLights(groundLights);
         const ok = await viewer.show(url, kind, {
-          onProgress: (f) => bar.set(f), extraMaps, keepView, placement: placing ? placing.get() : null,
+          onProgress: (f) => bar.set(f), extraMaps, keepView, placement: placing ? placing.get() : placement,
         });
         if (!ok || destroyed || mine !== token) return false;
         showStill(null);
-        reset.hidden = help.hidden = false;
+        help.hidden = false;
         maps.bind(viewer);
         place?.bind(viewer);
         mediabar.classList.toggle('reserve', !maps.hidden);
@@ -184,6 +179,9 @@ const FORMATS = [
   { format: 'obj', title: 'With its .mtl and the texture maps as PNG next to it, for any other program.' },
 ];
 
+/** Which version of the prop a save of `stage` writes, as the hub names its files: H_ the high poly, L_ the low. */
+export const savedVersion = (stage) => (stage === 'projection' ? 'low' : 'high');
+
 /**
  * The toast after a save into the export folder: "Saved <what> to exports\Tavern props" when File
  * Explorer opened there, else with the folder's whole path (folder_path) so the artist can find it,
@@ -201,12 +199,15 @@ export function toastSaved(what, answer) {
 /**
  * The [.glb] [.fbx] [.obj] buttons of a prop's model under a small caption: a press asks the hub to
  * write that file into the prop's folder in the project's export folder (POST .../export {stage, format};
- * stage 'mesh': the 3D model, 'projection': the baked clean mesh), which then shows it in File Explorer,
- * ready to drag into a game engine. The browser downloads nothing. sync(prop, enabled) shows them for `prop` (null hides
- * them); enabled: false while its result is being made again. before(): awaited first (Projection: the painting
- * still on its way to the bake's files gets there).
+ * stage 'mesh': the 3D model, 'high': the high poly the bake reads, both as H_ files; 'projection': the baked clean
+ * mesh, as L_ files), which then shows it in File Explorer, ready to drag into a game engine. The browser downloads
+ * nothing. `stage` may be a function asked at each press (Projection: what its High | Low switch shows). The caption
+ * names the version saved. sync(prop, enabled) shows them for `prop` (null hides them); enabled: false while its
+ * result is being made again. before(): awaited first (Projection: the painting still on its way to the bake's
+ * files gets there).
  */
 export function exportButtons(stage, { before = null } = {}) {
+  const stageNow = typeof stage === 'function' ? stage : () => stage;
   let prop = null;
   let enabled = true;
   let saving = null;   // the format the hub is writing now
@@ -216,12 +217,15 @@ export function exportButtons(stage, { before = null } = {}) {
     b.dataset.format = format;
     return b;
   });
-  const el = h('div', { class: 'sv-export', hidden: true },
-    h('div', { class: 'sv-export-caption', title: 'Every prop gets its own folder in the project folder, and File Explorer '
-      + 'opens there with the file selected: drag it into your game engine from there.' }, 'Save to the project folder'),
-    h('div', { class: 'sv-export-btns' }, buttons));
+  const caption = h('div', { class: 'sv-export-caption' });
+  const el = h('div', { class: 'sv-export', hidden: true }, caption, h('div', { class: 'sv-export-btns' }, buttons));
 
   const paint = () => {
+    const version = savedVersion(stageNow());
+    caption.textContent = `Save the ${version} poly to the project folder`;
+    caption.title = `Its files start with ${version === 'high' ? 'H_' : 'L_'} (H_ the high poly, L_ the low poly), so `
+      + 'each version stays together when sorted by name. Every prop gets its own folder in the project folder, and '
+      + 'File Explorer opens there with the file selected: drag it into your game engine from there.';
     for (const b of buttons) {
       b.disabled = !!saving || !enabled;
       b.classList.toggle('working', b.dataset.format === saving);
@@ -236,7 +240,7 @@ export function exportButtons(stage, { before = null } = {}) {
     paint();
     try {
       await before?.();
-      const answer = await api('POST', `${propApi(pid, id)}/export`, { stage, format });
+      const answer = await api('POST', `${propApi(pid, id)}/export`, { stage: stageNow(), format });
       toastSaved(answer?.shown || answer?.files?.[0] || `${name}.${format}`, answer);
     } catch (e) {
       toast(e.message || String(e), 'error');

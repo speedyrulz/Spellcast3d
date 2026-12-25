@@ -153,7 +153,7 @@ const { viewer } = await import(VIEWER);
 const load = (path) => import(new URL(`../../spellcast/static/js/${path}`, import.meta.url));
 const { store } = await load('store.js');
 const { undoList, undoStamp } = await load('undo.js');
-const { flushSettings } = await load('actions.js');
+const { completeStages, flushSettings } = await load('actions.js');
 const { default: OMNI } = await load('stages/omnitexture.js');
 const { hubJob } = await import('./hub_job.mjs');
 
@@ -237,6 +237,9 @@ async function mount(props = [prop()]) {
     stage_tools: { images: ['qwen'], omnitexture: ['qwen'] }, install: { running: false, components: {} },
   };
   store.project = { id: 'Props', name: 'Props', props, ui: {} };
+  // ("Omni-Texture the chosen" did its work since it was opened: the panel's buttons for one prop show - a test of
+  // before says so)
+  store.completed = { omnitexture: true };
   store.bust = {};
   store.openStamp = ++opened;          // a model of its own for each test
   hub.calls = [];
@@ -492,36 +495,50 @@ test('the hub refusing to begin the result puts the brush down and says why', as
   OMNI.unmount();
 });
 
-test('a tile\'s box chooses the prop for Omni-Texture; a click on the tile no longer does', async () => {
+test('"Skip | Include" on a tile chooses the prop for Omni-Texture; a click on the tile no longer does', async () => {
   await mount([plain()]);
-  const box = () => OMNI.tileCheck(store.project.props[0]);
-  assert.deepEqual(box(), { on: false, title: 'Choose it for Omni-Texture' });
+  const choice = () => OMNI.tileChoice(store.project.props[0]);
+  assert.deepEqual(choice().options.map((o) => [o.value, o.label]), [['skip', 'Skip'], ['include', 'Include']]);
+  assert.deepEqual([choice().value, choice().chosen], ['skip', false]);
+  assert.equal(OMNI.tileCheck, undefined, 'no box beside the tile');
   assert.equal(OMNI.pickTile, undefined, 'a click on the tile only opens the prop');
   assert.equal(OMNI.tileMark, undefined, 'no golden outline');
-  // A tick rings the button it is for, once ("Omni-Texture the chosen"); taking the tick away rings nothing.
+  // Include pops the button it is for, once ("Omni-Texture the chosen"): up and down again, no ring on it; Skip pops
+  // nothing.
   const rung = [];
   const { animate } = FakeEl.prototype;
-  FakeEl.prototype.animate = function (frames, timing) { rung.push([this.classList.contains('ot-go'), timing?.iterations]); return animate.call(this); };
-  OMNI.checkTile('p_1');
+  FakeEl.prototype.animate = function (frames, timing) {
+    rung.push([this.classList.contains('ot-go'), frames.map((f) => f.transform || f.boxShadow).join(' '), timing?.duration]);
+    return animate.call(this);
+  };
+  OMNI.chooseTile('p_1', 'include');
+  await settle();
   assert.equal(store.project.props[0].omnitexture.settings.chosen, true);
-  assert.deepEqual(box(), { on: true, title: 'Chosen for Omni-Texture: click to leave it out' });
-  assert.deepEqual(rung, [[true, 1]]);
-  OMNI.checkTile('p_1');
-  assert.equal(box().on, false);
+  assert.deepEqual([choice().value, choice().chosen], ['include', true], 'its tile is outlined');
+  assert.deepEqual(rung, [[true, 'none scale(1.18) none', 500]]);
+  // Arriving here asks for the image generator alone, and only while a chosen prop waits for it; it takes the card
+  // from no tool, and the retopology tool is never asked for from here (Retopo asks as the artist arrives there).
+  assert.deepEqual(OMNI.warmWish(), { tool: 'qwen', stage: 'omnitexture' });
+  OMNI.chooseTile('p_1', 'skip');
+  await settle();
+  assert.equal(OMNI.warmWish(), null);
+  assert.equal(choice().value, 'skip');
   assert.equal(rung.length, 1);
   FakeEl.prototype.animate = animate;
-  // A prop whose Omni-Texture is being made stays chosen; Omni-Texture that can't run here offers no box.
-  OMNI.checkTile('p_1');
+  // A prop whose Omni-Texture waits or is being made stays as it was chosen: its tile offers no choice meanwhile
+  // (the tile's bar shows there); Omni-Texture that can't run here offers none either.
+  OMNI.chooseTile('p_1', 'include');
   store.jobs = [hubJob({ id: 'j_1', stage: 'omnitexture', status: 'running', prop_ids: ['p_1'], progress: { fraction: 0.2, message: '' }, errors: {} })];
-  OMNI.checkTile('p_1');
-  assert.equal(box().on, true);
+  assert.equal(choice(), null);
+  OMNI.chooseTile('p_1', 'skip');
   store.jobs = [];
-  // A tileable texture has no 3D model to paint: no box for it.
+  assert.equal(choice().value, 'include');
+  // A tileable texture has no 3D model to paint: no choice for it.
   const [object] = store.project.props;
-  assert.equal(OMNI.tileCheck({ ...object, images: { ...object.images, settings: { tileable: true } } }), null);
-  assert.notEqual(OMNI.tileCheck(object), null);
+  assert.equal(OMNI.tileChoice({ ...object, images: { ...object.images, settings: { tileable: true } } }), null);
+  assert.notEqual(OMNI.tileChoice(object), null);
   store.status.stage_tools.omnitexture = [];
-  assert.equal(OMNI.tileCheck(store.project.props[0]), null);
+  assert.equal(OMNI.tileChoice(store.project.props[0]), null);
   await new Promise((resolve) => realTimeout(resolve, 650));
   assert.deepEqual(changes(), [`PATCH ${API}`], 'saved like any setting, a moment later');
   OMNI.unmount();
@@ -749,6 +766,17 @@ test('Alt + click on a painted view or on a repaint shows what Qwen-Image was gi
     assert.ok(told[0].startsWith('Picture 1: the depth map') && told[0].endsWith('(Qwen-Image sees it at 1152 px)'));
     assert.equal(told[1], 'Picture 2, the example: the prop’s own picture of its front (Qwen-Image sees it at 512 px)');
     assert.ok(told[2].startsWith('Not a picture it sees: what the painting starts from, one step in'));
+    // The examples as the worker makes them now (each figure as large as its picture lets it): the files in the
+    // picture's own folder are named the same way, one other side or several.
+    record.ref_sides = [1152, 512, 512];
+    for (const [sides, said] of [[['back'], 'Picture 3, an example too: the prop’s own picture of its back'],
+      [['back', 'right'], 'Picture 3, more examples in one picture: the prop’s own pictures of its back, right']]) {
+      Object.assign(record, { examples: sides,
+        pictures: ['picture 1: 1-render.png', 'picture 2: 2-example.png', 'picture 3: 3-examples.png'] });
+      told = await captions();
+      assert.equal(told[1], 'Picture 2, the example: the prop’s own picture of its front (Qwen-Image sees it at 512 px)');
+      assert.equal(told[2], `${said} (Qwen-Image sees it at 512 px)`);
+    }
   } finally {
     globalThis.fetch = real;
   }
@@ -1036,6 +1064,129 @@ test('beside "OmniTex it again": the prop\'s Detail given to the texture the 3D 
   OMNI.unmount();
 });
 
+test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until "Omni-Texture the chosen" did its work since the project was opened, in a project with Omni-Textures too, and while that button waits for a pick on the tiles; stopped, they go on waiting; pressed with every chosen prop painted, the stage is complete; "Render Masked" never waits; no file keeps it', async () => {
+  const p = { ...waiting(), id: 'p_1', omnitexture: { settings: { chosen: true, detail: 'upscaled' } } };
+  const painted = (id) => ({ ...prop(RESULT, [RESULT]), id, omnitexture: { ...prop(RESULT, [RESULT]).omnitexture,
+    settings: { ...prop(RESULT, [RESULT]).omnitexture.settings, chosen: true, detail: 'upscaled' } } });
+  const buttons = (stage) => {
+    const [, again, own] = stage.host.byClass('ot-again')[0].children;
+    return [again, own];
+  };
+  const upscaler = (stage) => {
+    store.status.omnitexture_details = [{ kind: 'upscaled', ready: true }];
+    store.completed = {};
+    stage.update();
+  };
+  // A project one of whose props was painted on an earlier day: that does not count.
+  let stage = await mount([p, painted('p_2')]);
+  upscaler(stage);
+  let [again, own] = buttons(stage);
+  const [go] = stage.host.byClass('ot-go');
+  assert.deepEqual([go.textContent, own.textContent, own.hidden], ['Omni-Texture the chosen1', 'Upscale its original', true],
+    'not before the button for the chosen props');
+  const job = (status, done = 0) => hubJob({ id: 'j_1', stage: 'omnitexture', status, prop_ids: ['p_1'], progress: { done } });
+  for (const [status, waits] of [['cancelled', true], ['done', false]]) {
+    go.click();
+    await settle();
+    store.jobs = [job('running')];
+    stage.update();
+    assert.deepEqual([go.textContent, own.hidden], ['OmniTexturing…', true]);
+    store.jobs = [job(status, waits ? 0 : 1)];
+    completeStages();
+    stage.update();
+    assert.equal(own.hidden, waits, status);
+  }
+  await new Promise((resolve) => realTimeout(resolve, 450));     // (longer than the pause before a project's ui is saved)
+  assert.equal(JSON.stringify([hub.asked, store.project.ui]).includes('completed'), false, 'no file keeps it');
+  // Every chosen prop painted: "... the chosen again" is on offer, so both of the panel's buttons still wait for it ...
+  stage = await mount([painted('p_1'), painted('p_2')]);
+  upscaler(stage);
+  [again, own] = buttons(stage);
+  assert.deepEqual([stage.host.byClass('ot-go')[0].textContent, again.textContent, again.hidden, own.hidden],
+    ['Omni-Texture the chosen again2', 'OmniTex it again', true, true]);
+  // ... but not "Render Masked", which paints what is masked and no prop anew: the same button, while a mask is there
+  stage.release();
+  stage.tool('Mask marker').click();
+  strokeAt(viewer, { x: 8, y: 8, w: 6, h: 6 });
+  await settle();
+  assert.deepEqual([again.textContent, again.hidden, own.hidden], ['Render Masked', false, true]);
+  stage.tool('Discard the mask (Ctrl+Z brings it back)').click();
+  await settle();
+  stage.tool('Orbit').click();
+  await settle();
+  assert.deepEqual([again.textContent, again.hidden], ['OmniTex it again', true], 'the mask discarded: it waits again');
+  // ... and pressed, the stage is complete, also when the artist then says no to painting every chosen prop again.
+  stage.host.byClass('ot-go')[0].click();
+  await settle();
+  const dialog = document.body.byClass('modal').at(-1);
+  assert.match(dialog.textContent, /To paint only one of them again, press “OmniTex it again” in its panel on the right instead\./);
+  hub.job = null;
+  dialog.querySelectorAll('.btn').find((b) => b.textContent === 'Cancel').click();
+  await settle();
+  assert.deepEqual([hub.job, again.hidden, own.hidden], [null, false, false], 'nothing started; this prop alone can be');
+  // Nothing included: the button waits for a pick on the tiles, and a prop painted on an earlier day shows neither
+  // button.
+  const out = (id) => ({ ...painted(id), omnitexture: { ...painted(id).omnitexture, settings: { chosen: false, detail: 'upscaled' } } });
+  stage = await mount([out('p_1'), out('p_2')]);
+  upscaler(stage);
+  [again, own] = buttons(stage);
+  assert.deepEqual([stage.host.byClass('ot-go')[0].disabled, again.hidden, own.hidden], [true, true, true]);
+  OMNI.unmount();
+});
+
+test('the pointer on "Omni-Texture the chosen" while no tile includes a prop rings their "Skip | Include", once each time it comes; not while a job paints, nor once one is included', async () => {
+  const { on } = await load('store.js');
+  const asked = [];
+  const off = on('beckon-tiles', () => asked.push('ring'));
+  try {
+    const stage = await mount([plain(), { ...plain(), id: 'p_2', name: 'Crate' }]);
+    const go = () => stage.host.byClass('ot-go')[0];
+    const hover = () => {
+      go().fire('pointerenter');
+      go().fire('pointermove');
+    };
+    assert.equal(go().disabled, true);
+    hover();
+    go().fire('pointerleave');
+    hover();
+    assert.deepEqual(asked, ['ring', 'ring'], 'once for each time the pointer comes');
+    store.jobs = [hubJob({ id: 'j_1', stage: 'omnitexture', status: 'running', prop_ids: ['p_2'], progress: {}, errors: {} })];
+    stage.update();
+    hover();
+    store.jobs = [];
+    OMNI.chooseTile('p_1', 'include');
+    await settle();
+    hover();
+    assert.equal(asked.length, 2, 'a job at work, or a prop included: no ring');
+  } finally {
+    off();
+    OMNI.unmount();
+    await flushSettings();             // (the pick goes to the hub here, not into the next test's props)
+  }
+});
+
+test('arriving at Omni-Texture with nothing included: its first look\'s "Omni-Texture the chosen" pops as the tiles\' ring fades, disabled as it is', async () => {
+  const { popAfterCues } = await load('stages/common.js');
+  const stage = await mount([plain()]);
+  OMNI.update({ ...stage.ctx, selectedId: null });
+  const [go] = stage.host.byClass('ot-go');
+  assert.deepEqual([stage.host.byClass('ot-intro').length, go.disabled], [1, true]);
+  const played = [];
+  const { animate } = FakeEl.prototype;
+  FakeEl.prototype.animate = function (frames, timing) {
+    played.push([this === go, frames.map((f) => f.transform || f.boxShadow).join(' ')]);
+    return animate.call(this, frames, timing);
+  };
+  try {
+    popAfterCues([900], stage.host);
+    await new Promise((resolve) => realTimeout(resolve, 800));
+  } finally {
+    FakeEl.prototype.animate = animate;
+  }
+  assert.deepEqual(played, [[true, 'none scale(1.18) none']]);
+  OMNI.unmount();
+});
+
 test('a prop that was never OmniTextured, and is not chosen, still has "Render Masked" in the side panel while something on it is masked', async () => {
   const stage = await mount([begun()]);
   stage.release();
@@ -1180,7 +1331,7 @@ test('the side panel\'s Detail is the project\'s: Detailed until another is pick
   assert.equal(slider.value, 50, 'no bolder than 50 %');
   // Under a heading of their own, apart from the result: the settings the next painting takes.
   const [general] = stage.host.byClass('ot-general');
-  assert.ok(general.textContent.startsWith('General Render SettingsUsed the next time props are painted'));
+  assert.ok(general.textContent.startsWith('Global Render SettingsUsed the next time props are painted'));
   assert.ok(general.byClass('ot-detail')[0] === box && general.byClass('ot-faster').length === 1);
   assert.doesNotMatch(general.textContent, /Ctrl\+Z/);
   // There for a prop that is not chosen too: they are the project's.
@@ -1247,5 +1398,100 @@ test('a result with its Detail has a switch in its Detail row to show it as pain
   keyDown('z', { ctrlKey: true });
   await settle();
   assert.deepEqual(changes(), [], 'nothing asked');
+  OMNI.unmount();
+});
+
+test('the pictures a prop is painted by stand in four slots at the top of the panel, the project\'s settings at its bottom; one given or taken out goes to the hub', async () => {
+  const s = await mount();
+  const examples = '/api/projects/Props/props/p_1/omnitexture/examples';
+  const own = [{ side: 'front', path: 'mesh/views/0_front.png', given: false }, { side: 'back', path: 'images/0002.png', given: false }];
+  let shown = own;
+  // The hub: what the slots show, and the prop as a change leaves it.
+  hub.answer = (path) => {
+    if (!path.startsWith(examples)) return { prop: store.project.props[0], renamed: {} };
+    const side = path.slice(examples.length + 1);
+    const asked = hub.calls.at(-1).split(' ')[0];
+    if (asked === 'PUT') shown = [...shown.filter((e) => e.side !== side), { side, path: `omnitexture/given/${side}-0123456789ab.png`, given: true }];
+    if (asked === 'DELETE') shown = [...own.filter((e) => e.side === side), ...shown.filter((e) => e.side !== side)];
+    const given = Object.fromEntries(shown.filter((e) => e.given).map((e) => [e.side, e.path]));
+    const p = structuredClone(store.project.props[0]);
+    p.omnitexture.settings = { ...p.omnitexture.settings, examples: given };
+    return asked === 'GET' ? { examples: shown } : { prop: p, examples: shown };
+  };
+  store.project.props[0].mesh.source = 'views:1';      // (the prop's pictures changed: the hub is asked anew)
+  s.update();
+  await settle();
+
+  // Where it stands: right under the prop's heading; the project's settings last.
+  const scroll = s.host.byClass('sv-side-scroll')[0];
+  const order = scroll.children.map((c) => c.className.split(' ')[0]);
+  assert.deepEqual([order[0], order[1], order.at(-1)], ['sv-heading', 'ot-given', 'ot-general']);
+  const box = s.host.byClass('ot-given')[0];
+  assert.equal(box.byClass('ot-given-title')[0].textContent, 'Will use these for inspiration when omni-texturing:');
+  assert.match(box.byClass('hint')[0].textContent, /At least the front is needed/);
+  const slots = () => box.byClass('ot-slot');
+  const slot = (view) => slots().find((e) => e.getAttribute('data-view') === view);
+  const says = () => slots().map((e) => [e.getAttribute('data-view'), e.classList.contains('filled'),
+    e.all((n) => n.tagName === 'IMG')[0]?.attrs.src.split('/props/p_1/')[1]?.split('?')[0] ?? null,
+    e.byClass('ot-slot-tag').length > 0, e.byClass('ip-x').length > 0]);
+  assert.deepEqual(says(), [['front', true, 'mesh/views/0_front.png', false, false], ['back', true, 'images/0002.png', false, false],
+    ['left', false, null, false, false], ['right', false, null, false, false]], 'the prop\'s own pictures, there from the start');
+  assert.deepEqual(slots().map((e) => e.byClass('ot-slot-name')[0].textContent), ['Front', 'Back', '← Left', 'Right →']);
+  const note = () => box.byClass('ip-note')[0];
+  assert.equal(note().hidden, true);
+  assert.deepEqual(changes(), []);
+
+  // A picture dropped on a side with none; one on a side the prop has its own of (swapped); what is none is not sent.
+  const drop = (view, type = 'image/png') => slot(view).fire('drop', { dataTransfer: { types: ['Files'], files: [{ type, name: 'mine.png' }] } });
+  drop('left');
+  await settle();
+  assert.deepEqual(changes(), [`PUT ${examples}/left`]);
+  assert.deepEqual(says()[2], ['left', true, 'omnitexture/given/left-0123456789ab.png', true, true], 'the one given: marked, and with an x');
+  assert.deepEqual(store.project.props[0].omnitexture.settings.examples, { left: 'omnitexture/given/left-0123456789ab.png' });
+  drop('front');
+  await settle();
+  assert.deepEqual(says()[0], ['front', true, 'omnitexture/given/front-0123456789ab.png', true, true], 'in the place of the prop\'s own');
+  drop('right', 'text/plain');
+  await settle();
+  assert.deepEqual(changes(), [`PUT ${examples}/left`, `PUT ${examples}/front`]);
+
+  // The x takes the artist's picture out: the prop's own is back.
+  slot('front').byClass('ip-x')[0].click();
+  await settle();
+  assert.deepEqual(changes().at(-1), `DELETE ${examples}/front`);
+  assert.deepEqual(says()[0], ['front', true, 'mesh/views/0_front.png', false, false]);
+
+  // While the prop is painted nothing changes: the slots are dim, a drop is not sent.
+  const asked = changes().length;
+  store.jobs = [hubJob({ id: 'j_1', stage: 'omnitexture', status: 'running', prop_ids: ['p_1'], progress: { fraction: 0.2, message: '' }, errors: {} })];
+  s.update();
+  await settle();
+  assert.ok(slots().every((e) => e.byClass('ot-slot-zone')[0].disabled && e.byClass('ip-paste')[0].disabled));
+  drop('right');
+  await settle();
+  assert.equal(changes().length, asked);
+  // A 3D job of the prop (a refinement reads its shape by the Front or the Back picture): those two wait, as the hub has it.
+  store.jobs = [hubJob({ id: 'j_2', stage: 'mesh', status: 'running', prop_ids: ['p_1'], progress: { fraction: 0.2, message: '' }, errors: {} })];
+  s.update();
+  await settle();
+  assert.deepEqual(slots().map((e) => [e.getAttribute('data-view'), e.byClass('ot-slot-zone')[0].disabled]),
+    [['front', true], ['back', true], ['left', false], ['right', false]]);
+  store.jobs = [];
+  s.update();
+  await settle();
+  assert.ok(slots().every((e) => !e.byClass('ot-slot-zone')[0].disabled));
+
+  // A model of the artist's own has no pictures: every slot empty, and the front asked for - by the note and by
+  // the corner's button.
+  shown = [];
+  Object.assign(store.project.props[0].mesh, { source: null, imported: { materials: [] } });
+  store.project.props[0].images = { chosen: null, candidates: [], views: [], settings: {} };
+  store.project.props[0].omnitexture.settings.chosen = true;
+  s.update();
+  await settle();
+  assert.deepEqual(says().map((row) => row[1]), [false, false, false, false]);
+  assert.equal(note().hidden, false);
+  assert.match(note().textContent, /Add the Front picture/);
+  assert.match(s.host.byClass('ot-go')[0].title, /needs a Front picture/);
   OMNI.unmount();
 });

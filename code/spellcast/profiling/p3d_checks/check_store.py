@@ -503,9 +503,10 @@ def check_ram_budget(ctx: Context) -> None:
             pump()
         return resting
 
-    # The first run is not measured: it takes the process past what happens once (torch's CPU allocator keeps the
-    # first eight blocks of 60 MiB or more that are given back to it; the driver sets up its buffers for copies
-    # to and from pageable memory). The second, identical run must leave the private bytes where they were.
+    # The first run is not measured: it takes the process past what happens once (under a launcher without the
+    # allocator's reserve setting torch's CPU allocator keeps the first blocks of 64 MiB or more that are given
+    # back to it; the driver sets up its buffers for copies to and from pageable memory). The second, identical
+    # run must leave the private bytes where they were.
     fresh = rested()
     run()
     start = rested()
@@ -937,8 +938,9 @@ def check_full_disk(ctx: Context) -> None:
     """A full drive (simulated): the item stays in RAM and a warning says so; with RAM short as well its prop
     fails with kind "disk"; a failed write is the same; a job that fits in RAM never asks the drive."""
     module = ctx.module
-    real_free, real_available, real_write = module._free_bytes, module._ram_available, module.stfile.write
+    real_free, real_write = module._free_bytes, module.stfile.write
     asked: list[Path] = []
+    ram = {"total": module.ram_total(), "available": 8 << 30}
 
     def little(folder):
         asked.append(folder)
@@ -946,7 +948,7 @@ def check_full_disk(ctx: Context) -> None:
 
     try:
         module._free_bytes = little
-        module._ram_available = lambda: 8 << 30
+        module.read_ram_with(lambda: (ram["total"], ram["available"]))
         bench = Bench(ctx, "full", ram_mib=0, slots=2, slot_mib=64)
         store = bench.store
         store.begin({})
@@ -968,7 +970,7 @@ def check_full_disk(ctx: Context) -> None:
         ctx.record("the item is not tried again and again", len(bench.warnings("spill")) == 1 and len(asked) == 1,
                    f"{len(bench.warnings('spill'))} warnings, the drive was asked {len(asked)} times")
 
-        module._ram_available = lambda: 1 << 30             # now RAM is short too
+        ram["available"] = 1 << 30                          # now RAM is short too
         store.open_prop("b")
         store.open_prop("c")
         store.put_small("c", "request", {"seed": 1})
@@ -988,7 +990,7 @@ def check_full_disk(ctx: Context) -> None:
         store.close_prop("b")
 
         module._free_bytes = real_free
-        module._ram_available = lambda: 8 << 30
+        ram["available"] = 8 << 30
 
         def no_space(path, tensors, *, fsync=False):
             raise OSError(28, "No space left on device")
@@ -1021,7 +1023,8 @@ def check_full_disk(ctx: Context) -> None:
         store.close_prop("a")
         bench.close()
     finally:
-        module._free_bytes, module._ram_available, module.stfile.write = real_free, real_available, real_write
+        module._free_bytes, module.stfile.write = real_free, real_write
+        module.read_ram_with(None)
 
 
 def check_checkpoint(ctx: Context) -> None:

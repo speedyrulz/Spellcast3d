@@ -6,13 +6,14 @@
 
 import { api } from '../api.js';
 import { h, isTyping } from '../dom.js';
-import { STAGES, boxesOf, draftOf, on, stageTool, store } from '../store.js';
+import { STAGES, boxesOf, draftOf, emit, on, stageTool, store, workStage } from '../store.js';
 import { updateUi, warmTool } from '../actions.js';
 import { warmAsk } from '../stages/rules.js';
+import { popAfterCues } from '../stages/common.js';
 import { spinner } from '../controls.js';
 import { ShellRefusal, dialogOpen, toast, toastError } from '../ui.js';
 import { syncThumbs } from '../stages/thumbs.js';
-import { loadViews, nextStage } from './stages.js';
+import { callToAction, heldOnTheWay, loadViews } from './stages.js';
 import { createPropList } from './proplist.js';
 import { createColumn } from './column.js';
 import { createBench } from './bench.js';
@@ -35,7 +36,9 @@ let column = null;
 let bench = null;
 let statusLine = null;
 let queued = null;
-let warmDue = false;   // the artist has arrived at a stage whose tool has not been asked to start early yet
+// The artist has arrived at a stage whose tool has not been asked to start early yet: {onward: through the call to
+// action}, else null.
+let warmDue = null;
 let motions = 0;       // moves on screen now
 let stilled = null;    // resolves state.settled
 
@@ -113,8 +116,8 @@ function renderNow() {
   if (state.mounted === state.stage) guard(() => view.update(ctx));
   const shown = shownId();
   list.render(ctx, view, shown);
-  column.render(view, ctx, shown);
-  statusLine.render(state.stage, shown);
+  column.render(view, ctx, shown, guard(() => callToAction(state.views, state.stage, makeCtx)) || null);
+  statusLine.render(workStage(state.stage), shown);
   // The tiles' small pictures (and the views' snapshots) are made in the background.
   syncThumbs(state.stage, state.settled);
 }
@@ -143,31 +146,49 @@ function enterProject() {
   mountView(state.stage);
   renderNow();
   arrive();
+  attend();
+}
+
+/**
+ * The artist has arrived at a stage (the page swiped there, or opened on it): once, a ring out of what is set on the
+ * tiles in view, where the stage has it there (proplist.beckonTiles: which props it works on is set there, not in its
+ * panel), and the stage's own cue where it has one (view.arrivalCue(ctx): it plays it, -> how long it lasts, ms);
+ * then the stage's own button pops, wherever it is shown (common.popAfterCues).
+ */
+function attend() {
+  const view = state.views[state.stage];
+  popAfterCues([list.beckonTiles(), guard(() => view.arrivalCue?.(makeCtx())) || 0], page);
 }
 
 // ---- the stage's tool, started early ----------------------------------------------------------------
 
-/** The artist has arrived at a stage (or the page opened on one): its tool is asked to start early, once. */
-function arrive() {
-  warmDue = true;
+/**
+ * The artist has arrived at a stage (or the page opened on one; `onward`: through the call to action): its tool is
+ * asked to start early, once, and the header shows where they are.
+ */
+function arrive(onward = false) {
+  warmDue = { onward };
   warmStage();
+  emit('stage', state.stage);
 }
 
 /**
  * Asks the hub to start the tool of the stage on screen early, so its start is over by the time the artist presses
- * the stage's button. The hub starts it only when that displaces nothing, unless the stage's wish says otherwise
- * (actions.js warmTool, rules.js warmAsk). Before the hub's first status it waits for that (it runs again on every
- * status), then asks at most once per arrival.
+ * the stage's button. After the call to action the start takes the card from a tool idling on it; after any other
+ * arrival only when that displaces nothing, unless the stage's wish says otherwise (actions.js warmTool, rules.js
+ * warmAsk). Before the hub's first status it waits for that (it runs again on every status), then asks at most once
+ * per arrival.
  */
 function warmStage() {
   const tools = store.status?.tools;
   if (!warmDue || !tools || !store.project || state.mounted !== state.stage) return;
-  warmDue = false;
+  const { onward } = warmDue;
+  warmDue = null;
   const view = state.views[state.stage];
   // A view may say its wish itself (view.warmWish: Omni-Texture's only while a chosen prop waits for it, Images'
   // with the model picked, Retopo's the method of the props it would retopologize first).
   const wish = view.warmWish ? guard(() => view.warmWish(makeCtx())) ?? null : { tool: stageTool(state.stage) };
-  const ask = warmAsk(tools, wish);
+  const ask = warmAsk(tools, wish, onward);
   if (ask) warmTool(ask.tool, ask.wish);
 }
 
@@ -187,17 +208,6 @@ function pick(id) {
 }
 
 /**
- * A click on the box beside a prop's tile (view.tileCheck): the view on screen ticks it or not (view.checkTile), and
- * the page is drawn again so the box shows it at once (a box that lags gets a second click, which undoes the first).
- */
-function check(id) {
-  const view = state.views?.[state.stage];
-  if (!view?.checkTile || state.mounted !== state.stage || state.moving) return;
-  guard(() => view.checkTile(id, makeCtx()));
-  refresh();
-}
-
-/**
  * The artist typed in the boxes on a prop's tile (view.tileSizes): the view on screen keeps the numbers
  * (view.sizeTile), and the page is drawn again with them.
  */
@@ -208,13 +218,25 @@ function sizes(id, values, places) {
   refresh();
 }
 
+/**
+ * A click on one of the buttons on a prop's tile (view.tileChoice): the view on screen keeps the pick (view.chooseTile),
+ * and the page is drawn again so the buttons show it at once (one that lags gets a second click).
+ */
+function choose(id, value) {
+  const view = state.views?.[state.stage];
+  if (!view?.chooseTile || state.mounted !== state.stage || state.moving) return;
+  guard(() => view.chooseTile(id, value, makeCtx()));
+  refresh();
+}
+
 // ---- moving between stages ----------------------------------------------------------------------------
 
 /**
  * Goes to stage `target`: the page swipes there (down for a later stage, up for an earlier one): a still
  * copy of the page being left moves out while the page, drawn at once for the new stage (its heading, the
  * tiles' status there, its view), moves in. opts: {select: prop id to select there, follow: drop the
- * selection so the workbench follows the work (after the call to action)}.
+ * selection so the workbench follows the work (after the call to action), onward: the call to action leads there
+ * (arrive)}.
  */
 async function goto(target, opts = {}) {
   if (!state.views || !store.project || !STAGES.includes(target)) return;
@@ -246,9 +268,10 @@ async function goto(target, opts = {}) {
     updateUi({ stage: target });
     mountView(target);
     renderNow();
-    arrive();
+    arrive(!!opts.onward);
     if (state.selectedId) list.reveal(state.selectedId);
     await swipe(frozen, page, down);
+    attend();
   } catch (e) {
     console.error(e);
   } finally {
@@ -264,28 +287,40 @@ async function goto(target, opts = {}) {
   }
 }
 
+/**
+ * The artist clicked a stage in the header: the page goes there at once - back to any stage, and on to a later one
+ * unless a stage on the way holds its props back: the page then stops at that one, whose button says why.
+ */
+async function jump(target) {
+  if (!state.views || !store.project || state.moving || !STAGES.includes(target)) return;
+  const held = heldOnTheWay(state.stage, target, (stage) => guard(() => state.views[stage].ctaEnabled(makeCtx(stage))));
+  await goto(held ? held.stage : target);
+  if (!held) return;
+  column.refuse('cta');                                       // (the button that would lead on shakes ...)
+  emit('stage-held', { stage: target, hint: held.hint });     // ... and the stage clicked says why, where the artist looks
+}
+
 // ---- the "+", the stage's own button and the call to action ---------------------------------------------
 
 const working = { cta: false, plus: false, row: false };
 
 async function onCta() {
   const view = state.views?.[state.stage];
-  if (!view || state.moving || working.cta) return;
-  const ctx = makeCtx();
-  const gate = guard(() => view.ctaEnabled(ctx)) || { enabled: false };
-  if (!gate.enabled) {
-    // Nothing to make here yet (no picture, no model...): the button still leads down, as the only way to
-    // the next stage (its own "+" may import what this stage has not made). The last stage, and one that holds
-    // the props back (gate.blocked), say why not.
-    const down = nextStage(state.stage);
-    if (down && !gate.blocked) await goto(down, { follow: true });
-    else column.refuse('cta', gate.hint);
+  const cta = view && guard(() => callToAction(state.views, state.stage, makeCtx));
+  if (!cta || state.moving || working.cta) return;
+  if (!cta.gate.enabled) {
+    // Nothing to make yet (no picture, no model...): the button still leads down, as the only way to the next
+    // stage (its own "+" may import what this stage has not made). A stage that holds the props back
+    // (gate.blocked) says why not.
+    if (!cta.gate.blocked) await goto(cta.next, { follow: true, onward: true });
+    else column.refuse('cta', cta.gate.hint);
     return;
   }
   working.cta = true;
   column.busy('cta', true);
   try {
-    await view.onCta(ctx);
+    await view.leave?.(makeCtx());                                  // what this stage still has on its way
+    await state.views[cta.next].enter.run?.(makeCtx(cta.next));     // what the stage entered needs queued
   } catch (e) {
     if (e instanceof ShellRefusal) column.refuse('cta', e.message);
     else toastError(e);
@@ -294,9 +329,7 @@ async function onCta() {
     working.cta = false;
     column.busy('cta', false);
   }
-  const next = nextStage(state.stage);
-  if (next) await goto(next, { follow: true });
-  else refresh();
+  await goto(cta.next, { follow: true, onward: true });
 }
 
 /** The stage's own button: works on the props right in this stage (view.rowAction), without moving on. */
@@ -362,7 +395,7 @@ export async function mountShell(host) {
   initMotion();
   initTooltips();
   statusLine = createStatusLine({ go: (s) => goto(s) });
-  list = createPropList({ select, pick, check, sizes });
+  list = createPropList({ select, pick, sizes, choose });
   column = createColumn({ list, statusLine }, {
     go: (s) => goto(s), cta: onCta, plus: onPlus, row: onRowAction,
   });
@@ -378,19 +411,29 @@ export async function mountShell(host) {
   document.addEventListener('keydown', onKey);
 
   state.views = await loadViews();
+  // Which stages the artist skips (stages.js): known a moment after the page opens, none skipped until then.
+  api('GET', '/api/settings').then((settings) => {
+    store.settings ??= settings;
+    emit('settings');
+  }).catch((e) => console.error(e));
+  on('settings', refresh);
   on('project', ({ opened } = {}) => (opened ? enterProject() : refresh()));
   on('prop', refresh);
   on('jobs', refresh);
   on('status', refresh);
   on('status', warmStage);
   on('models', refresh);
+  on('export', refresh);        // (the Export page's saving went on to the next prop)
   // A stage changed what a prop is (Images: its picture picked, or a picture made a prop): its tile rings.
+  // A stage's own button waits for what is set on the tiles, and the pointer came onto it: those ring (common.stageButton).
+  on('beckon-tiles', () => list.beckonTiles());
   on('pulse-prop', ({ id } = {}) => {
     list.reveal(id, true);
     list.pulse(id);
   });
   // Asked for from outside the stages (the settings' Omni-Texture test): go to a stage, a prop selected there.
   on('goto', ({ stage, select: id } = {}) => goto(stage, id === undefined ? {} : { select: id }));
+  on('goto-stage', jump);       // (the header's stages)
   if (store.project) enterProject();
 }
 

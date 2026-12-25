@@ -18,7 +18,7 @@ from typing import NamedTuple
 
 from .. import certs, config, forge_config, gpu, paths
 from ..forge_config import forge_version_uid
-from . import layout, models, progress, sdcpp, state, submodules, venvs
+from . import layout, models, progress, sdcpp, state, submodules, venv_locks, venvs
 from . import wheels as prebuilt
 from .runner import Ctx, InstallError
 
@@ -84,6 +84,12 @@ def cuda_over(ctx: Ctx, venv_id: str, title: str) -> None:
         ctx.pip(venv_id, "--no-deps", *over, fail=_download_failed(title))
 
 
+def cuda_over_unmet() -> tuple[venv_locks.Unmet, ...]:
+    """PyTorch's own pins of the packages cuda_over puts over them: unmet on purpose (see CU126)."""
+    why = "CUDA 12.8's, which the prebuilt wheels are compiled with, over this PyTorch build's own"
+    return tuple(venv_locks.Unmet("torch", _requirement_key(pin), why) for pin in torch_build().over)
+
+
 # Packages that exist for Windows alone: a requirements file is installed without them elsewhere (a Linux PyTorch
 # brings its own triton).
 WINDOWS_ONLY = ("triton-windows", "pyreadline3")
@@ -96,8 +102,8 @@ ELSEWHERE_PINS = {"kornia-rs": "kornia_rs==0.1.15"}
 
 
 def _requirement_key(requirement: str) -> str:
-    """The project a requirement line names, as _package_key spells it."""
-    return _package_key(re.split(r"[=<>!~\[; ]", requirement.strip(), maxsplit=1)[0])
+    """The project a requirement line names, as venv_locks.key spells it."""
+    return venv_locks.key(re.split(r"[=<>!~\[; ]", requirement.strip(), maxsplit=1)[0])
 
 
 def _windows_only(requirement: str) -> bool:
@@ -130,9 +136,6 @@ def requirements_here(ctx: Ctx, file: Path) -> Path:
         here.write_text("\n".join(kept) + "\n", encoding="utf-8")
     return here
 FORGE_GRADIO = "4.40.0"
-# Pixal3D pins gradio 6.0.1, which lacks gradio.Server (added in 6.10). --no-deps keeps every
-# other pin of Pixal3D; these three are the only packages that change.
-PIXAL3D_GRADIO = ("gradio==6.14.0", "gradio_client==2.5.0", "hf-gradio==0.4.1")
 PIXAL3D_SPACES = "spaces==0.51.3"
 # Hi3D's packages in Pixal3D's venv (its launcher runs Hi3D's refiner there): spconv's sparse convolutions - the cu126
 # build the other tools use with torch cu128 (spconv-cu120 crashes under numpy 2) - with cumm below 0.8 (spconv 2.3.8
@@ -142,9 +145,11 @@ HI3D_PACKAGES = ("spconv-cu126==2.3.8", "cumm-cu126==0.7.11", "pccm==0.4.16", "c
                  "pybind11==3.1.0", "lark==1.3.1", "portalocker==4.4.1", "termcolor==3.3.0", "pyfqmr==0.5.0")
 HI3D_PACKAGES_GB = 0.3  # the packages above, installed
 # What the installer says when Hi3D's code or packages did not arrive: Pixal3D works on (its own shapes), Hi3D's props
-# fail with the hub's words until they are here (the next start tries again). Its AI models are no part of the
-# install: the 3D stage downloads them when a prop is set to Hi3D (spellcast/model_downloads.py "hi3d").
+# fail with the hub's words until they are here (the next start tries again). Its AI models are no part of this
+# installer's work: the hub fetches them once it is through (spellcast/model_downloads.py "hi3d").
 HI3D_LATER = "Pixal3D works without it; props set to Hi3D wait for it. Spellcast3D tries again at its next start."
+DIRECT3D_LATER = ("Pixal3D and Hi3D work without it; 3D-Refine with Direct3D-V3 waits for it. Spellcast3D tries again "
+                  "at its next start.")
 # huggingface_hub 0.36 downloads through Xet storage (parallel, retried in chunks: faster on a slow or
 # flaky line) only when hf_xet is installed, and its own dependency on it never matches on Windows
 # (platform_machine is "AMD64" there, the marker asks for "amd64"). One abi3 wheel, 4 MB; it needs nothing else.
@@ -154,8 +159,6 @@ HF_XET = "hf-xet==1.6.0"
 HUB_REQUIREMENTS = paths.CODE / "requirements-hub.txt"
 IMESH_REQUIREMENTS = Path(__file__).with_name("requirements-imesh.txt")
 IMESH_WHEEL_GLOB = "instant_meshes_brush-*-cp311-*.whl"
-# Versions of a tested Pixal3D venv, used as constraints by a fresh install (see the file's header).
-PIXAL3D_CONSTRAINTS = Path(__file__).with_name("constraints-pixal3d.txt")
 # Pixal3D's own models folder, a junction to models/pixal3d (install/models.py). HF_HOME = this folder
 # (install.py's HF_HOME is <repo>/models: the same folder, NTFS ignores case).
 PIXAL3D_MODELS = paths.PIXAL3D_MODELS_LINK
@@ -165,13 +168,15 @@ PIXAL3D_MODELS_BYTES = 27_500_000_000  # all of it (measured 27.497 GB at c809a0
 PIXAL3D_COPIES_LATER = ("Pixal3D works without them: it reads the original files, which takes longer. They are made "
                         "the next time Pixal3D is installed or updated.")
 PIXAL3D_HF_REPO = "TencentARC/Pixal3D"
-MOGE_HF_REPO = "Ruicheng/moge-2-vitl"
 # An interrupted download this big is continued over plain HTTPS: huggingface_hub resumes a partial file
 # there, while an Xet download starts the file again from its first byte (the files are 5.5 GB).
 RESUME_OVER_HTTPS_BYTES = 200_000_000
 # Pixal3D's install.py ends with this hint for people who run its app by hand.
 PIXAL3D_ENV_HINT = "Set these before running"
 PIXAL3D_ENV_NOTE = "(Spellcast3D sets those for you - ignore the lines above)"
+# huggingface_hub's words for the Hub's answer that a repository, its revision or a file is not there: a line of their
+# own in install.py's last lines when its download stopped on one
+HF_NOT_FOUND = ("Repository Not Found for url", "Revision Not Found for url", "Entry Not Found for url")
 # Pixal3D install.py's PIXAL3D_SINGLE_VIEW_PATTERNS (unchanged since c809a01), used if it cannot be read from there.
 _PIXAL3D_PATTERNS_FALLBACK = (
     "pipeline.json",
@@ -185,8 +190,8 @@ _PIXAL3D_PATTERNS_FALLBACK = (
 )
 
 # The retopology tools (LATO.2, TriFlow). Each has its own venv and its pinned packages in this folder:
-# requirements-<id>.txt (pip -r), plus when present constraints-<id>.txt (pip -c) and requirements-<id>-nodeps.txt
-# (installed with --no-deps: packages whose declared dependencies must not come along). Then prebuilt wheels,
+# requirements-<id>.txt (pip -r), plus when present requirements-<id>-nodeps.txt (installed with --no-deps: packages
+# whose declared dependencies must not come along), held to its lock (install/venv_locks.py). Then prebuilt wheels,
 # with --no-deps. Pixal3D's cp311 / torch 2.8.0+cu128 wheels are reused from code/pixal3d/whl: flash_attn (kernels
 # for sm_80+; TriFlow imports it on every GPU) and o_voxel (LATO.2's surface voxels). Not nvdiffrast: its licence is
 # non-commercial, and LATO.2's launcher draws its conditioning picture with plain torch (launchers/lato2_render.py).
@@ -210,8 +215,11 @@ XATLAS_WHEEL = prebuilt.file("xatlas")
 # (measured: the forge and pixal3d venvs have 7.4 GB of identical big files).
 SHARED_TORCH_GB = 7.0
 
-# Free disk (GB) wanted to update or repair a venv that already exists.
+# Free disk (GB) an update or repair of an installed venv (the same PyTorch) takes while it runs: pip keeps each
+# package it replaces until its successor is in, and its cache keeps what it downloads. Of that, UPDATE_KEPT_GB stays
+# used once it is done (newer versions, pip's cache), so the components of one update are not booked the peak each.
 UPDATE_GB = 3.0
+UPDATE_KEPT_GB = 0.5
 
 LOG_HINT = f"Details are in {paths.shown(paths.log_file('install'))}."
 
@@ -230,15 +238,21 @@ def fetch_wheels(ctx: Ctx, projects: tuple[str, ...], title: str) -> None:
                            f"Start Spellcast3D again to download it again; if that keeps happening, a proxy or an "
                            f"antivirus may be changing it. {LOG_HINT}") from e
     except OSError as e:
-        raise _download_error(e, f"Downloading a package of {title} failed ({e}). Check your internet connection "
-                                 f"and that the drive has enough free space, then start Spellcast3D again: finished "
-                                 f"downloads are kept. {LOG_HINT}") from e
+        raise _download_error(e, f"a package of {title}",
+                              f"Downloading a package of {title} failed ({e}). Check your internet connection and "
+                              f"that the drive has enough free space, then start Spellcast3D again: finished "
+                              f"downloads are kept. {LOG_HINT}") from e
 
 
-def _download_error(e: OSError, words: str) -> InstallError:
+def _download_error(e: OSError, what: str, words: str) -> InstallError:
     """What a failed download of the installer's own says: a refused certificate its own words (it is no connection
-    problem, and starting again changes nothing), anything else `words`."""
-    return InstallError(str(e) if isinstance(e, certs.Refused) else words)
+    problem, and starting again changes nothing), a file its server says is not there models.gone_words (about
+    `what`), anything else `words`."""
+    if isinstance(e, certs.Refused):
+        return InstallError(str(e))
+    if isinstance(e, models.NotServed) and e.gone:
+        return InstallError(f"{models.gone_words(what, str(e))} {LOG_HINT}")
+    return InstallError(words)
 
 
 def _download_failed(title: str) -> str:
@@ -364,9 +378,9 @@ def checkout_submodule(ctx: Ctx, submodule: Path, marker: str, title: str, git_c
     ctx.step(f"Downloading the source of {title}", until=0.0)
     # Never --recursive: instant-meshes' nested nanogui/Eigen is not needed and breaks builds.
     # --depth 1: only the pinned commit, not the tool's whole history (60+ MB for Forge).
-    config = [arg for setting in git_config for arg in ("-c", setting)]
-    run_git(ctx, [git, *config, "-C", str(paths.ROOT), "submodule", "update", "--init", "--depth", "1", "--",
-                  rel.as_posix()], paths.ROOT, str(rel))
+    submodules.update_submodules(git, paths.ROOT, [rel.as_posix()],
+                                 lambda argv, cwd: run_git(ctx, argv, cwd, str(rel)), ctx.out.line, git_config,
+                                 ctx.dry_run)
     if not ctx.dry_run and not (submodule / marker).exists():
         raise InstallError(incomplete)
 
@@ -469,28 +483,65 @@ class Component(abc.ABC):
             **({"recipe": self.recipe} if self.recipe else {}),
             # off Windows, what requirements_elsewhere makes of every requirements file there
             **({} if os.name == "nt" else {"elsewhere": [sorted(WINDOWS_ONLY), ELSEWHERE_ALSO, ELSEWHERE_PINS]}),
+            **({} if self.id in venv_locks.NOT_LOCKED else
+               {"lock": state.file_sha256(venv_locks.lock_file(self.id)),
+                "build lock": state.file_sha256(venv_locks.BUILD_LOCK)}),
             **self.inputs(),
         })
 
+    def pinned_here(self) -> tuple[str, ...]:
+        """The pins it installs from its own command lines that are not in its venv's lock (venv_locks.check)."""
+        return ()
+
+    def unmet_here(self) -> tuple[venv_locks.Unmet, ...]:
+        """Requirements its install leaves unmet on purpose besides venv_locks.UNMET's."""
+        return ()
+
+    def check_packages(self, ctx: Ctx) -> None:
+        """After install(): its venv holds the tested packages, and they fit together (venv_locks.check)."""
+        if self.id in venv_locks.NOT_LOCKED:
+            return
+        pinned = dict(pin.split("==") for pin in self.pinned_here())
+        venv_locks.check(ctx, self.id, self.title,
+                         {venv_locks.key(name): version for name, version in pinned.items()}, self.unmet_here())
+
     def disk_needed_gb(self, fresh: bool = False) -> float:
-        """fresh: the venv is deleted and made again (--reinstall): its files that other venvs share stay on disk
-        through their links, so it needs as much as a first install."""
-        update = min(UPDATE_GB, self.size_gb)
-        if fresh or not paths.venv_python(self.id).exists():
+        """Free disk it takes while it installs. fresh: the venv is deleted and made again (--reinstall): its files
+        that other venvs share stay on disk through their links, so it needs as much as a first install."""
+        if self._updates_in_place(fresh):
+            need = min(UPDATE_GB, self.size_gb)
+        elif fresh or not paths.venv_python(self.id).exists() or self._torch_changes():
             need = self.size_gb - self.models_gb
-        elif (state.load().get(self.id) or {}).get("status") == state.INSTALLED:
-            need = update
         else:  # an earlier attempt stopped part-way: the rest of a fresh install
-            need = max(update, self.size_gb - self.models_gb - dir_size_gb(paths.venv_dir(self.id)))
-        return need + max(0.0, self.models_gb - self.models_present_gb())
+            need = max(min(UPDATE_GB, self.size_gb),
+                       self.size_gb - self.models_gb - dir_size_gb(paths.venv_dir(self.id)))
+        return need + self._models_missing_gb()
 
     def disk_kept_gb(self, torch_twin: bool, fresh: bool = False) -> float:
-        """Of disk_needed_gb(), what stays used once it is installed: a fresh venv that shares its identical files
-        with another venv's (torch_twin: one has, or gets in this run, the same torch) gives torch_shared_gb back."""
+        """Of disk_needed_gb(), what stays used once it is installed: an installed venv updated in place gives back
+        what pip held while it replaced packages; a fresh venv that shares its identical files with another venv's
+        (torch_twin: one has, or gets in this run, the same torch) gives torch_shared_gb back."""
+        if self._updates_in_place(fresh):
+            return min(UPDATE_KEPT_GB, self.size_gb) + self._models_missing_gb()
         need = self.disk_needed_gb(fresh)
         if torch_twin and self.torch_shared_gb and (fresh or not paths.venv_python(self.id).exists()):
             return max(0.0, need - self.torch_shared_gb)
         return need
+
+    def _updates_in_place(self, fresh: bool) -> bool:
+        """It is installed, and its install runs again over the venv as it is, with the same PyTorch."""
+        return (not fresh and paths.venv_python(self.id).exists() and not self._torch_changes()
+                and (state.load().get(self.id) or {}).get("status") == state.INSTALLED)
+
+    def _torch_changes(self) -> bool:
+        """Its venv holds another PyTorch than the one it installs: pip replaces nearly all of it."""
+        if not self.needs_torch:
+            return False
+        held = venvs.torch_dist(paths.venv_dir(self.id))
+        return held is not None and held != torch_build().dist
+
+    def _models_missing_gb(self) -> float:
+        return max(0.0, self.models_gb - self.models_present_gb())
 
     def prepare(self, ctx: Ctx) -> None:
         """Make sure the files it installs from are here (checking out its git submodule if needed)."""
@@ -1126,14 +1177,17 @@ class Pixal3D(Component):
     """Pixal3D, and with it Hi3D v1.0's code and packages (the 3D stage's second geometry, a prop's
     mesh.settings.geometry: Hi3D runs in Pixal3D's launcher and venv on Pixal3D's coarse shape, so it is no component
     of its own). Its packages (HI3D_PACKAGES) are part of Pixal3D's install and its code is the code/hi3d submodule,
-    best effort: without them Pixal3D works on. Its AI models (11.4 GB) are a download of their own, which the 3D stage
-    starts when a prop is set to Hi3D (spellcast/model_downloads.py "hi3d"): nobody sits through them at the install."""
+    best effort: without them Pixal3D works on. Its AI models (11.4 GB) are a download of their own, which the hub
+    starts once the installer is through (spellcast/model_downloads.py "hi3d"): nobody waits for them before the first
+    3D model. Direct3D-V3's code, 3D-Refine's default refiner, is the code/direct3d submodule, checked out with it as
+    Hi3D's is (a few MB of Python that runs in Pixal3D's venv with Pixal3D's packages); its AI models are downloaded at
+    the artist's first pick of it or refinement with it (model_downloads.py "direct3d")."""
     id = paths.PIXAL3D
     title = "Pixal3D"
     about = ("Image to 3D model (needs a GTX 1060 or newer; fastest on RTX 30xx and newer). Downloads about 33 GB, of "
              "which about 27 GB are AI models (not those already in the models folder), and uses about 55 GB of disk "
-             "(14 GB of it faster-loading copies of four of the models). This can take an hour or more. Hi3D, the "
-             "optional finer shape, is a separate 11.4 GB download the 3D stage offers.")
+             "(14 GB of it faster-loading copies of four of the models). This can take an hour or more. Hi3D's AI "
+             "models, which refine 3D models, are 11.4 GB more: their download follows by itself.")
     # The faster-loading copies are in what a fresh install needs, but not in models_gb: they are no download, and
     # an update of an install without them needs no room for them (where there is none, they are not made).
     size_gb = 40.0 + models.PIXAL3D_COPIES_BYTES / 1e9 + HI3D_PACKAGES_GB
@@ -1147,7 +1201,7 @@ class Pixal3D(Component):
         build = torch_build()
         return {"source": pixal3d_install_inputs(),
                 "torch": " ".join(build.torch + (build.audio,) + build.over),
-                "post": " ".join(PIXAL3D_GRADIO + (PIXAL3D_SPACES,)),
+                "post": PIXAL3D_SPACES,
                 "xet": HF_XET,
                 "hi3d": " ".join(HI3D_PACKAGES),
                 # (only where they are downloads: Windows' wheels are files of the fork's checkout, in "source")
@@ -1170,21 +1224,25 @@ class Pixal3D(Component):
         ) if not path.is_file()]
         for name, repo_id, files in _hf_repos():
             snapshot = models.hf_snapshot(m / "hub", repo_id)
-            if snapshot is None or not all((snapshot / f).is_file() for f in files or ("model.pt",)):
+            if snapshot is None or not all((snapshot / f).is_file() for f in files):
                 missing.append(name)
+        if models.moge_checkpoint(m / "hub") is None:
+            missing.append("MoGe-2")
         return list(dict.fromkeys(missing))
 
     def repair_work(self) -> str | None:
-        return models.pixal3d_link_work() or super().repair_work() or hi3d_work() or pixal3d_calibration_work()
+        return (models.pixal3d_link_work() or super().repair_work() or hi3d_work() or direct3d_work()
+                or pixal3d_calibration_work())
 
     def download_hosts(self) -> set[str]:
         """What install.py cannot do without, while something of it is still to come: huggingface.co for the models
-        of _hf_repos; github.com for NAF and, for a venv that is not there yet, the big wheels that are not kept in
-        git (DINOv3 and RMBG-2.0 have a second address elsewhere). The models are looked for where they will be
-        once the link to models/pixal3d is made: a link that is merely missing is no download."""
+        of _hf_repos and MoGe-2 (the installer's own download, _fetch_moge); github.com for NAF and, for a venv that
+        is not there yet, the big wheels that are not kept in git (DINOv3 and RMBG-2.0 have a second address
+        elsewhere). The models are looked for where they will be once the link to models/pixal3d is made: a link that
+        is merely missing is no download."""
         folder = PIXAL3D_MODELS if PIXAL3D_MODELS.is_dir() else paths.MODELS_PIXAL3D
         missing = set(self._missing_in(folder))
-        from_hf = {name for name, _repo, _files in _hf_repos()}
+        from_hf = {name for name, _repo, _files in _hf_repos()} | {"MoGe-2"}
         fresh = not paths.venv_python(self.id).exists()
         return ({"huggingface.co"} if missing & from_hf else set()) | ({"github.com"} if fresh or "NAF" in missing
                                                                       else set())
@@ -1200,15 +1258,18 @@ class Pixal3D(Component):
     def prepare(self, ctx: Ctx) -> None:
         super().prepare(ctx)
         self._checkout_hi3d(ctx)
+        self._checkout_direct3d(ctx)
         self._link_models(ctx)
 
     def repair(self, ctx: Ctx) -> None:
         self._checkout_hi3d(ctx)
+        self._checkout_direct3d(ctx)
         self._link_models(ctx)
         missing = [] if ctx.dry_run else self.missing_files()
         if missing or ctx.dry_run:
             ctx.out.line(f"Downloading the missing AI models: {', '.join(missing) or '-'}")
             self._link_user_hf_cache(ctx)
+            self._fetch_moge(ctx, until=0.1)
             self._download_models(ctx, "--models-only", until=0.9)
             self._make_copies(ctx, until=0.95)     # a model downloaded again makes its copy stale
         if ctx.dry_run or pixal3d_calibration_work():
@@ -1225,25 +1286,29 @@ class Pixal3D(Component):
         ctx.pip(self.id, *build.torch, build.audio, "--index-url", build.index, fail=_download_failed(self.title))
         ctx.step("Installing Pixal3D's packages", until=0.2)
         general, torch_index = _pixal3d_pip_pins()
-        # the tested versions also for install.py's own pip calls (its unpinned dependencies: utils3d's moderngl and
-        # glcontext came newer than the tested venv's), where they served the packages above
-        constraints = self._pip_tested_versions(ctx, general) if general else None
+        unlocked = _pixal3d_unlocked(general + torch_index)
+        if unlocked and not ctx.dry_run:
+            lock = _root_rel(venv_locks.lock_file(self.id))
+            raise InstallError(f"Pixal3D's install.py asks for packages its lock ({lock}) does not hold as asked: "
+                               f"{', '.join(unlocked)}. Update Spellcast3D ({paths.UPDATER}).")
+        if general:
+            ctx.pip(self.id, *general, fail=_download_failed(self.title))
         if torch_index:
             ctx.pip(self.id, *torch_index, "--index-url", build.index, fail=_download_failed(self.title))
         # install.py's own `pip install spaces` then finds it; --no-deps: spaces' unpinned gradio dependency
         # (hf_xet has none).
         ctx.pip(self.id, "--no-deps", PIXAL3D_SPACES, HF_XET, fail=_download_failed(self.title))
         self._link_user_hf_cache(ctx)
+        self._fetch_moge(ctx, until=0.24)
         if os.name == "nt":
             # --no-pillow-simd: its Pillow-SIMD wheel imports jpeg62.dll, which neither the wheel nor Windows
             # has, so it never loads; install.py would then print a traceback and fall back to Pillow anyway.
-            self._download_models(ctx, "--no-pillow-simd", until=0.94, constraints=constraints)
+            self._download_models(ctx, "--no-pillow-simd", until=0.94)
         else:
-            self._packages_elsewhere(ctx, constraints)
+            self._packages_elsewhere(ctx)
             self._download_models(ctx, "--models-only", until=0.94)
         self._make_copies(ctx, until=0.96)
         ctx.step("Checking the installation", until=0.97)
-        ctx.pip(self.id, "--no-deps", *PIXAL3D_GRADIO, fail=_download_failed(self.title))
         self._hi3d_packages(ctx)
         cuda_over(ctx, self.id, self.title)
         share_torch_files(ctx, self.id)
@@ -1325,31 +1390,63 @@ class Pixal3D(Component):
             if name in missing:
                 models.link_from_hf_cache(PIXAL3D_MODELS / "hub", repo_id, files, ctx.out.line)
 
-    def _download_models(self, ctx: Ctx, *args: str, until: float, constraints: Path | None = None) -> None:
+    def _fetch_moge(self, ctx: Ctx, until: float) -> None:
+        """MoGe-2's model.pt, pinned (models.fetch_moge), before install.py runs, which then finds it and leaves it.
+        Where it is there (missing_files: models.moge_checkpoint, an older install's copy too) nothing is fetched."""
+        hub = PIXAL3D_MODELS / "hub"
+        if ctx.dry_run:
+            ctx.out.line(f"  [dry-run] MoGe-2: if missing, link a copy on this PC, else download "
+                         f"{models.hf_url(models.MOGE_HF_REPO, models.MOGE_HF_REVISION, models.MOGE_FILE)}")
+            return
+        if "MoGe-2" not in self.missing_files():
+            return
+        manifest = models.moge_manifest()
+        ctx.step(f"Downloading MoGe-2 ({models.MOGE_PIN[0] / 1e9:.1f} GB)", until=until,
+                 measure=lambda: (models.present_bytes(hub, manifest), models.MOGE_PIN[0]))
+        try:
+            models.fetch_moge(hub, ctx.out.line)
+        except models.ChecksumError as e:
+            raise InstallError(f"MoGe-2's AI model was downloaded in full, but it is not the expected file ({e}). "
+                               f"Start Spellcast3D again to download it again; if that keeps happening, a proxy or "
+                               f"an antivirus may be changing it. {LOG_HINT}") from e
+        except OSError as e:
+            raise _download_error(e, "MoGe-2's AI model",
+                                  f"Downloading MoGe-2's AI model failed ({e}). Check your internet connection and "
+                                  f"that the drive has enough free space, then start Spellcast3D again: the download "
+                                  f"resumes where it stopped. {LOG_HINT}") from e
+
+    def _download_models(self, ctx: Ctx, *args: str, until: float) -> None:
         """Pixal3D's install.py: downloads what is missing of its AI models (without --models-only, it installs
-        its packages first, at the tested versions of `constraints`). The progress is how far the models folder has
-        grown."""
+        its packages first, held to the venv's lock). The progress is how far the models folder has grown."""
         downloads = ctx.dry_run or bool(self.missing_files())
         ctx.step("Downloading its AI models (about 27 GB)" if downloads else "Running Pixal3D's own setup",
                  until=until, measure=lambda: (_pixal3d_models_bytes(), PIXAL3D_MODELS_BYTES))
-        env = _pixal3d_models_env()
-        if constraints is not None:         # install.py adds it as -c to its pip calls (they run --isolated: no PIP_*)
-            env["SPELLCAST_PIP_CONSTRAINT"] = str(constraints)
+        # install.py adds them to its pip calls as -c and --build-constraint (they run --isolated: no PIP_*)
+        env = {**_pixal3d_models_env(), "SPELLCAST_PIP_CONSTRAINT": str(venv_locks.lock_file(self.id)),
+               "SPELLCAST_PIP_BUILD_CONSTRAINT": str(venv_locks.BUILD_LOCK)}
         if not ctx.dry_run and models.partial_download_bytes(PIXAL3D_MODELS) >= RESUME_OVER_HTTPS_BYTES:
             ctx.out.line("Continuing the AI model download that was interrupted last time, where it stopped.")
             env["HF_HUB_DISABLE_XET"] = "1"
-        ctx.run([self._python(), "install.py", *args], cwd=paths.PIXAL3D_DIR, env=ctx.env(self.id, env),
-                fail=("Pixal3D's own installer stopped with an error, most often because a download was "
-                      "interrupted. Start Spellcast3D again: finished downloads are kept and the rest resumes. "
-                      + LOG_HINT),
-                notes=((PIXAL3D_ENV_HINT, PIXAL3D_ENV_NOTE),))
+        fail = ("Pixal3D's own installer stopped with an error, most often because a download was interrupted. Start "
+                "Spellcast3D again: finished downloads are kept and the rest resumes. " + LOG_HINT)
+        try:
+            ctx.run([self._python(), "install.py", *args], cwd=paths.PIXAL3D_DIR, env=ctx.env(self.id, env),
+                    fail=fail, notes=((PIXAL3D_ENV_HINT, PIXAL3D_ENV_NOTE),))
+        except InstallError as e:
+            answer = ctx.said(*HF_NOT_FOUND)
+            if e.reason != fail or not answer:
+                raise
+            words = models.gone_words("Pixal3D's AI models", answer.rstrip("."))
+            raise InstallError(f"{words} {LOG_HINT}") from e
+        # Files missing after a run that ended well are not told apart further: install.py's "<repo> ready." does not
+        # prove the Hub answered, as snapshot_download returns a snapshot in the cache when it cannot reach it.
         missing = [] if ctx.dry_run else self.missing_files()
         if missing:
             raise InstallError(f"Some of Pixal3D's AI model files are still missing ({', '.join(missing)}), most "
                                f"often because a download was interrupted. Start Spellcast3D again: finished "
                                f"downloads are kept and the rest resumes. {LOG_HINT}")
 
-    def _packages_elsewhere(self, ctx: Ctx, constraints: Path | None) -> None:
+    def _packages_elsewhere(self, ctx: Ctx) -> None:
         """Off Windows, what install.py installs after its named packages: the pure-Python ones it pins by URL
         (read from it, so its update is followed) and the compiled ones as this system's prebuilt wheels
         (install/wheels.py) - install.py's own are Windows builds, so it is only asked for the AI models there."""
@@ -1359,8 +1456,7 @@ class Pixal3D(Component):
             raise InstallError(f"{_root_rel(paths.PIXAL3D_DIR / 'install.py')} no longer names utils3d and MoGe as "
                                f"this version of Spellcast3D reads them. Update Spellcast3D ({paths.UPDATER}).")
         utils3d, utils3d_moge, moge = (url or "<its URL in install.py>" for url in urls)
-        tested = ["-c", str(constraints)] if constraints is not None else []
-        ctx.pip(self.id, utils3d, utils3d_moge, *tested, fail=_download_failed(self.title))
+        ctx.pip(self.id, utils3d, utils3d_moge, fail=_download_failed(self.title))
         # --no-deps, as install.py: MoGe's metadata asks for torch and a source build of FlexGEMM
         ctx.pip(self.id, "--no-deps", moge, fail=_download_failed(self.title))
         fetch_wheels(ctx, prebuilt.PIXAL3D_LINUX, self.title)
@@ -1387,6 +1483,16 @@ class Pixal3D(Component):
         except InstallError as e:
             ctx.out.line(f"Warning: Hi3D's code could not be put into code\\hi3d ({e.reason}) {HI3D_LATER}")
 
+    def _checkout_direct3d(self, ctx: Ctx) -> None:
+        """Direct3D-V3's code, the submodule code/direct3d, as _checkout_hi3d does Hi3D's."""
+        if (paths.DIRECT3D_DIR / paths.DIRECT3D_CODE_LANDMARK).exists() or not direct3d_submodule():
+            return
+        try:
+            checkout_submodule(ctx, paths.DIRECT3D_DIR, paths.DIRECT3D_CODE_LANDMARK, "Direct3D-V3")
+        except InstallError as e:
+            ctx.out.line(f"Warning: Direct3D-V3's code could not be put into code\\direct3d ({e.reason}) "
+                         f"{DIRECT3D_LATER}")
+
     def _make_copies(self, ctx: Ctx, until: float) -> None:
         """The faster-loading copies of Pixal3D's flow models (models.PIXAL3D_COPIES_BYTES), made by the fork's
         `python -m pixal3d.staged.weights <snapshot>` in Pixal3D's venv: it makes those that are missing or stale
@@ -1410,50 +1516,33 @@ class Pixal3D(Component):
             ctx.out.line(f"Warning: the faster-loading copies of some of Pixal3D's AI models were not made (see "
                          f"the lines above). {PIXAL3D_COPIES_LATER}")
 
-    def _pip_tested_versions(self, ctx: Ctx, general: tuple[str, ...]) -> Path | None:
-        """Install install.py's packages at the versions of a tested install (their dependencies too).
+    def pinned_here(self) -> tuple[str, ...]:
+        build = torch_build()
+        return build.torch + (build.audio,) + build.over
 
-        Several of install.py's names are unpinned, so each new install would otherwise get whatever is
-        newest that day. Pixal3D's own pins win; when the tested versions no longer fit them (after a
-        Pixal3D update), the packages are installed with Pixal3D's pins alone. -> the constraints file where it
-        served (install.py's own pip calls take it too: _download_models), else None.
-        """
-        pinned = {_package_key(req.split("==")[0]) for req in general if "==" in req}
-        lines = []
-        try:
-            tested = PIXAL3D_CONSTRAINTS.read_text(encoding="utf-8").splitlines()
-            for line in tested if os.name == "nt" else requirements_elsewhere(tested):
-                line = line.strip()
-                if line and not line.startswith("#") and _package_key(line.split("==")[0]) not in pinned:
-                    lines.append(line)
-        except OSError:
-            pass
-        constraints = paths.INSTALL_TMP / PIXAL3D_CONSTRAINTS.name
-        if lines and not ctx.dry_run:
-            constraints.parent.mkdir(parents=True, exist_ok=True)
-            constraints.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        if not lines:
-            ctx.pip(self.id, *general, fail=_download_failed(self.title))
-            return None
-        try:
-            ctx.pip(self.id, *general, "-c", str(constraints), fail=_download_failed(self.title))
-        except InstallError:
-            ctx.out.line("Installing the tested package versions did not work; installing the versions "
-                         "Pixal3D asks for instead.")
-            ctx.pip(self.id, *general, fail=_download_failed(self.title))
-            return None
-        return constraints
+    def unmet_here(self) -> tuple[venv_locks.Unmet, ...]:
+        return cuda_over_unmet()
 
 
-def _package_key(name: str) -> str:
-    """A requirement's project name in normalised form ("Pillow" / "nest_asyncio" -> "pillow" / "nest-asyncio")."""
-    return re.sub(r"[-_.]+", "-", name.strip()).lower()
+def _pixal3d_unlocked(requirements: tuple[str, ...]) -> list[str]:
+    """Those of install.py's requirements that Pixal3D's lock does not hold as asked: no entry, or another version
+    than the one pinned."""
+    lock = venv_locks.read_lock(venv_locks.lock_file(paths.PIXAL3D))
+    unlocked = []
+    for requirement in requirements:
+        name, _, version = requirement.partition("==")
+        project = _requirement_key(name)
+        if project not in lock:
+            unlocked.append(f"{requirement} (not in the lock)")
+        elif version and version != lock[project]:
+            unlocked.append(f"{requirement} (the lock: {lock[project]})")
+    return unlocked
 
 
-def _hf_repos() -> tuple[tuple[str, str, tuple[str, ...] | None], ...]:
-    """(name, HuggingFace repo, the files it needs or None = all) of what install.py downloads from there.
-    MoGe-2 is downloaded whole; model.pt is the file that matters."""
-    return (("Pixal3D", PIXAL3D_HF_REPO, _pixal3d_hf_files()), ("MoGe-2", MOGE_HF_REPO, None))
+def _hf_repos() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """(name, HuggingFace repo, the files it needs) of what install.py downloads from there. MoGe-2 is no longer
+    among them: the installer fetches its one file itself, pinned (Pixal3D._fetch_moge)."""
+    return (("Pixal3D", PIXAL3D_HF_REPO, _pixal3d_hf_files()),)
 
 
 def pixal3d_install_inputs() -> str:
@@ -1684,9 +1773,10 @@ class _PinnedModels(Component):
                                    f"expected file ({e}). Start Spellcast3D again to download it again; if that keeps "
                                    f"happening, a proxy or an antivirus may be changing it. {LOG_HINT}") from e
             except OSError as e:
-                raise _download_error(e, f"Downloading the AI models of {self.title} failed ({e}). Check your "
-                                         f"internet connection and start Spellcast3D again: finished downloads are "
-                                         f"kept and the rest resumes. {LOG_HINT}") from e
+                raise _download_error(e, f"an AI model file of {self.title}",
+                                      f"Downloading the AI models of {self.title} failed ({e}). Check your internet "
+                                      f"connection and start Spellcast3D again: finished downloads are kept and the "
+                                      f"rest resumes. {LOG_HINT}") from e
             missing = self.missing_files()
             if missing:
                 raise InstallError(f"Some of {self.title}'s AI model files are still missing ({', '.join(missing)}). "
@@ -1694,14 +1784,22 @@ class _PinnedModels(Component):
         self._after_models(ctx)
 
 
-def hi3d_submodule() -> bool:
-    """Whether .gitmodules names code/hi3d (Hi3D's code is a submodule of this checkout). A release's folder leaves
+def submodule_declared(folder: Path) -> bool:
+    """Whether .gitmodules names `folder` (a tool's code is a submodule of this checkout). A release's folder leaves
     that file to git (install/layout.py), which is asked for it then."""
     text = layout.tracked_text(".gitmodules", git_exe())
     if text is None:
         return False
-    rel = re.escape(paths.HI3D_DIR.relative_to(paths.ROOT).as_posix())
+    rel = re.escape(folder.relative_to(paths.ROOT).as_posix())
     return re.search(rf"^\s*path\s*=\s*{rel}\s*$", text, re.MULTILINE) is not None
+
+
+def hi3d_submodule() -> bool:
+    return submodule_declared(paths.HI3D_DIR)
+
+
+def direct3d_submodule() -> bool:
+    return submodule_declared(paths.DIRECT3D_DIR)
 
 
 def hi3d_work() -> str | None:
@@ -1709,6 +1807,14 @@ def hi3d_work() -> str | None:
     stage's own download, never the installer's). A stat call while the code is there."""
     if not (paths.HI3D_DIR / models.HI3D_CODE_LANDMARK).exists() and hi3d_submodule():
         return "Hi3D's code is not checked out in code\\hi3d yet"
+    return None
+
+
+def direct3d_work() -> str | None:
+    """What an installed Pixal3D still has to do for Direct3D-V3, or None: check out its code (its AI models are
+    3D-Refine's own download). A stat call while the code is there."""
+    if not (paths.DIRECT3D_DIR / paths.DIRECT3D_CODE_LANDMARK).exists() and direct3d_submodule():
+        return "Direct3D-V3's code is not checked out in code\\direct3d yet"
     return None
 
 
@@ -1726,8 +1832,14 @@ class _RetopoTool(_PinnedModels):
 
     def requirement_files(self) -> dict[str, Path]:
         return {"requirements": INSTALL_DIR / f"requirements-{self.id}.txt",
-                "constraints": INSTALL_DIR / f"constraints-{self.id}.txt",
                 "nodeps": INSTALL_DIR / f"requirements-{self.id}-nodeps.txt"}
+
+    def pinned_here(self) -> tuple[str, ...]:
+        build = torch_build()
+        return build.torch + self.torch_extras + build.over
+
+    def unmet_here(self) -> tuple[venv_locks.Unmet, ...]:
+        return cuda_over_unmet()
 
     def inputs(self) -> dict[str, str]:
         files = self.requirement_files()
@@ -1782,10 +1894,9 @@ class _RetopoTool(_PinnedModels):
 
     def _pip_packages(self, ctx: Ctx) -> None:
         files = {key: requirements_here(ctx, path) for key, path in self.requirement_files().items()}
-        extra = ["-c", str(files["constraints"])] if files["constraints"].is_file() else []
-        ctx.pip(self.id, "-r", str(files["requirements"]), *extra, fail=_download_failed(self.title))
+        ctx.pip(self.id, "-r", str(files["requirements"]), fail=_download_failed(self.title))
         if files["nodeps"].is_file():
-            ctx.pip(self.id, "--no-deps", "-r", str(files["nodeps"]), *extra, fail=_download_failed(self.title))
+            ctx.pip(self.id, "--no-deps", "-r", str(files["nodeps"]), fail=_download_failed(self.title))
         # Ours (code/whl) and Pixal3D's (code/pixal3d/whl) alike: a rebuilt wheel keeps its version number (e.g.
         # new GPU kernels), and pip skips a wheel whose version is installed, so it must be told to replace it. The
         # sharing step after this links the files back to another venv's when they are the same.
@@ -1962,7 +2073,7 @@ class Triflow(_RetopoTool):
             submodules.init_triflow(
                 git, lambda argv, cwd: run_git(ctx, argv, cwd, f"the source of {self.title}",
                                                downloads="submodule" in argv),
-                everything=ctx.dry_run)
+                dry_run=ctx.dry_run, say=ctx.out.line)
             if not ctx.dry_run:
                 self._check_untouched(ctx, git)
         missing = [] if ctx.dry_run else submodules.triflow_missing()
@@ -2095,6 +2206,9 @@ class Qwen(_PinnedModels):
     def requirements_file(self) -> Path:
         return INSTALL_DIR / "requirements-qwen.txt"
 
+    def pinned_here(self) -> tuple[str, ...]:
+        return (TORCH[0],)      # the developers' profilers' (PROFILER_PINS)
+
     def inputs(self) -> dict[str, str]:
         return {"runtime": f"{sdcpp.SDCPP.release.tag} {sdcpp.SDCPP.sha256} {sdcpp.CUDA_PIN}",
                 "requirements": state.file_sha256(self.requirements_file())}
@@ -2203,10 +2317,10 @@ class Qwen(_PinnedModels):
                                f"file ({e}). Start Spellcast3D again to download it again; if that keeps happening, a "
                                f"proxy or an antivirus may be changing it. {LOG_HINT}") from e
         except OSError as e:
-            raise _download_error(e, f"Downloading or unpacking {self.title}'s runtime (stable-diffusion.cpp) failed "
-                                     f"({e}). Check your internet connection and that the drive has enough free "
-                                     f"space, then start Spellcast3D again: finished downloads are kept. "
-                                     f"{LOG_HINT}") from e
+            raise _download_error(e, f"a file of {self.title}'s runtime",
+                                  f"Downloading or unpacking {self.title}'s runtime (stable-diffusion.cpp) failed "
+                                  f"({e}). Check your internet connection and that the drive has enough free space, "
+                                  f"then start Spellcast3D again: finished downloads are kept. {LOG_HINT}") from e
 
     def _verify_runtime(self, ctx: Ctx) -> None:
         """The launcher's packages import, and stable-diffusion.cpp loads and sees the NVIDIA GPU."""
@@ -2274,7 +2388,7 @@ def install_profilers(ctx: Ctx, installed: list[Component], log_header: str | No
     """install/main.py's last step of a run, best effort: the packages missing_profilers(installed) names, into
     Qwen-Image's venv. It records no install state and never raises (Ctrl+C aside): a problem is one line, and the next
     start tries again. PyTorch only with TORCH_INSTALL_GB free. pip may add packages but never change the launcher's
-    (requirements-qwen.txt as constraints: a conflict fails instead), so Qwen-Image's install is not touched.
+    (its venv's lock as constraints: a conflict fails instead), so Qwen-Image's install is not touched.
     Meanwhile the progress file shows Qwen-Image as being installed, so the hub starts none on a half-installed
     PyTorch; with Qwen-Image among `installed`, its entry ends done on every path (also with no work: a switch turned
     off while _run showed it waiting for this step, see profilers_pending). log_header: when there is work,
@@ -2322,7 +2436,7 @@ def _install_profiler(ctx: Ctx, pin: str, until: float) -> None:
             return
     qwen = next(c for c in COMPONENTS if isinstance(c, Qwen))
     ctx.step(f"Installing {pin} for the profiler (for developers)", until=until)
-    ctx.pip(qwen.id, pin, "-c", str(qwen.requirements_file()), *(("--index-url", TORCH_INDEX) if torch else ()),
+    ctx.pip(qwen.id, pin, *(("--index-url", TORCH_INDEX) if torch else ()),
             fail="pip failed (its lines above say why)")
     if torch:
         share_torch_files(ctx, qwen.id)

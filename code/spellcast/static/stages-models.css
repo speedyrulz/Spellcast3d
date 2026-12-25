@@ -1,4 +1,4 @@
-/* The views that show a prop's model: 3D, Projection and Rig (js/stages/mesh.js, projection.js, rig.js,
+/* The views that show a prop's model: 3D, Projection and All Pivots (js/stages/mesh.js, projection.js, pivots.js,
    preview.js). Loaded after stages.css, whose sv-* card, side panel and 3D preview rules they build on. */
 
 /* The navigation hint, small and quiet in the viewport's bottom-right corner (like the Instant Meshes
@@ -49,8 +49,12 @@
 .sv-mv-body > .progress { width: 100%; }
 .sv-mv-body > .btn .icon { color: var(--accent-2); }
 
-/* Export (.sv-rig): the note under the prop's name. */
-.sv-rig .sv-side-scroll > .sv-empty { padding: 12px 0; }
+/* The Export page (.sv-exporting): how far the saving is, or what came of it, under the prop's name. */
+.ex-box { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.ex-title { font-size: 14px; font-weight: 650; color: var(--text); overflow-wrap: anywhere; }
+.ex-box > .progress { width: 100%; }
+.ex-problems { margin: 0; padding-left: 18px; color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+.ex-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* ---- painting a model in the viewport: Projection's bake, Omni-Texture's result (js/stages/paintbar.js, paint3d.js) */
 
@@ -110,8 +114,45 @@
 /* The panel's "Faster image generation": apart from what is above it, by the panel's own gap once more. */
 .ot-faster { margin-top: 16px; }
 /* The settings the next painting takes, apart from the result above them under a heading of their own. */
-.ot-general { margin-top: 40px; display: flex; flex-direction: column; gap: 6px; }
+/* The project's settings stand at the panel's bottom - three times the panel's own space off it -, apart from what
+   is the prop's own above them. */
+.ot-general { margin-top: auto; margin-bottom: 40px; padding-top: 24px; display: flex; flex-direction: column; gap: 6px; }
 .ot-general[hidden] { display: none; }
+/* The pictures the prop is painted by (omniexamples.js): four slots in a row - Front, Back, Left, Right - as
+   Images' Multi-view has them (stages-import.css), smaller: the picture or where to drop it, the side's name,
+   its own "Paste"; on one the artist gave, a tag and an x. */
+.ot-given { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }    /* twice the panel's gap under the heading */
+.ot-given[hidden] { display: none; }
+.ot-given-title { font-size: 14px; font-weight: 650; color: var(--text); }
+.ot-given > .hint { margin: -4px 0 0; }
+.ot-slots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+/* Two slots (3D-Refine's Front and Back): each twice a slot's width. The one whose picture the next refinement reads
+   has the accent's outline, and "next" beside its name. */
+.ot-given.two > .ot-slots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ot-slot.next > .ot-slot-zone { border-color: var(--accent); }
+.ot-slot-next {
+  display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 4px; cursor: help; vertical-align: 1px;
+  background: var(--accent-soft); color: var(--accent-2); font-size: 10px; font-weight: 700; line-height: 15px;
+}
+.ot-slot { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ot-slot-zone {
+  aspect-ratio: 1; display: grid; place-items: center; padding: 0; overflow: hidden; cursor: pointer;
+  border: 1.5px dashed var(--line-2); border-radius: 9px; background: var(--field); color: var(--text-3);
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.ot-slot-zone:hover:not(:disabled), .ot-slot.drag-over > .ot-slot-zone { border-color: var(--accent); color: var(--text); background: var(--accent-soft); }
+.ot-slot-zone:disabled { cursor: default; opacity: 0.55; }
+.ot-slot.filled > .ot-slot-zone { border-style: solid; }
+.ot-slot-zone > .ip-thumb { width: 100%; height: 100%; border-radius: 0; }
+.ot-slot-zone > .icon { width: 18px; height: 18px; color: var(--accent-2); }
+.ot-slot-zone > .ip-facing { width: 32px; height: 32px; }
+.ot-slot-name { font-size: 12px; font-weight: 600; color: var(--text); text-align: center; white-space: nowrap; }
+.ot-slot > .ip-paste { height: 22px; padding: 0; justify-content: center; font-size: 11.5px; }
+.ot-slot > .ip-x { top: 4px; right: 4px; width: 20px; height: 20px; }
+.ot-slot-tag {
+  position: absolute; left: 4px; top: 4px; height: 15px; padding: 0 4px; border-radius: 4px; cursor: help;
+  background: rgba(15, 18, 23, 0.85); color: var(--text-2); font-size: 10px; font-weight: 700; line-height: 15px;
+}
 .ot-general-title { font-size: 14px; font-weight: 650; color: var(--text); }
 .ot-general .ot-fade-label { min-width: 64px; }
 /* The panel's Detail (Original | Upscaled | Detailed, each with its word under it: the Images stage's .sv-model),
@@ -191,32 +232,52 @@
 
 /* ---- 3D (js/stages/mesh.js) ------------------------------------------------------------------------------------- */
 
-/* "Generate 3D" and "Without textures" side by side in the viewport's lower-left corner, over the busy layer like
+/* "Generate 3D" and "Textures now: YES | NO" side by side in the viewport's lower-left corner, over the busy layer like
    Donate, which steps up. */
 .sv-stagebox > .ms-go-row { position: absolute; left: 12px; bottom: 10px; z-index: 6; display: flex; gap: 8px; }
 .sv-stagebox > .ms-go-row[hidden] { display: none; }
-.btn.ms-go {
-  height: 42px; padding: 0 14px 0 12px; gap: 8px; font-size: 14px; font-weight: 650; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+/* The sculpting toolbar (sculptbar.js) shares the corner's row with those buttons, and the painting tools' looks. */
+.sv-stagebox:has(> .ms-go-row:not([hidden])) > .pt-layer > .pt-dock { max-width: calc(100% - 360px); }
+/* Its glass holds two sliders: the two lines of help stand above it, not beside it. */
+.sc-row { flex-direction: column; align-items: flex-end; gap: 6px; }
+.sc-label { font-size: 11px; color: var(--text-3); user-select: none; }
+.sc-reset { display: inline-flex; align-items: center; justify-content: center; }
+.sc-reset .icon { width: 14px; height: 14px; }
+.sc-reset[hidden] { display: none; }
+/* "Textures:" and its switch in a box of the button's height (common.js texturesBox). */
+.ms-textures {
+  height: 42px; display: flex; align-items: center; gap: 8px; padding: 0 5px 0 12px; border-radius: 12px;
+  border: 1px solid var(--line-2); background: var(--surface-2); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-size: 13.5px; font-weight: 650; color: var(--text-2); white-space: nowrap; user-select: none;
 }
-.btn.ms-plain { padding: 0 14px; }
+.ms-textures .seg-btn { height: 26px; min-width: 44px; font-weight: 650; }
 .sv-stagebox:has(> .ms-go-row:not([hidden])) > .btn.donate { bottom: 62px; }
-.ms-glyph { display: grid; place-items: center; }
-.ms-glyph .icon { width: 18px; height: 18px; }
-.ms-glyph .spinner { width: 16px; height: 16px; border-width: 2px; }
-.btn.ms-go.working:disabled { opacity: 0.85; cursor: progress; }
+
+/* ---- 3D-Refine (js/stages/refine.js): its corner button is the 3D stage's (.ms-go-row) ------------------------ */
+
+.sv-refine .sv-side-scroll > .chip.hi3d { align-self: flex-start; }
+/* "Original | Refined 1 | Refined 2 | …" (refine.js modelSwitch), over the viewport and in the panel's foot: the
+   button of the prop's own model has a small green tick on its upper right corner. Many refinements wrap onto a
+   second row rather than run under the badges on the viewport's left; in the foot the buttons share the width. */
+.rf-sides[hidden] { display: none; }
+.rf-sides .seg { flex-wrap: wrap; justify-content: flex-end; }
+.rf-sides .seg-btn { position: relative; }
+.rf-used {
+  position: absolute; top: -5px; right: -4px; display: grid; place-items: center; width: 14px; height: 14px;
+  border-radius: 50%; background: var(--ok); color: #05281a; box-shadow: 0 0 0 2px var(--field); pointer-events: none;
+}
+.rf-used > .icon { width: 10px; height: 10px; stroke-width: 3; }
+.sv-viewer-tools:has(> .rf-sides) { max-width: calc(100% - 260px); }
+.sv-foot > .rf-sides .seg { justify-content: stretch; }
+.sv-foot > .rf-sides .seg-btn { flex: 1 1 auto; height: 34px; }
+/* Its corner with "... again" is wider than the 3D stage's: the brushes' dock leaves it the room. */
+.sv-refine .sv-stagebox:has(> .ms-go-row:not([hidden])) > .pt-layer > .pt-dock { max-width: calc(100% - 450px); }
 
 /* ---- Omni-Texture (js/stages/omnitexture.js) ------------------------------------------------------------------- */
 
 /* "Omni-Texture the chosen", in the viewport's lower-left corner, over the busy layer like Donate, which steps up. */
-.sv-stagebox > .ot-go {
-  position: absolute; left: 12px; bottom: 10px; z-index: 6; height: 42px; padding: 0 14px 0 12px; gap: 8px;
-  font-size: 14px; font-weight: 650; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-}
+.sv-stagebox > .ot-go { position: absolute; left: 12px; bottom: 10px; z-index: 6; }
 .sv-stagebox:has(> .ot-go:not([hidden])) > .btn.donate { bottom: 62px; }
-.ot-glyph { display: grid; place-items: center; }
-.ot-glyph .icon { width: 18px; height: 18px; }
-.ot-glyph .spinner { width: 16px; height: 16px; border-width: 2px; }
-.btn.ot-go.working:disabled { opacity: 0.85; cursor: progress; }
 /* Its first look: what to do, in the middle of the viewport. */
 .ot-intro { display: grid; place-items: center; width: 100%; height: 100%; padding-bottom: 60px; }
 .ot-what { max-width: 440px; margin: 0; }
@@ -287,3 +348,4 @@ dialog.modal.ot-inputs { width: min(1120px, calc(100vw - 32px)); }
 .ot-input { margin: 0; display: grid; gap: 6px; align-content: start; }
 .ot-input img { width: 100%; aspect-ratio: 1; object-fit: contain; display: block; border-radius: 8px; border: 1px solid var(--line-2); background: #101318; }
 .ot-input figcaption { font-size: 12.5px; color: var(--text-2); }
+.ot-general > .chip.hi3d { align-self: flex-start; }

@@ -27,7 +27,7 @@ from spellcast import paths, projects
 from spellcast.adapters import projection, omnitexture
 from spellcast.adapters.base import StageContext, StageError, ToolNeedsRestart
 from spellcast.exports import Exporter
-from spellcast.jobs import NEXT_STAGE, JobQueue
+from spellcast.jobs import JobQueue
 from spellcast.projects import (KEEP_OMNITEXTURES, ProjectError, ProjectStore, high_poly, repaint_record,
                                 omnitexture_fresh,
                                 omnitexture_used)
@@ -70,9 +70,6 @@ def test_omnitexture_is_the_third_stage_and_runs_on_qwen() -> None:
     assert [stage for stage, _tool in paths.STAGES] == ["images", "mesh", "omnitexture", "retopo", "projection", "rig"]
     assert dict(paths.STAGES)["omnitexture"] == paths.QWEN and paths.STAGE_TOOLS["omnitexture"] == (paths.QWEN,)
     assert FakeQwen(Path(".")).stages == ("images", "omnitexture")
-    # The 3D stage hands the card on to Qwen for Omni-Texture; an Omni-Texture job done hands it to no one (the
-    # artist goes on there, masking and repainting: tests/test_retopo_hub.py).
-    assert NEXT_STAGE["mesh"] == "omnitexture" and "omnitexture" not in NEXT_STAGE
 
 
 def test_projects_saved_before_omnitexture_open_on_the_stage_they_had(tmp_path: Path) -> None:
@@ -80,16 +77,17 @@ def test_projects_saved_before_omnitexture_open_on_the_stage_they_had(tmp_path: 
     root = tmp_path / "projects"
     for name, ui in (("Row2", {"active_row": 2}), ("Row4", {"active_row": 4, "positions": {}}),
                      ("Bool", {"active_row": True}), ("Far", {"active_row": 9}), ("Named", {"stage": "omnitexture"}),
-                     ("Retopo", {"stage": "retopo"})):
+                     ("Retopo", {"stage": "retopo"}), ("Placing", {"stage": "rig"}), ("Saving", {"stage": "export"})):
         (root / name).mkdir(parents=True)
         (root / name / "project.json").write_text(json.dumps({"name": name, "ui": ui, "props": [
             {"id": "p_025d38", "name": "Barrel", "images": {"settings": {}}, "mesh": {"glb": "mesh/mesh.glb"},
              "omnitexture": {"settings": {"chosen": "yes"}, "views": "nope"}}]}), encoding="utf-8")
     store = ProjectStore(root)
-    names = ("Row2", "Row4", "Bool", "Far", "Named", "Retopo")
+    names = ("Row2", "Row4", "Bool", "Far", "Named", "Retopo", "Placing", "Saving")
     stages = {name: store.get_project(name)["ui"]["stage"] for name in names}
-    assert stages == {"Row2": "retopo", "Row4": "rig", "Bool": "images", "Far": "images", "Named": "omnitexture",
-                      "Retopo": "retopo"}
+    # (the page that placed the models was "rig": a project saved on it opens on All Pivots)
+    assert stages == {"Row2": "retopo", "Row4": "pivots", "Bool": "images", "Far": "images", "Named": "omnitexture",
+                      "Retopo": "retopo", "Placing": "pivots", "Saving": "export"}
     # A block that is not right is repaired: chosen is True or False, views a list of paths.
     block = store.get_prop("Row2", "p_025d38")["omnitexture"]
     assert block == {"settings": {"chosen": False, "detail": "detailed", "detail_boldness": 0.25}, "views": [], "projected": [],
@@ -117,6 +115,118 @@ def test_the_choice_is_a_setting_a_new_prop_never_inherits(tmp_path: Path) -> No
         store.patch_prop("P", pid, {"omnitexture": {"glb": "x.glb"}})          # results are not settings
     assert store.add_prop("P", "Crate")["omnitexture"]["settings"]["chosen"] is False
     assert store.get_prop("P", pid)["omnitexture"]["settings"]["chosen"] is True        # saved, read again
+
+
+def test_the_artist_gives_omnitexture_a_picture_of_a_side_in_the_place_of_the_props_own(tmp_path: Path) -> None:
+    """Four slots on the page, one a side: a picture given for a side is what the painter is shown of it - in the
+    place of the prop's own, or as the only one a model of the artist's own has. It is the prop's alone: kept in its
+    folder, never inherited, never named by a PATCH; taken out, the prop's own is back."""
+    store = ProjectStore(tmp_path / "projects")
+    store.create_project("P")
+    pid = store.add_prop("P", "Barrel")["id"]
+    prop_dir = store.prop_dir("P", pid)
+    (prop_dir / "mesh" / "views").mkdir(parents=True)
+    for name in ("0_front.png", "1_back.png"):
+        (prop_dir / "mesh" / "views" / name).write_bytes(PNG)
+    ctx = StageContext(project="P", prop_id=pid, prop_dir=prop_dir, base_url="http://qwen", client=None,  # type: ignore[arg-type]
+                       settings={}, report=lambda f, m: None, cancelled=lambda: False, stage="omnitexture")
+    shown = lambda: [(e["side"], e["path"], e["given"]) for e in omnitexture.examples_shown(prop_dir, store.get_prop("P", pid))]
+    assert shown() == [("front", "mesh/views/0_front.png", False), ("back", "mesh/views/1_back.png", False)]
+
+    # A side the prop has no picture of: beside its own.
+    jpg = b"\xff\xd8\xff\xe0 a photograph"
+    prop = store.give_omnitexture_example("P", pid, "left", jpg)
+    left = prop["omnitexture"]["settings"]["examples"]["left"]
+    assert re.fullmatch(r"omnitexture/given/left-[0-9a-f]{12}\.jpg", left) and (prop_dir / left).read_bytes() == jpg
+    assert shown() == [("front", "mesh/views/0_front.png", False), ("back", "mesh/views/1_back.png", False), ("left", left, True)]
+    assert [(side, path.name) for side, path in omnitexture.examples_of(ctx, prop)] == \
+        [("front", "0_front.png"), ("back", "1_back.png"), ("left", Path(left).name)]
+
+    # The front swapped: the given one in the place of the prop's own, for the stage's paintings and a repaint's.
+    front = store.give_omnitexture_example("P", pid, "front", PNG + b"another")["omnitexture"]["settings"]["examples"]["front"]
+    prop = store.get_prop("P", pid)
+    assert shown()[0] == ("front", front, True)
+    assert omnitexture.example_of(ctx, prop) == ("front", prop_dir / front)
+    assert omnitexture.example_from(ctx, prop, [0.0, 0.0, -1.0]) == ("front", prop_dir / front)
+    assert prop_dir / front in omnitexture.references(ctx, prop) and prop_dir / "mesh/views/0_front.png" not in omnitexture.references(ctx, prop)
+    # ... and swapped again: the one before leaves the folder.
+    newer = store.give_omnitexture_example("P", pid, "front", PNG + b"a third")["omnitexture"]["settings"]["examples"]["front"]
+    assert newer != front and not (prop_dir / front).exists() and (prop_dir / newer).is_file()
+    assert store.give_omnitexture_example("P", pid, "front", PNG + b"a third")["omnitexture"]["settings"]["examples"]["front"] == newer
+    assert (prop_dir / newer).is_file(), "the same picture given again stays"
+
+    # What a page may not do.
+    with pytest.raises(ProjectError, match="not a side"):
+        store.give_omnitexture_example("P", pid, "top", PNG)
+    with pytest.raises(ProjectError, match="not a PNG, JPG or WEBP"):
+        store.give_omnitexture_example("P", pid, "back", b"GIF89a")
+    with pytest.raises(ProjectError, match="given by itself"):
+        store.patch_prop("P", pid, {"omnitexture": {"settings": {"examples": {"front": "images/0001.png"}}}})
+    assert store.patch_prop("P", pid, {"omnitexture": {"settings": {"chosen": True}}})["omnitexture"]["settings"]["examples"] \
+        == {"front": newer, "left": left}, "another setting changed: the pictures stay"
+
+    # The prop's alone, saved with it; a path that is none of the folder's is not believed.
+    assert "examples" not in store.add_prop("P", "Crate")["omnitexture"]["settings"]
+    again = ProjectStore(tmp_path / "projects")
+    assert again.get_prop("P", pid)["omnitexture"]["settings"]["examples"] == {"front": newer, "left": left}
+    file = tmp_path / "projects" / "P" / "project.json"
+    data = json.loads(file.read_text(encoding="utf-8"))
+    edited = next(p for p in data["props"] if p["id"] == pid)["omnitexture"]["settings"]["examples"]
+    edited.update({"front": "../../secrets.png", "back": "images/0001.png", "up": left})
+    file.write_text(json.dumps(data), encoding="utf-8")
+    assert ProjectStore(tmp_path / "projects").get_prop("P", pid)["omnitexture"]["settings"]["examples"] == {"left": left}
+
+    # Taken out: the prop's own again, the file gone; one never given changes nothing.
+    store = ProjectStore(tmp_path / "projects")
+    assert "examples" not in store.take_omnitexture_example("P", pid, "left")["omnitexture"]["settings"]
+    assert not (prop_dir / left).exists()
+    assert shown() == [("front", "mesh/views/0_front.png", False), ("back", "mesh/views/1_back.png", False)]
+    assert "examples" not in store.take_omnitexture_example("P", pid, "right")["omnitexture"]["settings"]
+
+    # A model of the artist's own has no pictures - the file it came from is none: the one given is all the
+    # painter goes by.
+    own = store.add_prop("P", "Mine")["id"]
+    own_ctx = dataclasses.replace(ctx, prop_id=own, prop_dir=store.prop_dir("P", own))
+    (own_ctx.prop_dir / "mesh" / "import_001").mkdir(parents=True)
+    (own_ctx.prop_dir / "mesh" / "import_001" / "dragon.obj").write_text("v 0 0 0", encoding="utf-8")
+    store.apply_stage_patch("P", own, "mesh", {"glb": "mesh/imported_001.glb", "source": "mesh/import_001/dragon.obj",
+                                               "imported": {"materials": [], "warnings": [], "skipped": [], "overrides": {}}})
+    assert projects.made_from_one_picture(store.get_prop("P", own)) is None
+    assert omnitexture.examples_of(own_ctx, store.get_prop("P", own)) == []
+    assert omnitexture.examples_shown(own_ctx.prop_dir, store.get_prop("P", own)) == []
+    given = store.give_omnitexture_example("P", own, "front", PNG)
+    rel = given["omnitexture"]["settings"]["examples"]["front"]
+    assert omnitexture.examples_of(own_ctx, given) == [("front", store.prop_dir("P", own) / rel)]
+    assert omnitexture.examples_shown(store.prop_dir("P", own), given) == [{"side": "front", "path": rel, "given": True}]
+
+
+def test_the_page_gives_and_takes_an_example_picture_but_not_while_the_prop_is_painted(api: Any) -> None:
+    """GET / PUT / DELETE .../omnitexture/examples: what the four slots show and change. A job of the prop is
+    reading them: 409 until it is done."""
+    app, client, _ = api
+    client.post("/api/projects", json={"name": "Demo"})
+    pid = _meshed(client, app, "Guy", chosen=False)
+    url = f"/api/projects/Demo/props/{pid}/omnitexture/examples"
+    assert client.get(url).json() == {"examples": []}
+    put = client.put(f"{url}/front", content=PNG)
+    assert put.status_code == 200, put.text
+    rel = put.json()["prop"]["omnitexture"]["settings"]["examples"]["front"]
+    assert put.json()["examples"] == [{"side": "front", "path": rel, "given": True}] == client.get(url).json()["examples"]
+    assert client.get(f"/files/Demo/props/{pid}/{rel}").content == PNG, "the page shows it from the prop's folder"
+    assert client.put(f"{url}/above", content=PNG).status_code == 400
+    assert client.put(f"{url}/back", content=b"not a picture").status_code == 415
+    assert client.put(f"/api/projects/Demo/props/p_none/omnitexture/examples/front", content=PNG).status_code == 404
+    hub = app.state.hub
+    active = hub.jobs.active_props
+    hub.jobs.active_props = lambda project, stage=None: {pid} if stage == "omnitexture" else active(project, stage)
+    try:
+        assert client.put(f"{url}/back", content=PNG).status_code == 409
+        assert client.delete(f"{url}/front").status_code == 409
+    finally:
+        hub.jobs.active_props = active
+    gone = client.delete(f"{url}/front")
+    assert gone.status_code == 200 and gone.json()["examples"] == []
+    assert "examples" not in gone.json()["prop"]["omnitexture"]["settings"]
 
 
 def test_a_new_model_makes_the_omnitexture_stale_and_a_new_omnitexture_the_bake(tmp_path: Path) -> None:
@@ -362,6 +472,12 @@ def test_a_projection_job_bakes_the_omnitexture_and_records_it(tmp_path: Path) -
 
 # ---- the painting loop with the albedo add-on ----------------------------------------------------------------------
 
+def _maps_named(request: dict[str, Any]) -> None:
+    """A worker's command that writes a model names the model whose other maps it holds, and that one is there."""
+    if request["cmd"] in ("finish", "with_maps") or request["cmd"] == "fades" and any(request.get("outs") or ()):
+        assert Path(request["maps"]).is_file(), request
+
+
 class FakeWorker:
     """Stands in for omnitexture.Worker: two views, every command answered and remembered in `calls`. `paints`: how
     much of the model a view paints, where not half."""
@@ -374,6 +490,7 @@ class FakeWorker:
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         self.calls.append(request)
         cmd = request["cmd"]
+        _maps_named(request)
         if cmd == "load":
             self.work = Path(request["work"])
             return {"views": ["front", "back"]}
@@ -400,6 +517,9 @@ class FakeWorker:
             return {"picture": request["out"]}
         if cmd == "texture":
             return {"texture": [4, 4]}
+        if cmd == "with_maps":                      # (the base colour is what tells the models apart here)
+            Path(request["out"]).write_bytes(Path(request["model"]).read_bytes())
+            return {}
         if cmd == "together":
             Path(request["out"]).write_bytes(PNG)
             return {"picture": request["out"]}
@@ -559,6 +679,8 @@ def test_what_the_artist_painted_and_had_painted_again_stays_on_top_of_a_new_omn
     finish = job.calls[-1]
     assert (finish["cmd"], Path(finish["out"]).name) == ("finish", "omnitexture.glb")
     assert Path(finish["hand_paint"]) == prop_dir / "omnitexture/ot_001/hand-paint.png"
+    # Every model the job makes holds the other maps of the model the prop showed (painted by hand there or not).
+    assert Path(finish["maps"]) == prop_dir / st(3)
     assert Path(finish["unpainted"]).name == "unpainted.glb" and Path(finish["unpainted"]).parent.name == "ot_004.tmp"
     assert (prop_dir / "omnitexture/ot_004/hand-paint.png").read_bytes() == b"paint of " + st(1).encode(), \
         "kept with the new result: a view taken off lays it on again"
@@ -569,6 +691,7 @@ def test_what_the_artist_painted_and_had_painted_again_stays_on_top_of_a_new_omn
     assert [Path(ask["picture"]) for ask in asked] == [prop_dir / f"omnitexture/ot_00{n}/retouch/projected.png" for n in (2, 3)]
     assert [ask["fade"] for ask in asked] == [1.0, 3.0]
     assert ["hand_paint" in ask for ask in asked] == [False, True]
+    assert Path(again.calls[1]["maps"]) == prop_dir / st(3)
     assert again.stopped is True, "let go at once: the job's next prop needs the memory"
     assert (patch["glb"], patch["steps"]) == (st(6), [st(4), st(5), st(6)])
     assert patch["repaints"] == [repaint_record(st(5), under=st(4)), repaint_record(st(6), fade=3.0, under=st(5))]
@@ -590,6 +713,7 @@ def test_a_new_omnitexture_starts_clean_when_the_work_before_was_on_another_3d_m
     patch, _worker, warnings = _paint(tmp_path / "a", monkeypatch, FakeAlbedo(), had=stale, workers=workers)
     assert (patch["glb"], patch["steps"], patch["repaints"]) == ("omnitexture/ot_004/omnitexture.glb", [], [])
     assert len(made) == 1 and "hand_paint" not in made[0].calls[-1] and warnings == []
+    assert Path(made[0].calls[-1]["maps"]) == tmp_path / "a" / "prop" / "mesh" / "mesh.glb", "the 3D model's own maps"
 
     def first_gone(prop_dir: Path) -> dict[str, Any]:
         block = _touched_up(prop_dir)
@@ -600,6 +724,7 @@ def test_a_new_omnitexture_starts_clean_when_the_work_before_was_on_another_3d_m
     patch, _worker, warnings = _paint(tmp_path / "b", monkeypatch, FakeAlbedo(), had=first_gone, workers=workers)
     assert (patch["glb"], patch["steps"], patch["repaints"]) == ("omnitexture/ot_004/omnitexture.glb", [], [])
     assert len(made) == 1 and "hand_paint" in made[0].calls[-1], "the hand paint on the result still goes on"
+    assert Path(made[0].calls[-1]["maps"]) == tmp_path / "b" / "prop" / "omnitexture/ot_003/omnitexture.glb"
     assert warnings == [omnitexture.LEFT_BEHIND.format(count=2)] and patch["stats"]["warning"] == warnings[0]
 
     class Refusing(FakeFades):
@@ -738,12 +863,22 @@ def _projections(worker: FakeWorker) -> list[dict[str, Any]]:
             for call in worker.calls if call["cmd"] == "project"]
 
 
+def test_a_result_is_composed_again_from_what_its_job_put_on(tmp_path: Path) -> None:
+    """The add-on's answer as it is; in the painting's colour for a result from when it went on so (its stats
+    "albedo" say "painting"); the painting itself for one made without the add-on."""
+    (tmp_path / "albedo.png").write_bytes(PNG)
+    albedo, painting = str(tmp_path / "albedo.png"), str(tmp_path / "answer.png")
+    assert omnitexture._painted_with(tmp_path, "albedo") == {"picture": albedo}
+    assert omnitexture._painted_with(tmp_path, "painting") == {"picture": albedo, "colour": painting}
+    assert omnitexture._painted_with(tmp_path, None) == {"picture": painting}
+
+
 def test_each_painted_view_goes_onto_the_model_as_albedo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     albedo = FakeAlbedo()
     patch, worker, warnings = _paint(tmp_path, monkeypatch, albedo)
     assert albedo.calls == [("answer.png", "albedo.png", "turbo")] * 2
-    # the add-on's answer, with the painting's colour, and what went on is kept
-    assert _projections(worker) == [{"cmd": "project", "index": k, "picture": "albedo.png", "colour": "answer.png",
+    # the add-on's answer as it is - not in the painting's colour, whose highlights are pale -, and what went on is kept
+    assert _projections(worker) == [{"cmd": "project", "index": k, "picture": "albedo.png",
                                      "keep": "projected.png", "layer": "layer.webp"} for k in (0, 1)]
     assert patch["views"] == ["omnitexture/ot_001/views/0-front/answer.png", "omnitexture/ot_001/views/1-back/answer.png"]
     assert patch["projected"] == ["omnitexture/ot_001/views/0-front/projected.png",
@@ -751,7 +886,7 @@ def test_each_painted_view_goes_onto_the_model_as_albedo(tmp_path: Path, monkeyp
     # each view's share alone, for the page to show on the model
     assert patch["layers"] == ["omnitexture/ot_001/views/0-front/layer.webp",
                                "omnitexture/ot_001/views/1-back/layer.webp"]
-    assert (patch["stats"]["albedo"], patch["stats"]["warning"], warnings) == ("painting", None, [])
+    assert (patch["stats"]["albedo"], patch["stats"]["warning"], warnings) == ("albedo", None, [])
     assert (tmp_path / "prop" / patch["projected"][1]).is_file() and (tmp_path / "prop" / patch["glb"]).is_file()
     assert (tmp_path / "prop" / patch["layers"][1]).is_file()
 
@@ -789,7 +924,7 @@ def test_views_laid_out_together_are_painted_in_one_picture_and_go_on_view_by_vi
     assert (Path(asked[0]["init_image"]).name, asked[0]["strength"]) == ("model.png", omnitexture.SHEET_STRENGTH)
     assert albedo.calls == [("answer.png", "albedo.png", "turbo")]
     assert _names(worker.calls[3]) == {
-        "cmd": "paint", "index": 0, "picture": "sheets/1/albedo.png", "colour": "sheets/1/answer.png",
+        "cmd": "paint", "index": 0, "picture": "sheets/1/albedo.png",
         "keep": "sheets/1/projected.png", "painting": "sheets/1/answer.png",
         "views": [{"index": 0, "layer": "views/0-front/layer.webp", "answer": "views/0-front/answer.png",
                    "keep": "views/0-front/projected.png"},
@@ -851,6 +986,21 @@ def test_the_stages_sheets_go_up_to_2048_or_what_the_card_draws() -> None:
     assert sides({"together": False}, 2048) is None
     load = omnitexture._load(Path("m.glb"), Path("w"), 6, [1024, 1152])
     assert load["together"] == [1024, 1152] and "together" not in omnitexture._load(Path("m.glb"), Path("w"), 6)
+
+
+def test_a_jobs_load_says_its_pictures_show_the_depth_maps_and_no_other_load_does(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker makes the views' depth maps - their occlusion is most of the work for a first picture - as it
+    looks through its cameras, when the load says they will be shown: a job's does, so the first picture waits for
+    none of it; not one whose pictures show something else (the settings' test), nor one after which no picture
+    is asked for (a result composed again)."""
+    load = lambda **more: omnitexture._load(Path("m.glb"), Path("w"), 6, **more)
+    assert load(show="depth")["depth"] is True
+    assert all("depth" not in made for made in (load(), load(show="clay"), load(show="texture"), load(show="normal")))
+    _patch, worker, _ = _paint(tmp_path / "stage", monkeypatch, FakeAlbedo())
+    assert worker.calls[0]["cmd"] == "load" and worker.calls[0]["depth"] is True
+    _patch, worker, _ = _paint(tmp_path / "test", monkeypatch, FakeAlbedo(), params={"show": "clay"})
+    assert worker.calls[0]["cmd"] == "load" and "depth" not in worker.calls[0]
 
 
 def test_a_stage_job_asks_the_worker_for_sheets_up_to_2048(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -918,9 +1068,9 @@ def test_the_views_painted_and_the_words_are_the_stages_unless_the_job_says(
     # (the mask is not one of the pictures it gets: no "only where masked")
     assert [body["prompt"] for body in asked] == [
         "Make a 4K high-resolution and highly-detailed final render of the object (viewed from the front). "
-        "Use the depthmap for placement reference.",
+        "Strictly follow the depthmap for the exact placement reference do not make any shape deviations.",
         "Make a 4K high-resolution and highly-detailed final render of the object (viewed from the back). "
-        "Use the depthmap for placement reference."]
+        "Strictly follow the depthmap for the exact placement reference do not make any shape deviations."]
     views = [call for call in worker.calls if call["cmd"] == "view"]
     assert [call["show"] for call in views] == ["depth", "depth"], "the stage shows the depth map"
 
@@ -938,7 +1088,8 @@ def test_the_views_painted_and_the_words_are_the_stages_unless_the_job_says(
         asked.clear()
         patch, worker, _ = _paint(tmp_path / show, monkeypatch, FakeAlbedo(), asked=asked, params={"show": show})
         assert [call["show"] for call in worker.calls if call["cmd"] == "view"] == [show, show]
-        assert asked[0]["prompt"].endswith(f"). Use the {named} for placement reference.")
+        assert asked[0]["prompt"].endswith(
+            f"). Strictly follow the {named} for the exact placement reference do not make any shape deviations.")
         kept = tmp_path / show / "prop" / Path(patch["views"][0]).parent / "request.json"
         assert json.loads(kept.read_text(encoding="utf-8"))["shown"] == show
     # the job's own words name it with "{map}"
@@ -957,8 +1108,8 @@ def test_qwen_image_gets_the_depth_map_and_the_props_own_front_picture_not_the_t
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The stage's view: picture 1 the depth map (also the start), picture 2 the example - the prop's own picture
     of its front, for every view alike -, as picture 3 its pictures of its other sides (the back before the left
-    and the right; a job's "examples" shows fewer) - together in one picture the worker makes of them when there
-    are several, the one alone when there is one -, and no mask. The model with the texture
+    and the right; a job's "examples" shows fewer), and no mask. The worker makes both pictures, once for the job:
+    each figure cut out and as large as its picture lets it, the other sides together in one. The model with the texture
     the 3D stage gave it is no picture any more (shown that, Qwen-Image copies it); it is still kept, and is picture 2 for a prop without pictures and for a job that asks for it.
     request.json names the pictures in their order and the example's side."""
     asked: list[dict[str, Any]] = []
@@ -966,25 +1117,27 @@ def test_qwen_image_gets_the_depth_map_and_the_props_own_front_picture_not_the_t
     patch, worker, _ = _paint(tmp_path / "stage", monkeypatch, FakeAlbedo(), asked=asked, own=own)
     assert [c["show"] for c in worker.calls if c["cmd"] == "view"] == ["depth", "depth"]
     assert not [c for c in worker.calls if c["cmd"] == "blur"]
-    assert [[Path(p).name for p in c["pictures"]] for c in worker.calls if c["cmd"] == "together"] \
-        == [["2_back.png", "1_left.png"]], "once for the job; never the one from above"
+    together = lambda worker: [[Path(p).name for p in c["pictures"]] for c in worker.calls if c["cmd"] == "together"]
+    assert together(worker) == [["0_front.png"], ["2_back.png", "1_left.png"]], \
+        "once for the job; never the one from above"
     for body in asked:
-        assert [Path(p).name for p in body["ref_images"]] == ["1-render.png", "0_front.png", "3-examples.png"]
-        assert Path(body["ref_images"][2]).parent == Path(body["ref_images"][0]).parent, "kept with its inputs"
+        assert [Path(p).name for p in body["ref_images"]] == ["1-render.png", "2-example.png", "3-examples.png"]
+        assert {Path(p).parent for p in body["ref_images"]} == {Path(body["ref_images"][0]).parent}, \
+            "kept with its inputs"
         assert Path(body["init_image"]).name == "1-render.png"
         assert "mask_image" not in body, "no mask: Qwen-Image paints the whole picture"
     folder = tmp_path / "stage" / "prop" / Path(patch["views"][0]).parent
     record = json.loads((folder / "request.json").read_text(encoding="utf-8"))
-    assert record["pictures"] == ["picture 1: 1-render.png", "picture 2: prop: mesh/views/0_front.png",
-                                  "picture 3: 3-examples.png"]
+    assert record["pictures"] == ["picture 1: 1-render.png", "picture 2: 2-example.png", "picture 3: 3-examples.png"]
     assert (record["shown"], record["example"], record["examples"], record["pictures_size"],
             record["painted_where"]) == ("depth", "front", ["back", "left"], None, "2-mask.png")
-    for case, params, given in (("one", {"examples": 1}, ["1-render.png", "0_front.png"]),
-                                ("two", {"examples": 2}, ["1-render.png", "0_front.png", "2_back.png"])):
+    for case, params, given, made in (
+            ("one", {"examples": 1}, ["1-render.png", "2-example.png"], [["0_front.png"]]),
+            ("two", {"examples": 2}, ["1-render.png", "2-example.png", "3-examples.png"], [["0_front.png"], ["2_back.png"]])):
         asked.clear()
         _patch, worker, _ = _paint(tmp_path / case, monkeypatch, FakeAlbedo(), asked=asked, own=own, params=params)
         assert [Path(p).name for p in asked[0]["ref_images"]] == given
-        assert not [c for c in worker.calls if c["cmd"] == "together"], "one more: its own picture"
+        assert together(worker) == made, "one more: as large as its picture lets it too"
     assert [omnitexture.examples_asked(p) for p in (None, {}, {"examples": 2}, {"examples": "3"}, {"examples": 9},
                                                     {"examples": 0}, {"examples": "x"})] == [4, 4, 2, 3, 4, 4, 4]
     own = own[:1]
@@ -996,6 +1149,33 @@ def test_qwen_image_gets_the_depth_map_and_the_props_own_front_picture_not_the_t
         assert [Path(p).name for p in asked[0]["ref_images"]] == ["1-render.png", "model.png"], case
         kept = tmp_path / case / "prop" / Path(patch["views"][0]).parent / "request.json"
         assert json.loads(kept.read_text(encoding="utf-8"))["example"] is None
+
+
+def test_a_painting_job_shows_qwen_image_the_picture_the_artist_gave(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model of the artist's own has no pictures: Qwen-Image was shown the model itself. With a front given on
+    the page it is shown that picture, as the example; and of a prop with pictures of its own the one given stands
+    in the front's place, the prop's others after it."""
+    given = "omnitexture/given/front-0123456789ab.png"
+
+    def gave(prop_dir: Path) -> dict[str, Any]:
+        (prop_dir / given).parent.mkdir(parents=True, exist_ok=True)
+        (prop_dir / given).write_bytes(PNG)
+        return {"settings": {"examples": {"front": given}}}
+
+    asked: list[dict[str, Any]] = []
+    together = lambda worker: [[Path(p).name for p in c["pictures"]] for c in worker.calls if c["cmd"] == "together"]
+    patch, worker, _ = _paint(tmp_path / "own", monkeypatch, FakeAlbedo(), asked=asked, had=gave)
+    assert [Path(p).name for p in asked[0]["ref_images"]] == ["1-render.png", "2-example.png"]
+    assert together(worker) == [[Path(given).name]], "the picture given, as large as its picture lets it"
+    folder = tmp_path / "own" / "prop" / Path(patch["views"][0]).parent
+    record = json.loads((folder / "request.json").read_text(encoding="utf-8"))
+    assert (record["example"], record["pictures"][1]) == ("front", "picture 2: 2-example.png")
+    asked.clear()
+    _patch, worker, _ = _paint(tmp_path / "swapped", monkeypatch, FakeAlbedo(), asked=asked, had=gave,
+                               own=("0_front.png", "2_back.png"))
+    assert [Path(p).name for p in asked[0]["ref_images"]] == ["1-render.png", "2-example.png", "3-examples.png"]
+    assert together(worker) == [[Path(given).name], ["2_back.png"]]
 
 
 def test_a_job_from_the_models_own_texture_asks_qwen_image_nothing(tmp_path: Path,
@@ -1039,29 +1219,29 @@ def test_a_job_from_the_models_own_texture_asks_qwen_image_nothing(tmp_path: Pat
 def test_a_sheets_depth_map_reaches_qwen_image_large_and_its_example_small(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A figure in the depth map's copy must be large enough to paint detail from (512 px at least); the example
-    picture can be small. A sheet of several views asks for Qwen-Image's own copies by their sides: the depth map's so that every
-    view shows at VIEW_COPY or more - a larger share of a sheet whose views are smaller -, every other picture's
-    EXAMPLE_COPY. A view alone, and a job with the textured model as picture 2, leave the copies to the launcher."""
+    picture can be small. A sheet of several views asks for Qwen-Image's own copies by their sides: the depth map's
+    DEPTH_COPY of the sheet's - the larger the worker lays the views out, the larger they show in it, in a copy
+    that costs the same -, every other picture's EXAMPLE_COPY. A view alone, and a job with the textured model as
+    picture 2, leave the copies to the launcher."""
     sides = omnitexture.copy_sides
     four = [{}] * 4
-    assert sides({"size": 2048, "scale": 1.0, "views": four}, 2) == [1152, 512]
-    assert sides({"size": 2048, "scale": 0.93, "views": four}, 2) == [1248, 512], "smaller views: a larger copy"
-    assert sides({"size": 1792, "scale": 1.01, "views": four[:3]}, 2) == [1024, 512]
-    assert sides({"size": 1024, "scale": 0.5, "views": four}, 4) == [1024, 512, 512, 512], "no larger than the sheet"
+    assert sides({"size": 2048, "views": four}, 2) == [1280, 512]
+    assert sides({"size": 1792, "views": four[:3]}, 2) == [1120, 512]
+    assert sides({"size": 1664, "views": four[:2]}, 4) == [1056, 512, 512, 512], "in the launcher's steps"
     assert sides({"size": 1024, "views": four[:1]}, 2) is None and sides({"size": 1024}, 2) is None
-    assert all(side % omnitexture.COPY_STEP == 0 for scale in (0.9, 0.95, 1.0, 1.06)
-               for side in sides({"size": 2048, "scale": scale, "views": four}, 2))
+    assert all(sides({"size": size, "views": four}, 2)[0] % omnitexture.COPY_STEP == 0
+               for size in omnitexture.sheet_sides(None, omnitexture.SHEET_MOST))
     own = ("0_front.png", "1_back.png", "2_top.png")
-    for case, params, asked_for in (("stage", None, [[864, 512, 512], None]),
-                                    ("one", {"examples": 1}, [[864, 512], None]),
+    for case, params, asked_for in (("stage", None, [[960, 512, 512], None]),
+                                    ("one", {"examples": 1}, [[960, 512], None]),
                                     ("model", {"example": "model"}, [None, None]),
-                                    ("more", {"pictures": "full"}, [[864, 512, 512, 512], None])):      # (+ the top)
+                                    ("more", {"pictures": "full"}, [[960, 512, 512, 512], None])):      # (+ the top)
         asked: list[dict[str, Any]] = []
         patch, _worker, _ = _paint(tmp_path / case, monkeypatch, FakeAlbedo(), params=params, asked=asked, own=own,
                                    worker=FakeSheetWorker([[0, 2], [1]], side=1536), card_side=2048)
         assert [body["ref_sides"] for body in asked] == asked_for, case
     kept = tmp_path / "more" / "prop" / "omnitexture" / "ot_001" / "sheets" / "1" / "request.json"
-    assert json.loads(kept.read_text(encoding="utf-8"))["ref_sides"] == [864, 512, 512, 512], "kept for the page"
+    assert json.loads(kept.read_text(encoding="utf-8"))["ref_sides"] == [960, 512, 512, 512], "kept for the page"
 
 
 def test_a_repaints_example_is_the_props_picture_of_the_side_the_page_looks_from(tmp_path: Path) -> None:
@@ -1137,7 +1317,7 @@ def test_the_settings_test_may_send_the_props_own_pictures_as_they_are_or_blurre
                               params={"pictures": 256, "examples": 1}, own=own)
     blurs = [(c["side"], c["size"], [Path(p).name for p in c["pictures"]]) for c in worker.calls if c["cmd"] == "blur"]
     assert blurs == [(256, omnitexture.SIZE, list(own[1:]))] * 2
-    assert [Path(p).name for p in asked[1]["ref_images"]] == ["1-render.png", "0_front.png", "3-1_left.png",
+    assert [Path(p).name for p in asked[1]["ref_images"]] == ["1-render.png", "2-example.png", "3-1_left.png",
                                                               "4-2_back.png"]
     folder = tmp_path / "blurred" / "prop" / Path(patch["views"][1]).parent
     record = json.loads((folder / "request.json").read_text(encoding="utf-8"))
@@ -1148,7 +1328,8 @@ def test_the_settings_test_may_send_the_props_own_pictures_as_they_are_or_blurre
     patch, worker, _ = _paint(tmp_path / "full", monkeypatch, FakeAlbedo(), asked=asked,
                               params={"pictures": "full", "examples": 1}, own=own)
     assert not [c for c in worker.calls if c["cmd"] == "blur"]
-    assert [Path(p).name for p in asked[0]["ref_images"]] == ["1-render.png", *own], "the prop's own files, each once"
+    assert [Path(p).name for p in asked[0]["ref_images"]] == ["1-render.png", "2-example.png", *own[1:]], \
+        "the example, then the prop's other files as they are, each once"
     asked.clear()
     _paint(tmp_path / "model", monkeypatch, FakeAlbedo(), asked=asked, params={"pictures": "full", "example": "model"},
            own=own)
@@ -1169,16 +1350,17 @@ def test_the_words_name_the_view_and_speak_of_a_mask_only_while_qwen_image_sees_
             for name in ("front", "back", "front_right", "back_left", "top", "bottom")}
     match = " Seamlessly match the surroundings that are outside the masked area."
     lead = "Make a 4K high-resolution and highly-detailed final render of the object"
-    tail = ". Use the depthmap for placement reference."
+    tail = ". Strictly follow the depthmap for the exact placement reference do not make any shape deviations."
     for name, phrase in (("front", "viewed from the front"), ("back", "viewed from the back"),
                          ("front_right", "viewed from the side"), ("back_left", "viewed from the side"),
                          ("top", "viewed from above"), ("bottom", "viewed from below")):
         assert said[name] == f"{lead} ({phrase}){tail}", name
     # With a mask in sight: the words name it, and the later cameras match their surroundings.
     seen = omnitexture.words({"name": "front", "side": "front"}, mask_seen=True)
-    assert seen.endswith("Use the depthmap for placement reference and generate only where masked.")
+    assert seen.endswith("Strictly follow the depthmap for the exact placement reference and generate only where "
+                         "masked do not make any shape deviations.")
     later = omnitexture.words({"name": "top", "side": "top"}, mask_seen=True)
-    assert later.endswith(f"reference and generate only where masked.{match}")
+    assert later.endswith(f"reference and generate only where masked do not make any shape deviations.{match}")
     # "the white mask" made Qwen-Image draw a face mask on a character: the words never say "mask" as a thing.
     assert not any("mask " in text or "mask." in text for text in said.values())
     counts = [omnitexture.view_count(p) for p in (None, {}, {"views": 0}, {"views": "x"}, {"views": 99}, {"views": 1})]
@@ -1253,7 +1435,7 @@ def test_from_the_view_the_add_on_fails_on_the_paintings_go_on_with_their_shadin
     albedo.fail[1] = StageError("No room on the card.")
     patch, worker, warnings = _paint(tmp_path, monkeypatch, albedo)
     assert len(albedo.calls) == 2
-    assert _projections(worker) == [{"cmd": "project", "index": 0, "picture": "albedo.png", "colour": "answer.png",
+    assert _projections(worker) == [{"cmd": "project", "index": 0, "picture": "albedo.png",
                                      "keep": "projected.png", "layer": "layer.webp"},
                                     {"cmd": "project", "index": 1, "picture": "answer.png", "layer": "layer.webp"}]
     assert patch["projected"] == ["omnitexture/ot_001/views/0-front/projected.png"]
@@ -1481,7 +1663,8 @@ def test_a_repaint_shows_qwen_image_the_pages_view_and_makes_a_new_step(tmp_path
     assert 1 <= body["seed"] < 2 ** 31
     assert {key: value if key == "cmd" else Path(value).name for key, value in repaint.items()} == {
         "cmd": "repaint", "picture": "answer.png", "keep": "projected.png", "layer": "layer.webp"}
-    assert finish == {"cmd": "finish", "out": finish["out"], "tone": False}
+    assert finish == {"cmd": "finish", "out": finish["out"], "tone": False,
+                      "maps": str(prop_dir / "omnitexture" / "ot_001" / "omnitexture.glb")}, "the model shown's maps"
     folder = prop_dir / "omnitexture" / "ot_002"
     assert patch["glb"] == "omnitexture/ot_002/omnitexture.glb" and (folder / "omnitexture.glb").is_file()
     assert sorted(p.name for p in (folder / "retouch").iterdir()) == [
@@ -2002,6 +2185,7 @@ class FakeFades(FakeWorker):
         if request["cmd"] != "fades":
             return super().call(request)
         self.calls.append(request)
+        _maps_named(request)
         for out in request.get("outs") or []:
             if out:
                 Path(out).write_bytes(b"glTF faded")
@@ -2103,6 +2287,7 @@ def test_a_repaint_is_put_on_again_with_another_fade_and_the_later_ones_onto_it(
         assert first["eye"] == RETOUCH["eye"] and Path(first["picture"]).name == "projected.png"
         assert "ot_004" in first["layer"] and "ot_005" in later["layer"], "a layer where there was none"
         assert faded["outs"][0] is None and "ot_005.tmp" in faded["outs"][1], "one model: the one shown"
+        assert Path(faded["maps"]) == prop_dir / steps[2], "with the other maps of the model shown, not the loaded one's"
         for n, fade in ((4, 3.0), (5, 2.0)):
             folder = prop_dir / "omnitexture" / f"ot_{n:03d}"
             assert (folder / "omnitexture.glb").is_file() == (n == 5) and not folder.with_name(folder.name + ".tmp").exists()
@@ -2410,6 +2595,7 @@ def test_a_repaint_taken_off_is_one_more_step_and_the_one_before_still_holds_it(
         (later,) = put_on["repaints"]
         assert later["fade"] == 3.0 and "ot_004" in later["picture"] and "ot_005.tmp" in put_on["outs"][0]
         assert put_on["ahead"] is None, "no repaint picked"
+        assert Path(put_on["maps"]) == prop_dir / steps[3], "the other maps the model shown's"
         assert all((prop_dir / step).is_file() for step in [*steps, st[0]])
         assert os.stat(prop_dir / "omnitexture" / "ot_005" / "retouch" / "mask.png").st_nlink == 2
         block = {**block, **patch}
@@ -2422,18 +2608,23 @@ def test_a_repaint_taken_off_is_one_more_step_and_the_one_before_still_holds_it(
         assert "ot_006.tmp" in out and worker.calls[-1]["ahead"] == 0
         assert faded["steps"] == [*steps, st[1]] and faded["repaints"] == [*records, repaint_record(st[1], 5.0, under=steps[1])]
         block = {**block, **faded}
-        # The newest taken off: the model under it, a copy of its own (the first repaint's, linked).
+        # The newest taken off: the model under it, a copy of its own (the first repaint's, its pictures linked),
+        # with the other maps of the model shown.
         patch = omnitexture.take_off(prop_dir, {"omnitexture": block}, repaint=st[1])
         copy = repaint_record(st[2], 1.0, under=steps[0])
         assert patch["glb"] == st[2] and patch["steps"] == [*steps, st[1], st[2]] and patch["repaints"][-1] == copy
-        assert os.stat(prop_dir / st[2]).st_nlink == 2 and (prop_dir / st[2]).parent.joinpath("retouch", "projected.png").is_file()
+        assert (prop_dir / st[2]).parent.joinpath("retouch", "projected.png").is_file()
+        assert workers[-1].calls == [{"cmd": "with_maps", "model": str(prop_dir / steps[1]),
+                                      "maps": str(prop_dir / st[1]), "out": str((prop_dir / st[2]).parent.with_name(
+                                          "ot_007.tmp") / "omnitexture.glb")}]
         block = {**block, **patch}
         # The last repaint taken off: a copy of the result, which holds every view.
         patch = omnitexture.take_off(prop_dir, {"omnitexture": block}, repaint=st[2])
         assert patch["glb"] == st[3] and patch["bases"] == [{"glb": st[3], "views": [
             {"folder": "omnitexture/ot_001/views/0-front", "picture": views[0], "layer": None}]}]
         assert omnitexture.parts_of({**block, **patch}, st[3]) == (st[3], [])
-        assert len(workers) == 1, "no worker for a copy"
+        assert [(Path(c["model"]), Path(c["maps"])) for c in workers[-1].calls] == [(prop_dir / steps[0],
+                                                                                    prop_dir / st[2])]
         # After Ctrl+Z to the first repaint: the steps ahead go, and what only they held.
         back = {**block, **patch, "glb": steps[1]}
         patch = omnitexture.take_off(prop_dir, {"omnitexture": back}, repaint=steps[1])
@@ -2533,7 +2724,7 @@ def test_a_view_taken_off_composes_the_result_again_from_the_others(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The page's × on a painted view: the worker loads the 3D model as the job did - its views, its sheets - the
     view taken off painting nothing ("skip"), and puts each other view's picture on again as the job did, from
-    what the job kept (the add-on's answer in the painting's colour; a sheet's whole picture for the views in it):
+    what the job kept (the add-on's answer; a sheet's whole picture for the views in it):
     no Qwen-Image. Each view's share of the texture and what of it went on are new, beside the new model, which
     is one more step and the record of the views it holds (omnitexture.bases). The last view stays; an Omni-Texture
     whose 3D model was made again, or whose views come out laid out otherwise, is not composed again."""
@@ -2552,14 +2743,11 @@ def test_a_view_taken_off_composes_the_result_again_from_the_others(
     (worker,) = workers
     load, sheet, alone, finish = worker.calls
     assert (Path(load["glb"]), load["views"], load["together"], load["skip"]) == (prop_dir / "mesh" / "mesh.glb", 3, [1024], [0])
-    assert _names(sheet) == {"cmd": "paint", "index": 0, "picture": "sheets/1/albedo.png",
-                             "colour": "sheets/1/answer.png", "views": [
-                                 {"index": 2, "layer": "views/2-front_right/layer.webp",
-                                  "keep": "views/2-front_right/projected.png"}]}
+    assert _names(sheet) == {"cmd": "paint", "index": 0, "picture": "sheets/1/albedo.png", "views": [
+        {"index": 2, "layer": "views/2-front_right/layer.webp", "keep": "views/2-front_right/projected.png"}]}
     assert "ot_001" in sheet["picture"] and "ot_002.tmp" in sheet["views"][0]["layer"]
     assert _names(alone) == {"cmd": "project", "index": 1, "picture": "views/1-back/albedo.png",
-                             "colour": "views/1-back/answer.png", "layer": "views/1-back/layer.webp",
-                             "keep": "views/1-back/projected.png"}
+                             "layer": "views/1-back/layer.webp", "keep": "views/1-back/projected.png"}
     assert finish["cmd"] == "finish" and "tone" not in finish, "the own texture retinted, as by the job"
     # The model composed again holds the two views; the step before it, all three.
     block = {**block, **patch}
@@ -2599,6 +2787,23 @@ def test_a_view_taken_off_is_laid_out_with_every_side_the_job_could_take(
     stats = {key: value for key, value in patch["stats"].items() if key != "sheet_side"}
     omnitexture.take_off(tmp_path / "prop", {**prop, "omnitexture": {**prop["omnitexture"], "stats": stats}}, view=front)
     assert workers[-1].calls[0]["together"] == list(range(1024, 1537, 128))
+
+
+def test_a_view_taken_off_is_laid_out_as_the_job_laid_its_views_out(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker names the layout it painted a result's views in (the finished model's stats), and the result
+    composed again asks for that one. A result that names none was painted before results did: on the grid."""
+    patch, worker, _ = _paint(tmp_path, monkeypatch, FakeAlbedo(), worker=FakeLayout([[0, 2], [1]], side=1024))
+    assert "layout" not in worker.calls[0], "a new painting: the worker's own layout"
+    workers: list[FakeLayout] = []
+    monkeypatch.setattr(omnitexture, "Worker",
+                        lambda: workers.append(FakeLayout([[0, 2], [1]], side=1024)) or workers[-1])
+    prop = {"mesh": {"glb": "mesh/mesh.glb"}, "omnitexture": {**patch, "stale": False}}
+    front = patch["views"][0].rsplit("/", 1)[0]
+    for named, asked in (("rows", "rows"), (None, "grid")):
+        stats = {**patch["stats"], "layout": named}
+        omnitexture.take_off(tmp_path / "prop", {**prop, "omnitexture": {**prop["omnitexture"], "stats": stats}}, view=front)
+        assert workers[-1].calls[0]["layout"] == asked
 
 
 def test_the_repaints_go_on_again_onto_the_result_composed_without_the_view(
@@ -2657,19 +2862,23 @@ def test_a_result_is_composed_again_from_the_larger_pictures_of_its_views(
         for folder, name in ((front, "0-front"), (right, "2-front_right"), (back, "1-back"))]}]
     load, sheet, alone, finish = workers[0].calls
     assert load["views"] == 3 and not load.get("skip") and Path(load["kept_plan"]) == plan
+    assert "depth" not in load, "no picture is asked for: no depth map is made"
     assert _names(sheet) == {"cmd": "paint", "index": 0, "picture": "sheets/1/upscaled.png", "scale": 2,
                              "agree": False, "views": [{"index": 0, "layer": "views/0-front/layer.webp"},
                                                        {"index": 2, "layer": "views/2-front_right/layer.webp"}]}
     assert _names(alone) == {"cmd": "project", "index": 1, "picture": "views/1-back/upscaled.png", "scale": 2,
                              "agree": False, "layer": "views/1-back/layer.webp"}
     assert omnitexture.DETAIL_SCALE == 2 and finish["cmd"] == "finish"
+    assert Path(finish["maps"]) == prop_dir / ST, "the other maps the model shown's, not the 3D model's"
     # Ctrl+Z shows the result as painted; a view taken off the larger one keeps the others' larger pictures.
     larger = {**prop, "omnitexture": {**block, **patch}}
     again = omnitexture.take_off(prop_dir, larger, view=front)
+    assert Path(workers[-1].calls[-1]["maps"]) == prop_dir / patch["glb"]
     assert again["bases"][-1]["detail"] == "upscaled" and again["steps"] == [ST, patch["glb"], again["glb"]]
     assert [_names(call).get("picture") for call in workers[-1].calls[1:3]] == [
         "sheets/1/upscaled.png", "views/1-back/upscaled.png"]
     assert "kept_plan" not in workers[-1].calls[0], "a view fewer: another plan"
+    assert "depth" not in workers[-1].calls[0]
     # A picture that went on as painted (the add-on failed) was made larger from the painting: its larger one is
     # still brought to the tone of those before it. One whose larger picture is gone goes on as the job put it.
     (folders[1] / "projected.png").unlink()
@@ -2772,6 +2981,42 @@ def _hand_painted(prop_dir: Path, step: str) -> Path:
     (folder / projects.UNPAINTED_MODEL).write_bytes(b"glTF as made")
     (folder / projects.HAND_PAINT).write_bytes(b"paint of " + step.encode())
     return folder / projects.HAND_PAINT
+
+
+def test_another_map_painted_by_hand_goes_into_the_steps_model_and_its_model_as_made(
+        api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUT .../omnitexture/paint?map=: a map other than the base colour goes whole into the step's model and, where
+    the step keeps one, its model as made (the base colour's paint layer goes over that one again), by the export
+    worker; the thumbnail is drawn again and the bake is out of date as after a base colour painting. 422 for no map
+    to paint."""
+    from spellcast import exports
+
+    app, client, _ = api
+    client.post("/api/projects", json={"name": "Demo"})
+    store = app.state.hub.store
+    pid = _meshed(client, app, "Barrel")
+    first = _give_omnitexture(store, "Demo", pid, stats={"texture": 4})
+    prop_dir = store.prop_dir("Demo", pid)
+    store.set_thumb("Demo", pid, "omnitexture", PNG)
+    calls: list[tuple[list[Path], bytes, int, int, str]] = []
+    monkeypatch.setattr(exports, "run_model_repaint_worker", lambda models, rgba, w, h, kind: calls.append(
+        (list(models), Path(rgba).read_bytes(), w, h, kind)) or {"files": []})
+    url = f"/api/projects/Demo/props/{pid}/omnitexture/paint"
+
+    def paint(kind: str) -> Any:
+        return client.put(url, params={"glb": first, "width": 4, "height": 4, "map": kind}, content=b"\x07" * 64)
+
+    saved = paint("orm")
+    assert saved.status_code == 200, saved.text
+    assert calls == [([prop_dir / first], b"\x07" * 64, 4, 4, "orm")]
+    assert "omnitexture" not in saved.json()["thumbs"] and not list(prop_dir.glob(".paint-*"))
+    _hand_painted(prop_dir, first)
+    assert paint("normal").status_code == 200
+    assert calls[-1][0] == [prop_dir / first, (prop_dir / first).with_name(projects.UNPAINTED_MODEL)]
+    assert calls[-1][4] == "normal"
+    refused = paint("height")
+    assert refused.status_code == 422 and "Only these maps can be painted" in refused.text
+    assert len(calls) == 2
 
 
 def test_a_hand_painting_is_saved_into_its_steps_model_over_the_model_as_made(
@@ -2954,7 +3199,9 @@ def test_a_repaint_taken_off_takes_its_steps_hand_paint_with_it_and_keeps_the_la
     copy = omnitexture.take_off(prop_dir, {"omnitexture": {**block, "glb": steps[2]}}, repaint=steps[2])
     folder = (prop_dir / copy["glb"]).parent
     assert (folder / "hand-paint.png").read_bytes() == under.read_bytes()
-    assert (folder / "unpainted.glb").read_bytes() == b"glTF as made"
+    assert [(Path(c["model"]), Path(c["out"]).name) for c in workers[-1].calls] == [
+        (prop_dir / steps[1], "omnitexture.glb"), ((prop_dir / steps[1]).with_name("unpainted.glb"), "unpainted.glb")]
+    assert {Path(c["maps"]) for c in workers[-1].calls} == {prop_dir / steps[2]}, "the model shown's other maps"
 
 
 # ---- the eye on a picture (the page's click on its middle) --------------------------------------------------------
@@ -3033,13 +3280,14 @@ def test_a_repaint_hidden_keeps_its_place_and_one_kept_worker_serves_every_chang
 
 def test_the_painted_views_hidden_give_way_to_the_3d_models_own_texture_and_come_back(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The page's eye on a painted view - on all of them at once: hidden, the result they lie on gives way to a
-    copy of the 3D model (a copy: the 3D stage writes its file anew in place), recorded with the views it hides
-    and the model that holds them; the repaints go on again onto it, each as it lies. No step is added. What was
-    painted by hand goes over the other model (the worker's "hand_paint" without a patch). Shown again, the
-    result as it was made is back (linked), under what is painted by hand now; the worker kept on the one model
-    is given the other's texture instead of loading it. While they are hidden no view is taken off; an
-    Omni-Texture whose 3D model was made again does not hide them; a result of the model's own texture has none."""
+    """The page's eye on a painted view - on all of them at once: hidden, the result they lie on gives way to the
+    3D model's texture, recorded with the views it hides and the model that holds them; the repaints go on again
+    onto it, each as it lies. No step is added. What was painted by hand goes over the other model (the worker's
+    "hand_paint" without a patch). Shown again, the result as it was made is back, under what is painted by hand
+    now; the worker kept on the one model is given the other's texture instead of loading it. Each model made
+    holds the other maps of the model shown (the worker's "with_maps"). While they are hidden no view is taken
+    off; an Omni-Texture whose 3D model was made again does not hide them; a result of the model's own texture
+    has none."""
     prop_dir = tmp_path / "prop"
     steps = _repainted(prop_dir, 1)
     (prop_dir / "mesh").mkdir()
@@ -3059,27 +3307,33 @@ def test_the_painted_views_hidden_give_way_to_the_3d_models_own_texture_and_come
         assert patch["glb"] == onto and patch["steps"] == [steps[0], onto], "no step added, the one before as made"
         assert patch["bases"] == [{"glb": bare, "views": listed, "hidden": True, "shown": steps[0]}]
         assert patch["repaints"] == [repaint_record(onto, 2.0, under=bare)]
-        assert (prop_dir / bare).read_bytes() == b"glTF mesh" and os.stat(prop_dir / bare).st_nlink == 1, "a copy"
-        (worker,) = workers
+        assert (prop_dir / bare).read_bytes() == b"glTF mesh" and os.stat(prop_dir / bare).st_nlink == 1
+        laid, worker = workers
+        assert laid.calls == [{"cmd": "with_maps", "model": str(prop_dir / "mesh" / "mesh.glb"),
+                               "maps": str(prop_dir / steps[1]), "out": str(prop_dir / "omnitexture/ot_003.tmp/omnitexture.glb")}]
         assert Path(worker.calls[0]["glb"]) == prop_dir / bare and "ot_004.tmp" in worker.calls[1]["outs"][0]
+        assert Path(worker.calls[1]["maps"]) == prop_dir / steps[1]
         hidden = {**prop, "omnitexture": {**block, **patch}}
         assert omnitexture.views_hidden(hidden["omnitexture"], bare) and not omnitexture.views_hidden(block, steps[0])
         assert omnitexture.views_of(hidden["omnitexture"], bare) == listed
         assert omnitexture.show_views(prop_dir, hidden, hidden=True) is None, "hidden already"
         with pytest.raises(StageError, match="Show them again first"):
             omnitexture.take_off(prop_dir, hidden, view=listed[0]["folder"])
-        # Painted by hand while they are hidden; shown again: the result as made, linked, with that paint over it.
+        # Painted by hand while they are hidden; shown again: the result as made with that paint over it.
         layer = _hand_painted(prop_dir, bare)
         patch, renamed = omnitexture.show_views(prop_dir, hidden, hidden=False)
         back, again = (f"omnitexture/ot_{n:03d}/omnitexture.glb" for n in (5, 6))
         assert renamed == {onto: again} and patch["steps"] == [steps[0], again]
         assert patch["bases"] == [{"glb": back, "views": listed}] and patch["repaints"] == [repaint_record(again, 2.0, under=back)]
         folder = (prop_dir / back).parent
-        assert (folder / "unpainted.glb").read_bytes() == b"glTF" and os.stat(folder / "unpainted.glb").st_nlink == 2
+        assert (folder / "unpainted.glb").read_bytes() == b"glTF"
         assert (folder / "hand-paint.png").read_bytes() == layer.read_bytes()
         assert (prop_dir / back).read_bytes() == b"glTF + " + layer.read_bytes()
         (painted,) = [call for made in workers for call in made.calls if call["cmd"] == "hand_paint"]
         assert "patch" not in painted and Path(painted["layer"]) == layer
+        (laid,) = [call for made in workers for call in made.calls if call["cmd"] == "with_maps"][1:]
+        assert (Path(laid["model"]), Path(laid["maps"]), Path(laid["out"]).name) == (
+            prop_dir / steps[0], prop_dir / onto, "unpainted.glb"), "the other maps the model shown's"
         # The worker kept on the model without the views is given the other texture: the surface is the same.
         assert [call["cmd"] for call in worker.calls] == ["load", "fades", "texture", "fades"]
         assert Path(worker.calls[2]["glb"]) == prop_dir / back and omnitexture._fading.model == back
@@ -3300,12 +3554,14 @@ def test_the_mask_is_kept_for_its_job_and_ctrl_z_steps_between_the_results(api: 
     assert sorted(p.name for p in folder.iterdir() if p.is_dir()) == ["ot_006", "ot_007"]
 
 
-def test_the_page_takes_a_picture_off_and_ctrl_z_and_ctrl_y_step_over_it(api: Any) -> None:
+def test_the_page_takes_a_picture_off_and_ctrl_z_and_ctrl_y_step_over_it(api: Any,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
     """POST .../omnitexture/remove: the model shown without that picture becomes the prop's next step (here its
-    only repaint, so a copy of the result, which holds the views: no worker), and the bake made from the model
-    it showed is out of date; Ctrl+Z (POST .../step) shows the model with it again, Ctrl+Y the one without.
-    Refused while the page shows another model, for a picture not on the model shown, and while another change
-    of the prop's Omni-Texture is being made."""
+    only repaint, so a copy of the result, which holds the views, with the model shown's other maps), and the bake
+    made from the model it showed is out of date; Ctrl+Z (POST .../step) shows the model with it again, Ctrl+Y the
+    one without. Refused while the page shows another model, for a picture not on the model shown, and while
+    another change of the prop's Omni-Texture is being made."""
+    monkeypatch.setattr(omnitexture, "Worker", FakeWorker)
     app, client, _ = api
     client.post("/api/projects", json={"name": "Demo"})
     hub = app.state.hub
@@ -3429,6 +3685,7 @@ def test_the_next_prop_is_read_while_the_last_view_is_painted_and_draws_while_th
     assert [e[2:] for e in spare] == [("load", None), ("view", 0), ("mask", 0), ("view", 1), ("mask", 1),
                                       ("project", 0), ("project", 1), ("finish", None)]
     assert made[1].work == b / "omnitexture" / "ot_001.tmp" / "views"
+    assert made[1].calls[0]["depth"] is True, "its depth maps too are made while the last view is painted"
     painted = max(i for i, e in enumerate(events) if e == ("generated", "a"))
     assert events.index(("worker", 1, "load", None)) < painted, "read while the last view is painted"
     last_albedo = max(i for i, e in enumerate(events) if e == ("albedo", "a"))
@@ -3717,79 +3974,14 @@ def test_omnitexture_props_take_turns_on_qwen_in_groups_of_their_image_model(tmp
     assert qwen._holding == "turbo" and order("omnitexture", full_first) == ["b", "c", "a"], "started afresh"
 
 
-def test_qwen_warms_up_only_for_omnitexture(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The job runner's hand-off asks the tool started early to warm up for the stage: Qwen-Image does it for
-    Omni-Texture (POST /spellcast/warm_up), and a launcher that cannot be reached costs nothing."""
-    import httpx
-
-    from spellcast.adapters.qwen import QwenAdapter
-
-    seen: list[tuple[str, Any]] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        seen.append((request.url.path, json.loads(request.content)))
-        return httpx.Response(200, json={"queued": True})
-
-    adapter = QwenAdapter(quality="Q4_K_M", text_encoder="UD-Q4_K_XL")
-
-    async def main() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            await adapter.warm_up(client, "http://qwen", "images")
-            await adapter.warm_up(client, "http://qwen", "omnitexture")
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(
-                httpx.ConnectError("refused")))) as client:
-            await adapter.warm_up(client, "http://qwen", "omnitexture")
-
-    asyncio.run(main())
-    assert seen == [("/spellcast/warm_up", {"albedo": True})]
-
-
-def test_the_hand_off_warms_qwen_up_for_omnitexture_once_it_is_ready(tmp_path: Path,
-                                                                       monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 3D job done hands the card to Qwen-Image (jobs.NEXT_STAGE); once it is ready the job runner asks it to warm
-    up for Omni-Texture (adapter.warm_up), so that the job's first view does not pay the first use."""
-    from spellcast import jobs as jobs_module
-    from test_core import wait_state
-    from test_retopo_hub import props_with_methods, retopo_adapters, wait_jobs
-
-    monkeypatch.setattr(jobs_module, "HANDOFF_SECONDS", 0.2)
-    store = ProjectStore(tmp_path / "projects")
-    ids = props_with_methods(store, {"A": "lato2"})
-    asked: list[tuple[str, str]] = []
-
-    class Warming(FakeAdapter):
-        async def warm_up(self, client: Any, base_url: str, stage: str) -> None:
-            asked.append((stage, base_url))
-
-    async def main() -> None:
-        qwen = Warming(paths.QWEN, "omnitexture", True, tmp_path)
-        adapters = retopo_adapters(tmp_path, **{paths.QWEN: qwen})
-        async with manager(tmp_path, adapters) as pm:
-            queue = JobQueue(pm, store, pm.settings, adapters, pm.client)
-            queue.start()
-            (job,) = await wait_jobs(queue, [(await queue.submit("mesh", "Demo", [ids["A"]]))["id"]])
-            assert job["status"] == "done"
-            await wait_state(pm, paths.QWEN, {"ready"}, timeout=15)
-            for _ in range(100):
-                if asked:
-                    break
-                await asyncio.sleep(0.05)
-            assert asked == [("omnitexture", pm.get(paths.QWEN).base_url)]
-            await queue.close()
-
-    asyncio.run(main())
-
-
-def test_arriving_at_omnitexture_while_the_hand_off_loads_qwen_joins_that_load(api: Any, paint: FakePaint,
-                                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
-    """A 3D job done starts Qwen-Image for Omni-Texture (jobs.NEXT_STAGE) while the artist is still in 3D. Whatever
-    the page asks for as the artist arrives at Omni-Texture while it loads - the stage's early start (.../warm), a
-    start (.../start), the first Omni-Texture job (which also drops the hand-off) - joins that one load: Qwen-Image
-    is launched once and its "Starting… (N s)" keeps counting from the hand-off's start."""
-    from spellcast import jobs as jobs_module
+def test_arriving_at_omnitexture_through_the_call_to_action_loads_qwen_once(api: Any, paint: FakePaint) -> None:
+    """A 3D job done leaves Pixal3D on the card and starts nothing. The artist goes on to Omni-Texture through the
+    call to action: the page's early start for the stage, which may displace an idle tool, starts Qwen-Image and
+    takes the card from Pixal3D. Whatever the page asks while it loads - the early start again, a start
+    (.../start), the first Omni-Texture job - joins that one load: Qwen-Image is launched once and its
+    "Starting… (N s)" keeps counting from the arrival's start."""
     from test_retopo_hub import starts
 
-    monkeypatch.setattr(jobs_module, "HANDOFF_SECONDS", 0.2)
     app, client, _ = api
     procman = app.state.hub.procman
     procman.get("pixal3d").adapter.gpu_at_start = False      # as Pixal3D's own: it takes the card at its first job
@@ -3799,13 +3991,17 @@ def test_arriving_at_omnitexture_while_the_hand_off_loads_qwen_joins_that_load(a
     barrel = _meshed(client, app, "Barrel")
     chest = client.post("/api/projects/Demo/props", json={"name": "Chest"}).json()["id"]
     assert _job(client, {"stage": "mesh", "project": "Demo", "prop_ids": [chest]})["status"] == "done"
+    tools = client.get("/api/status").json()["tools"]
+    assert tools[paths.QWEN]["state"] == "stopped" and tools["pixal3d"]["holds_gpu"]
 
+    wish = {"stage": "omnitexture", "displace": True}
+    assert client.post(f"/api/tools/{paths.QWEN}/warm", json=wish).json()["warmed"] is True
     loading = _poll(client, "/api/status", lambda s: s["tools"][paths.QWEN]["port"] is not None, {True})["tools"]
     assert loading[paths.QWEN]["state"] == "starting" and loading["pixal3d"]["state"] == "stopped"
     assert loading[paths.QWEN]["starting_seconds"] >= 0 and loading["pixal3d"]["starting_seconds"] is None
     pid, started, start = qwen.proc.pid, qwen.started_at, qwen.start_task
-    warm = client.post(f"/api/tools/{paths.QWEN}/warm").json()
-    assert warm["warmed"] is False and warm["state"] == "starting"
+    again = client.post(f"/api/tools/{paths.QWEN}/warm", json=wish).json()
+    assert again["warmed"] is False and again["state"] == "starting"
     assert client.post(f"/api/tools/{paths.QWEN}/start").json()["state"] == "starting"
     seen: list[int] = []
     paint.during = lambda ctx: seen.append(qwen.proc.pid)
@@ -4070,7 +4266,7 @@ def test_the_page_sees_a_prop_fail_while_the_one_before_finishes_behind(api: Any
 
 # ---- Export all ----------------------------------------------------------------------------------------------------
 
-def test_export_all_saves_a_used_omnitexture_in_place_of_the_3d_model(tmp_path: Path) -> None:
+def test_export_all_saves_a_used_omnitexture_as_the_high_poly(tmp_path: Path) -> None:
     store = ProjectStore(tmp_path / "projects")
     store.create_project("Demo")
     ids = {}
@@ -4088,15 +4284,19 @@ def test_export_all_saves_a_used_omnitexture_in_place_of_the_3d_model(tmp_path: 
     saved = exporter.save_all("Demo")
     folder = tmp_path / "exports" / "Demo"
     assert saved.props == 3 and saved.warnings == []
-    assert (folder / "Used" / "Used_high.glb").read_bytes() == b"glTF-omnitexture 1"
-    assert (folder / "Left_out" / "Left_out_high.glb").read_bytes() == b"glTF of Left out"
-    assert (folder / "Stale" / "Stale_high.glb").read_bytes() == b"glTF of Stale"
+    assert (folder / "Used" / "H_Used.glb").read_bytes() == b"glTF-omnitexture 1"
+    assert (folder / "Left_out" / "H_Left_out.glb").read_bytes() == b"glTF of Left out"
+    assert (folder / "Stale" / "H_Stale.glb").read_bytes() == b"glTF of Stale"
     used_dir = store.prop_dir("Demo", ids["Used"])
     assert (used_dir / ST).resolve() in {src.resolve() for src, _formats, _name in converter.calls}
     assert (used_dir / "export_cache" / "omnitexture" / "fbx").is_dir(), "its conversions are cached apart"
-    # The 3D stage's own buttons save the 3D model itself.
+    # Projection's buttons with its High view on save the same high poly; the 3D stage's save the 3D model itself.
+    high = exporter.save_prop("Demo", ids["Used"], "high", "glb")
+    assert high.shown == "H_Used.glb" and (folder / "Used" / "H_Used.glb").read_bytes() == b"glTF-omnitexture 1"
+    assert exporter.save_prop("Demo", ids["Left out"], "high", "glb").shown == "H_Left_out.glb"
+    assert (folder / "Left_out" / "H_Left_out.glb").read_bytes() == b"glTF of Left out"     # not used: the 3D model
     one = exporter.save_prop("Demo", ids["Used"], "mesh", "glb")
-    assert one.shown == "Used_high.glb" and (folder / "Used" / "Used_high.glb").read_bytes() == b"glTF of Used"
+    assert one.shown == "H_Used.glb" and (folder / "Used" / "H_Used.glb").read_bytes() == b"glTF of Used"
 
 
 def test_the_whole_omnitexture_taken_off_is_a_step_that_is_no_model_and_ctrl_z_brings_it_back(api: Any) -> None:

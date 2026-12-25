@@ -2783,6 +2783,15 @@ test('the prompt library: "+prompt" and the shown prompts under the words; a cli
 
 // ---- "Tileable" (More): the tick, the offset slider beside it, the look from afar ---------------------------------
 
+/** `list` starts unscrolled; every place it scrolls to is kept in `places`, in frames as a browser gives them. */
+function keepScrolls(list, places) {
+  let top = 0;
+  globalThis.requestAnimationFrame = (fn) => setTimeout(() => fn(performance.now()), 10);
+  Object.defineProperty(list, 'scrollTop', { get: () => top, set: (v) => places.push(top = v) });
+}
+/** Longer than a list takes to scroll on (anim.js scrollOn). */
+const scrolledOn = () => new Promise((resolve) => setTimeout(resolve, 350));
+
 test('Tileable sits under More; ticked, an offset slider stands to its right and a hint under it, and the wheel turned out past the whole picture shows it from afar among copies of itself', async () => {
   reset(status('qwen'));
   store.project.props = [{ id: 'p_1', name: 'Bricks', images: { chosen: 'images/0001.png', candidates: ['images/0001.png'], settings: { prompt: 'bricks' } } }];
@@ -2814,13 +2823,14 @@ test('Tileable sits under More; ticked, an offset slider stands to its right and
   const [list] = host.byClass('sv-side-scroll');
   const scrolled = [];
   list.getBoundingClientRect = () => ({ top: 122, bottom: 878 });
-  list.scrollBy = (how) => scrolled.push(how.top);
+  keepScrolls(list, scrolled);
   hint.getBoundingClientRect = () => ({ top: 884, bottom: 902 });
   tick.input.checked = true;
   for (const fn of tick.input.listeners.change) fn();
   assert.equal(store.project.props[0].images.settings.tileable, true, 'the prop\'s own setting');
   assert.deepEqual([slider.hidden, hint.hidden, tiling.hidden], [false, false, false]);
-  assert.deepEqual(scrolled, [52], 'the hint ends at 902, plus 28 of fade and air, against the list ending at 878');
+  await scrolledOn();
+  assert.deepEqual(scrolled.splice(0).at(-1), 52, 'the hint ends at 902, plus 28 of fade and air, against the list ending at 878');
   // The wheel towards the artist, out at the whole picture: from afar; away: back. The page does not scroll meanwhile.
   assert.deepEqual([wheel(120), afar()], [true, true]);
   assert.deepEqual([wheel(120), afar()], [true, true]);
@@ -2843,8 +2853,44 @@ test('Tileable sits under More; ticked, an offset slider stands to its right and
   hint.getBoundingClientRect = () => ({ top: 700, bottom: 718 });
   tick.input.checked = true;
   for (const fn of tick.input.listeners.change) fn();
-  assert.deepEqual(scrolled, [52]);
+  await scrolledOn();
+  assert.deepEqual(scrolled, []);
   IMAGES.unmount();
+});
+
+test('"More" opened in the Images panel: the list scrolls on until what it holds stands above its fading edge - in a fifth of a second, at once with reduced motion; closing it, or opening it with all of it in view, scrolls nothing', async () => {
+  const { setMotionPref } = await load('shell/anim.js');
+  reset(status('qwen'));
+  store.project.props = [{ id: 'p_1', name: 'Bricks', images: { chosen: 'images/0001.png', candidates: ['images/0001.png'], settings: { prompt: 'bricks' } } }];
+  const host = new FakeEl('div');
+  IMAGES.mount(host, { selectedId: 'p_1', select() {}, goto() {} });
+  const [more] = host.all((e) => e.tagName === 'DETAILS' && e.children[0].textContent === 'More');
+  const [list] = host.byClass('sv-side-scroll');
+  const scrolled = [];
+  list.getBoundingClientRect = () => ({ top: 122, bottom: 878 });
+  keepScrolls(list, scrolled);
+  const toggle = (open, bottom) => {
+    more.open = open;
+    more.getBoundingClientRect = () => ({ top: 840, bottom });
+    for (const fn of more.listeners.toggle) fn();
+  };
+  try {
+    toggle(true, 1240);
+    await scrolledOn();
+    const way = scrolled.splice(0);
+    assert.equal(way.at(-1), 390, 'it ends at 1240, plus 28 of fade and air, against the list ending at 878');
+    assert.ok(way.length > 4 && way.every((top, i) => !i || top > way[i - 1]), `on and on, never back: ${way}`);
+    toggle(false, 862);
+    toggle(true, 850);
+    await scrolledOn();
+    assert.deepEqual(scrolled, [], 'closed, or all of it in view: nothing');
+    setMotionPref('reduced');
+    toggle(true, 1240);
+    assert.deepEqual(scrolled, [780], 'reduced motion: there at once');
+  } finally {
+    setMotionPref('full');
+    IMAGES.unmount();
+  }
 });
 
 test('a picture shifted for tiling is drawn four times, so that what leaves one side comes back at the other', () => {

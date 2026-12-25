@@ -3,11 +3,11 @@
 // screen as a small, quiet overlay: a check (done here; never in Images, where every prop has its
 // picture), a clock (queued), an orange progress bar and a pulse (being made), the same bar standing still
 // (begun, waiting for its next step), a red "!" (failed), an amber dot (made from older input), a hollow
-// dot (ready to review), dimmed (not reachable yet). A stage view may put a box to tick beside each tile
-// (view.tileCheck: Omni-Texture's, ticked for the props chosen there): it stands right of the tile, over the
-// workbench's edge, and a click on it goes to the view alone (handlers.check) - the prop is not selected. A view
-// may also put a row of small number boxes on each tile's picture, along its bottom edge (view.tileSizes: Retopo's sizes): what is
-// typed there goes to the view alone (handlers.sizes), and neither selects the prop nor reaches the page's keys. A prop with
+// dot (ready to review), dimmed (not reachable yet). A stage view may put a row of small number boxes on each tile's
+// picture, along its bottom edge (view.tileSizes: Retopo's sizes): what is typed there goes to the view alone
+// (handlers.sizes), and neither selects the prop nor reaches the page's keys - or, in the same place, a row of buttons to
+// pick one of (view.tileChoice: 3D-Refine's passes, Omni-Texture's Skip | Include; a click goes to handlers.choose,
+// and the prop is not selected). A prop with
 // several views shows its picture (its Front view) as the top card of a small fanned deck; hovering it, or
 // reaching it with the keyboard, shows its views next to it, each with its side. Hovering a tile says its
 // status (hovering its check says what the check means); a click selects it and the workbench shows it,
@@ -27,7 +27,7 @@ import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
 import { croppedPicture, propPicture } from '../cropped.js';
 import { VIEW_ORDER, effectiveViews, tileable } from '../stages/rules.js';
 import { VIEWS } from '../stages/slicer.js';
-import { SWIPE, fullMotion, pop, ring, settle, slideIn } from './anim.js';
+import { RIPPLE_MS, SWIPE, fullMotion, pop, ring, ripple, settle, slideIn } from './anim.js';
 import { hideTip, menuOpen, retip, showTip, tipShown } from './popups.js';
 
 // idle: nothing done here yet and nothing queued; waiting: queued (or waiting for its tool to install);
@@ -110,8 +110,9 @@ export function boxNumbers(texts, offer) {
 }
 
 /**
- * handlers: {select(id), pick(id)?, check(id)?, sizes(id, numbers, places)?}: pick is a click (or Enter / Space) on a tile,
- * select otherwise; check is a click on the box beside a tile; sizes, typing in the number boxes on it. Returns the
+ * handlers: {select(id), pick(id)?, sizes(id, numbers, places)?, choose(id, value)?}: pick is a click (or Enter / Space)
+ * on a tile, select otherwise; sizes, typing in the number boxes on it; choose, a click on one of the buttons on it.
+ * Returns the
  * list: {el, list, scroller, tail, render(ctx, view, shownId), tile(id), reveal(id, smooth)}. `tail`: what follows
  * the last tile in the scrolling list (the column's "+").
  */
@@ -171,20 +172,13 @@ export function createPropList(handlers) {
       type: 'button', class: 'tile-more', title: 'Delete this prop', 'aria-label': 'Delete',
       onclick: (e) => { e.stopPropagation(); deleteTile(t); },
     }, icon('trash'));
-    // The stage's box to tick, right of the tile (hidden unless the view offers one: render).
-    const check = h('button', {
-      type: 'button', class: 'tile-check', role: 'checkbox', hidden: true,
-      onclick: (e) => { e.stopPropagation(); hidePeek(); handlers.check?.(t.id); },
-      ondblclick: (e) => e.stopPropagation(),
-      onmouseenter: (e) => { e.stopPropagation(); hideTip(pic); hidePeek(); },
-    }, icon('check'));
     // The view's number boxes on the picture (none until the view offers them: paintSizes). Typing keeps to what
     // a number can be written with (boxText); a click, a double click or a key in them stays theirs.
     const sizesUnit = h('span', { class: 'tile-sizes-unit' });
     const sizes = h('div', {
       class: 'tile-sizes', hidden: true,
       onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(),
-      onmouseenter: () => { hideTip(pic); hidePeek(); },
+      onmouseenter: offTile, onmouseleave: (e) => backOnTile(e),
     }, sizesUnit);
     const typed = () => {
       for (const input of t.numbers) input.value = boxText(input.value, t.sizesOffer);
@@ -201,27 +195,67 @@ export function createPropList(handlers) {
       // What the boxes say once the artist is done with one: the numbers kept, each in its box.
       onblur: () => paintSizes(t, t.sizesOffer, true),
     });
+    // The view's buttons on the picture, one of them on (none until the view offers them: paintChoice).
+    const choice = h('div', {
+      class: 'tile-choice', role: 'radiogroup', hidden: true,
+      onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(),
+      onmouseenter: offTile, onmouseleave: (e) => backOnTile(e),
+    });
+    // The pointer on the tile: its tooltip and a deck's views. (A failed prop's words are no tooltip: they show also
+    // for a viewer who turned tooltips off.) On the view's controls over its picture neither shows, and they come
+    // back as the pointer goes from those onto the picture - the way into a tile from below.
+    const onTile = () => { showTip(pic, t.tip, 'right', t.badgeKind === 'error' ? 'problem' : ''); peekNow(t); };
+    function offTile() {
+      hideTip(pic);
+      hidePeek();
+    }
+    function backOnTile(e) {
+      if (tileEl.contains(e.relatedTarget)) onTile();
+    }
     const tileEl = h('div', {
       class: 'tile', role: 'listitem', tabindex: -1, 'data-id': prop.id,
       onclick: () => { hidePeek(); pick(t.id); },
       onkeydown: (e) => {
         if ((e.key === 'Enter' || e.key === ' ') && e.target === tileEl) { e.preventDefault(); pick(t.id); }
       },
-      // (A failed prop's words are no tooltip: they show also for a viewer who turned tooltips off.)
-      onmouseenter: () => { showTip(pic, t.tip, 'right', t.badgeKind === 'error' ? 'problem' : ''); peekNow(t); },
-      onmouseleave: () => { hideTip(pic); hidePeek(); },
+      onmouseenter: onTile,
+      onmouseleave: offTile,
       // Reached with the keyboard (not by a click, which says where the pointer is anyway).
       onfocus: () => { if (tileEl.matches(':focus-visible')) peekNow(t); },
       onblur: () => hidePeek(),
       // The name (with its pencil and its bin) over the picture: read first, like a card's title.
-    }, h('div', { class: 'tile-head' }, name, edit, more), pic, sizes, check);
+    }, h('div', { class: 'tile-head' }, name, edit, more), pic, sizes, choice);
     const t = {
-      id: prop.id, el: tileEl, pic, picture, holder, tag, badge, bar, barFill, name, more, check, sizes, sizesUnit, numberBox,
-      src: undefined, placeholder: '', views: 0, deck: [], deckKey: '', state: undefined, badgeKind: '', fraction: '', label: '', ticked: '',
-      tip: '', propName: '', renaming: false, selected: null, shown: null, tabStop: false,
-      numbers: [], sizesOffer: null, sized: '',
+      id: prop.id, el: tileEl, pic, picture, holder, tag, badge, bar, barFill, name, more, sizes, sizesUnit, numberBox,
+      choice, src: undefined, placeholder: '', views: 0, deck: [], deckKey: '', state: undefined, badgeKind: '', fraction: '',
+      label: '', tip: '', propName: '', renaming: false, selected: null, shown: null, tabStop: false,
+      numbers: [], sizesOffer: null, sized: '', choiceKey: '',
     };
     return t;
+  }
+
+  /**
+   * The view's buttons on the tile (view.tileChoice: {options: [{value, label, title}], value, title, chosen}), or none
+   * (null): one per option, the one of `value` on; a click on another goes to the view (handlers.choose). `chosen`: that
+   * pick has the stage work on the prop - its tile wears the accent's outline, so the chosen ones are told at a
+   * glance. Touched only when something changed.
+   */
+  function paintChoice(t, offer) {
+    const key = offer ? JSON.stringify([offer.options, offer.value, offer.title, !!offer.chosen, t.propName]) : '';
+    if (key === t.choiceKey) return;
+    t.choiceKey = key;
+    t.choice.hidden = !offer;
+    t.el.classList.toggle('chosen', !!offer?.chosen);
+    t.choice.replaceChildren(...(offer?.options || []).map((o) => {
+      const on = o.value === offer.value;
+      return h('button', {
+        type: 'button', class: `tile-choice-btn${on ? ' on' : ''}`, role: 'radio', 'aria-checked': String(on), title: o.title,
+        onclick: () => { if (!on) handlers.choose?.(t.id, o.value); },
+      }, o.label);
+    }));
+    if (!offer) return;
+    t.choice.title = offer.title;
+    t.choice.setAttribute('aria-label', `${offer.title}: ${t.propName}`);
   }
 
   /**
@@ -474,7 +508,6 @@ export function createPropList(handlers) {
         .then(() => t.el.remove());
     }
     const earned = [];
-    let checks = false;
     // One tab stop for the whole list (the prop in use, else the first): the arrow keys walk the props.
     const stop = ctx.selectedId || (shownId && ids.has(shownId) ? shownId : props[0]?.id);
     let prev = null;
@@ -526,25 +559,17 @@ export function createPropList(handlers) {
         if (peek?.t === t) hidePeek();
       }
       let st = null;
-      let box = null;     // {on, title}: the view's box beside this tile, if it has one
-      let offer = null;   // the view's number boxes on it, if it has them (paintSizes)
+      let offer = null;   // the view's number boxes on the tile, if it has them (paintSizes)
+      let options = null; // the view's buttons on it, if it has them (paintChoice)
       try {
         st = view.status(prop, ctx);
-        box = view.tileCheck?.(prop, ctx) || null;
         offer = view.tileSizes?.(prop, ctx) || null;
+        options = view.tileChoice?.(prop, ctx) || null;
       } catch (e) {
         console.error(e);
       }
       paintSizes(t, offer);
-      checks ||= !!box;
-      const ticked = box ? `${box.on}|${box.title}` : '';
-      if (ticked !== t.ticked) {
-        t.ticked = ticked;
-        t.check.hidden = !box;
-        t.check.setAttribute('aria-checked', String(!!box?.on));
-        t.check.title = box?.title || '';
-        t.check.setAttribute('aria-label', box ? `${box.title}: ${propName}` : '');
-      }
+      paintChoice(t, options);
       const had = t.badgeKind;
       const known = t.state !== undefined;   // a new tile's check is not news
       paintStatus(t, st, stage);
@@ -556,7 +581,6 @@ export function createPropList(handlers) {
       }
     }
     if (earned.length) popEarned(earned, ctx.moving);
-    el.classList.toggle('checks', checks);   // the list makes room for the boxes beside it (shell.css)
   }
 
   /**
@@ -578,6 +602,7 @@ export function createPropList(handlers) {
   }
 
   const tileOf = (id) => tiles.get(id)?.el || null;
+  let ringingUntil = 0;       // (Date.now()) while the tiles' ring of beckonTiles goes on
 
   return {
     el,
@@ -589,6 +614,28 @@ export function createPropList(handlers) {
     /** A ring around the tile, twice: what the prop is has just changed. */
     pulse(id) {
       ring(tileOf(id), 2);
+    },
+    /**
+     * "Look here": one ring out of what the stage sets on the tiles in view - Retopo's number boxes, 3D-Refine's and
+     * Omni-Texture's choice - the artist has just come to the stage that has them, and which props it works on is set
+     * there, on the tiles, not in the stage's panel (also when the pointer comes onto the stage's button that waits for
+     * them). A ring still going on is not doubled. -> how long the ring lasts from now (ms; 0: none rings).
+     */
+    beckonTiles() {
+      const now = Date.now();
+      if (now < ringingUntil) return ringingUntil - now;
+      const view = scroller.getBoundingClientRect();
+      let rang = false;
+      for (const t of tiles.values()) {
+        const set = [t.sizes, t.choice].find((el) => !el.hidden);
+        const box = set?.getBoundingClientRect();
+        if (box && box.bottom > view.top && box.top < view.bottom) {
+          ripple(set, { spread: 48, times: 1 });
+          rang = true;
+        }
+      }
+      if (rang) ringingUntil = now + RIPPLE_MS;
+      return rang ? RIPPLE_MS : 0;
     },
     /** Scrolls the list so the tile shows. */
     reveal(id, smooth = false) {

@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import stat
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 
 from .. import paths
@@ -56,7 +57,13 @@ SPARSE_PATTERNS: tuple[str, ...] = sparse_patterns_for()
 
 def left_out(path: str, system: str = HERE) -> bool:
     """Does a release's working tree (this system's, or `system`'s) leave this repo-relative path out."""
-    return any(path.startswith(entry) if entry.endswith("/") else path == entry for entry in leaves_out(system))
+    return any(f"{path}/".startswith(entry) if entry.endswith("/") else path == entry
+               for entry in leaves_out(system))
+
+
+def root_entries(entries: Iterable[str]) -> list[str]:
+    """The root's own entries among repo-relative ones: its files, and its folders (written with their "/")."""
+    return [entry.rstrip("/") for entry in entries if "/" not in entry.rstrip("/")]
 
 
 def hidden(path: Path) -> bool:
@@ -130,7 +137,7 @@ def tidy(git: str | None, root: Path | None = None) -> tuple[list[str], str]:
     try:
         if _git(git, root, "config", "--get", "--bool", "core.sparseCheckout").stdout.strip() != "true":
             return [], ""
-        candidates = [entry for entry in LEAVES_OUT if "/" not in entry and (root / entry).exists()]
+        candidates = [entry for entry in root_entries(LEAVES_OUT) if (root / entry).exists()]
         done = _git(git, root, "sparse-checkout", "set", "--no-cone", *SPARSE_PATTERNS)
     except (OSError, subprocess.SubprocessError) as e:
         return [], f"git could not be run: {e}"

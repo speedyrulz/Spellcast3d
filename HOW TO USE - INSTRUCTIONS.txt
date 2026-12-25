@@ -5,7 +5,7 @@ What:
 	pictures, then 3D models, clean low-poly meshes and baked textures.
 	
 	You need an NVIDIA graphics card with 8 GB of video memory (GTX 10xx or newer, driver 570+),
-	16 GB of RAM and about 92 GB of free disk space. Nothing else to install.
+	16 GB of RAM and about 103 GB of free disk space. Nothing else to install.
 
 	The first launch downloads the AI tools (about 55 GB), so it takes a while.
 	Later launches start within seconds.
@@ -46,7 +46,8 @@ Update:
 -------------------------------------------------------------------------------
 Save:
 
-	Your work is in the 'projects' folder. Models you save go to the 'exports' folder.
+	Your work is in the 'projects' folder. Models you save go to the 'exports' folder,
+	one folder per prop: L_ files are the low poly, H_ files the high poly.
 	To use Forge Neo instead of the built-in image generator, open spellcast3d-config.ini.
 
 -------------------------------------------------------------------------------

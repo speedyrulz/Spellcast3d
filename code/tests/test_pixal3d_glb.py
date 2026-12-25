@@ -24,6 +24,7 @@ import contextlib
 import copy
 import gc
 import importlib.util
+import io
 import subprocess
 import sys
 import threading
@@ -218,10 +219,16 @@ class FakeMeshBackend(CardObject):
     def num_faces(self) -> int:
         return int(self.f.shape[0])
 
-    def simplify_step(self, lambda_edge_length: float, lambda_skinny: float, thresh: float, timing: bool
-                      ) -> tuple[int, int]:
-        LOG.append(("mesh.simplify_step", lambda_edge_length, lambda_skinny, thresh, timing))
-        self.f = self.f[:max(1, self.num_faces() * 3 // 4)].clone()
+    def simplify_step(self, lambda_edge_length: float, lambda_skinny: float, thresh: float, timing: bool,
+                      locked: int = 0) -> tuple[int, int]:
+        """Three quarters of the faces stay, the first ones - and every face of three of the first `locked` vertices
+        (a cumesh from before the lock calls it without one)."""
+        LOG.append(("mesh.simplify_step", lambda_edge_length, lambda_skinny, thresh, timing)
+                   + ((locked,) if locked else ()))
+        stays = (self.f < locked).all(dim=1)
+        others = (~stays).nonzero()[:, 0]
+        stays[others[:max(0, max(1, self.num_faces() * 3 // 4) - int(stays.sum()))]] = True
+        self.f = self.f[stays].clone()
         return self.num_vertices(), self.num_faces()
 
     def remove_duplicate_faces(self) -> None:
@@ -569,10 +576,10 @@ def streak(answer: str | None = None) -> Any:
 
 def make_steps(staged_types: Any, out: Path, *, px: Px | None = None, inline: bool = False, multi: bool = False,
                views: int = 1, blocked: bool = False, answer: str | None = None, ss_retries: int = 0,
-               work_folder: Path | None = None) -> Any:
+               work_folder: Path | None = None, remesh: bool = True) -> Any:
     return glbmod.finish_steps(px or Px(), decoded(), LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), multi,
                                ss_retries, blocked, ROTATION, streak(answer), views=views, inline=inline,
-                               types=staged_types, work_folder=work_folder)
+                               types=staged_types, work_folder=work_folder, remesh=remesh)
 
 
 @contextlib.contextmanager
@@ -961,7 +968,7 @@ def test_a_gpu_step_run_again_gives_the_same_state(fakes: Fakes, staged_types: A
         assert len(LOG) > log                       # it did run again
 
 
-def to_glb_reference(folder: Path) -> types.SimpleNamespace:
+def to_glb_reference(folder: Path, remesh: bool = True) -> types.SimpleNamespace:
     """o_voxel's to_glb with the launcher's arguments, then turned, checked and saved as decoded_to_glb and
     save_glb do (a multi-view prop from 3 views, 2 redraws, a streak found): the file, the calls into the native
     code, the bar (through app.py's tqdm interceptor) and save_glb's answer with the resolution."""
@@ -992,7 +999,7 @@ def to_glb_reference(folder: Path) -> types.SimpleNamespace:
             vertices=mesh.vertices, faces=mesh.faces, attr_volume=mesh.attrs, coords=mesh.coords, attr_layout=LAYOUT,
             grid_size=torch.tensor([RESOLUTION] * 3, dtype=torch.int32, device="cuda"),
             aabb=[[-0.5, -0.5, -0.5], [0.5, 0.5, 0.5]], decimation_target=DECIMATION, texture_size=TEXTURE,
-            remesh=True, remesh_band=1, remesh_project=0, use_tqdm=True)
+            remesh=remesh, remesh_band=1, remesh_project=0, use_tqdm=True)
         del mesh
     glb.apply_transform(np.array(ROTATION, dtype=np.float64))
     warning = check(glb) or None
@@ -1006,13 +1013,14 @@ def to_glb_reference(folder: Path) -> types.SimpleNamespace:
                                          "resolution": RESOLUTION})
 
 
-def steps_run(staged_types: Any, folder: Path) -> types.SimpleNamespace:
+def steps_run(staged_types: Any, folder: Path, remesh: bool = True) -> types.SimpleNamespace:
     """The same prop through run_all of the five steps."""
     LOG.clear()
     out = folder / "steps" / "mesh" / "mesh.glb"
     out.parent.parent.mkdir(parents=True)
     px = Px()
-    steps = make_steps(staged_types, out, px=px, inline=True, multi=True, views=3, answer="streaked", ss_retries=2)
+    steps = make_steps(staged_types, out, px=px, inline=True, multi=True, views=3, answer="streaked", ss_retries=2,
+                       remesh=remesh)
     with CardMode():
         result = glbmod.run_all(steps)
     log = list(LOG)
@@ -1085,6 +1093,371 @@ def test_the_steps_make_to_glbs_file_byte_for_byte(fakes: Fakes, staged_types: A
     assert len(got.seen) == len(reference.seen) == 1 and np.array_equal(got.seen[0], reference.seen[0])
 
 
+@needs_sources
+def test_a_mesh_without_the_remesh_goes_through_to_glbs_branch_without_it(fakes: Fakes, staged_types: Any,
+                                                                         tmp_path: Path, to_glbs_webp: None) -> None:
+    """remesh=False (a mesh Hi3D made) against to_glb(remesh=False): the same calls into the native code in the same
+    order (the vertex normals read before xatlas, as with the remesh; the tree built again for the bake; skinny
+    triangles weighed 1 in the simplification), the same mesh, UVs and texture in the file, the same bar
+    and answer. The one difference in the file: its material stays one-sided (to_glb makes it two-sided without the
+    remesh; the launcher's faces are wound alike either way)."""
+    import trimesh
+
+    reference = to_glb_reference(tmp_path, remesh=False)
+    got = steps_run(staged_types, tmp_path, remesh=False)
+
+    assert got.result == reference.result and got.state == {}
+    normals = [("mesh.compute_vertex_normals",), ("mesh.read_vertex_normals",)]
+    at = reference.log.index(normals[0])
+    moved = reference.log[:at] + reference.log[at + 2:]
+    after_charts = moved.index(("mesh.read_atlas_charts",)) + 1
+    moved[after_charts:after_charts] = normals
+
+    def without_trees(log: list) -> list:
+        return [entry for entry in log if entry[0] != "cuBVH"]
+
+    steps = [entry for entry in moved if entry[0] == "mesh.simplify_step"]
+    assert steps and all(entry[2] == 1e-3 for entry in steps)          # cumesh's own weight in to_glb
+    # ours weighs a skinny triangle as much as the collapse's error: with cumesh's 1e-3 the slivers along a detailed
+    # surface's creases each became a UV chart
+    ours = [entry for entry in got.log if entry[0] == "mesh.simplify_step"]
+    assert len(ours) == len(steps) and all(entry[2] == 1.0 for entry in ours), ours
+    moved = [(*entry[:2], 1.0, *entry[3:]) if entry[0] == "mesh.simplify_step" else entry for entry in moved]
+    assert without_trees(got.log) == without_trees(moved)
+    # to_glb keeps its tree for the bake; the steps, with no room on the card meanwhile, build it again there
+    assert [entry[0] for entry in moved].count("cuBVH") == 1 and [entry[0] for entry in got.log].count("cuBVH") == 2
+    assert not [entry for entry in got.log if entry[0] in ("remesh", "mesh.fill_holes")]
+    assert got.bar == reference.bar
+    ours, theirs = (trimesh.load(io.BytesIO(file), file_type="glb", force="mesh", process=False)
+                    for file in (got.file, reference.file))
+    assert np.array_equal(ours.vertices, theirs.vertices) and np.array_equal(ours.faces, theirs.faces)
+    assert np.array_equal(ours.visual.uv, theirs.visual.uv)
+    assert np.array_equal(np.asarray(ours.visual.material.baseColorTexture),
+                          np.asarray(theirs.visual.material.baseColorTexture))
+    assert not ours.visual.material.doubleSided and theirs.visual.material.doubleSided
+
+
+@needs_sources
+def test_a_refined_mesh_comes_out_of_the_cube_at_its_own_size_once_its_texture_is_baked(
+        fakes: Fakes, staged_types: Any, tmp_path: Path) -> None:
+    """A refiner's mesh the engine fitted into the cube (DecodedMesh.cube_scale under 1: it reached past it) goes
+    through the same steps as at scale 1 - the same faces, UVs and texture, baked where the texture volume lies, in
+    the cube - and its file's positions are divided by the scale about the cube's centre: the size and place the
+    refiner made it at. Without its texture alike. At scale 1 the file is byte for byte that of a mesh without the
+    field (Pixal3D's own props, the reference pipeline's)."""
+    import trimesh
+
+    scale = 0.8
+
+    def made(name: str, cube_scale: float | None, textured: bool = True) -> tuple[bytes, Any]:
+        out = tmp_path / name / "mesh" / "mesh.glb"
+        out.parent.parent.mkdir()
+        mesh = decoded()
+        if cube_scale is not None:
+            mesh.cube_scale = cube_scale
+        if not textured:
+            mesh.coords = mesh.attrs = None
+        steps = glbmod.finish_steps(Px(), mesh, LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), False, 0, False,
+                                    ROTATION, streak(None), types=staged_types, remesh=False)
+        with CardMode():
+            glbmod.run_all(steps)
+        return out.read_bytes(), trimesh.load(str(out), force="mesh", process=False)
+
+    for textured in (True, False):
+        kind = "textured" if textured else "plain"
+        plain_file, plain = made(f"{kind}-without", None, textured)
+        assert made(f"{kind}-at-one", 1.0, textured)[0] == plain_file
+        _, fitted = made(f"{kind}-fitted", scale, textured)
+        assert np.allclose(np.asarray(fitted.vertices), np.asarray(plain.vertices) / scale, rtol=0, atol=1e-6), kind
+        assert np.array_equal(np.asarray(fitted.faces), np.asarray(plain.faces)), kind
+        assert np.array_equal(np.asarray(fitted.visual.uv), np.asarray(plain.visual.uv)), kind
+        assert np.allclose(np.asarray(fitted.vertex_normals), np.asarray(plain.vertex_normals), atol=1e-6), kind
+        assert np.array_equal(np.asarray(fitted.visual.material.baseColorTexture),
+                              np.asarray(plain.visual.material.baseColorTexture)), kind
+
+
+def test_a_refiners_mesh_is_written_as_the_models_detail_surface_beside_the_same_glb(
+        fakes: Fakes, staged_types: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """detail_path: the refiner's decoded mesh (the engine's detail surface) is written there (detailfile.py), every
+    triangle of it, in the GLB's frame - turned as the GLB's points are, the engine's fit into the cube taken out -
+    and the result says its faces; the GLB is byte for byte the one made without it. A detail that cannot be written
+    (a full disk) leaves the same GLB and no detail_faces: the model is kept without one."""
+    import detailfile
+
+    scale = 0.8
+
+    def made(name: str, detail: bool) -> tuple[bytes, dict, Any]:
+        out = tmp_path / name / "mesh" / "mesh.glb"
+        out.parent.parent.mkdir()
+        mesh = decoded()
+        mesh.cube_scale = scale
+        steps = glbmod.finish_steps(Px(), mesh, LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), False, 0, False,
+                                    ROTATION, streak(None), types=staged_types, remesh=False,
+                                    detail_path=str(out.parent / "mesh.detail.npz") if detail else None)
+        with CardMode():
+            result = glbmod.run_all(steps)
+        return out.read_bytes(), result, mesh
+
+    plain_file, plain_result, _ = made("without", False)
+    with_file, result, mesh = made("with", True)
+    assert with_file == plain_file and "detail_faces" not in plain_result
+    assert result == {**plain_result, "detail_faces": int(mesh.faces.shape[0])}
+    points, faces = detailfile.read(tmp_path / "with" / "mesh" / "mesh.detail.npz")
+    assert len(faces) == mesh.faces.shape[0] and len(points) == len(np.unique(mesh.faces.numpy()))
+    v = mesh.vertices.numpy().astype(np.float64)
+    turned = np.stack((v[:, 0], v[:, 2], -v[:, 1]), 1) / scale @ np.asarray(ROTATION, np.float64)[:3, :3].T
+    span = float((turned.max(0) - turned.min(0)).max())
+    gap = np.abs(np.sort(points.astype(np.float64), axis=0) - np.sort(turned[np.unique(mesh.faces.numpy())], axis=0))
+    assert gap.max() <= span / detailfile.STEPS + 1e-6
+    # every triangle wound as the engine handed it over (the GLB's turn is a rotation: refine.facing_out holds)
+    def volume(p: Any, f: Any) -> float:
+        p = np.asarray(p, dtype=np.float64)
+        return float(np.einsum("ij,ij->i", p[f[:, 0]], np.cross(p[f[:, 1]], p[f[:, 2]])).sum() / 6)
+
+    assert volume(points, faces) == pytest.approx(volume(turned, mesh.faces.numpy()), rel=1e-3, abs=1e-9)
+    # the disk is full
+    def full(*args: Any, **kwargs: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(detailfile, "write", full)
+    failed_file, failed_result, _ = made("full", True)
+    assert failed_file == plain_file and failed_result == {**plain_result, "warning": glbmod.DETAIL_MISSING}
+    assert not (tmp_path / "full" / "mesh" / "mesh.detail.npz").exists()
+
+
+def test_a_pixal3d_model_keeps_no_detail_surface(fakes: Fakes, staged_types: Any, tmp_path: Path) -> None:
+    """A Pixal3D prop (remeshed) keeps no detail surface, whatever the request names: none is written, the result and
+    the GLB are those of a request that names none, and the artist is told nothing (its GLB is its shape)."""
+    def made(name: str, detail: bool) -> tuple[bytes, dict]:
+        out = tmp_path / name / "mesh" / "mesh.glb"
+        out.parent.parent.mkdir()
+        steps = glbmod.finish_steps(Px(), decoded(), LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), False, 0,
+                                    False, ROTATION, streak(None), types=staged_types,
+                                    detail_path=str(out.parent / "mesh.detail.npz") if detail else None)
+        with CardMode():
+            result = glbmod.run_all(steps)
+        return out.read_bytes(), result
+
+    assert made("asked", True) == made("not-asked", False)
+    assert not (tmp_path / "asked" / "mesh" / "mesh.detail.npz").exists()
+
+
+# ---- a refinement's kept side ------------------------------------------------------------------------------------------
+
+def given_half(mesh: Any, scale: float = 1.0) -> tuple[Any, Any, Any]:
+    """The model a refinement of decoded() was given, where it kept its lower half (its faces below the equator): that
+    half's points, faces and normals in the engine's frame (the mesh's, out of the cube), each normal tilted so that
+    none is the one computed from the faces; one point doubled, as a UV seam doubles it; and a face the mesh lacks."""
+    v, f = mesh.vertices.numpy().astype(np.float64), mesh.faces.numpy()
+    low = f[(v[f][:, :, 2] <= 1e-6).all(1)]
+    used, local = np.unique(low, return_inverse=True)
+    points = (v[used] / scale).astype(np.float32)
+    normals = points / np.linalg.norm(points, axis=1, keepdims=True) + np.array([0.3, 0.0, 0.0], np.float32)
+    normals = (normals / np.linalg.norm(normals, axis=1, keepdims=True)).astype(np.float32)
+    faces = local.reshape(-1, 3)
+    points, normals = np.concatenate((points, points[:1])), np.concatenate((normals, normals[:1]))
+    faces = np.where(faces == 0, np.where(np.arange(len(faces))[:, None] % 2 == 0, 0, len(points) - 1), faces)
+    return points, np.concatenate((faces, [[1, 3, 5]])), normals
+
+
+def test_the_given_models_own_triangles_are_found_in_a_refined_mesh() -> None:
+    """own_triangles: a triangle of the mesh is the given model's own when its corners lie within a step of the
+    detail file's grid of three vertices that are a triangle of the model - whichever of a seam's doubled vertices the
+    model's triangle names -; the corners' places are the model's exactly, with its normals. None where the mesh has
+    none of its triangles."""
+    import detailfile
+
+    mesh = decoded()
+    points, faces, normals = given_half(mesh)
+    v, f = mesh.vertices.numpy(), mesh.faces.numpy()
+    low = (v[f][:, :, 2] <= 1e-6).all(1)
+    step = float((v.max(0) - v.min(0)).max()) / detailfile.STEPS
+    moved = mesh.vertices + 0.45 * step                     # (a detail file's rounding: under a step)
+    kept = glbmod.own_triangles(moved, mesh.faces, (points, faces, normals))
+    assert len(kept.triangles) == int(low.sum()) and 0 < len(kept.triangles) < len(f)
+    at_low = kept.at.numpy()[f[low]]
+    assert {tuple(sorted(row)) for row in at_low.tolist()} == {tuple(row) for row in kept.triangles.tolist()}
+    corners = np.unique(f[low])
+    at = kept.at.numpy()
+    assert np.array_equal(np.nonzero(at >= 0)[0], corners)
+    assert np.array_equal(kept.places.numpy()[at[corners]], v[corners])         # the model's places, not the moved ones
+    assert kept.places.dtype == torch.float32 and len(kept.places) == len(corners) == len(points) - 1
+    assert np.allclose(kept.normals.numpy()[at[corners]], normals[:len(corners)], atol=1e-6)
+    # further than a step from the model: none of it is the model's
+    assert glbmod.own_triangles(mesh.vertices + 3 * step, mesh.faces, (points, faces, normals)) is None
+    # three of the model's vertices that are no triangle of it are no own triangle
+    apart = torch.tensor([[int(c) for c in corners[[1, 3, 5]]]], dtype=torch.int32)
+    assert glbmod.own_triangles(mesh.vertices, apart, (points, faces[:-1], normals)) is None
+    assert len(glbmod.own_triangles(mesh.vertices, apart, (points, faces, normals)).triangles) == 1
+
+
+def test_the_models_normals_go_only_where_every_face_about_a_vertex_is_its_own() -> None:
+    """own_normals: a vertex takes the given model's normal when every face about it is one of the model's own
+    triangles; one with another face about it - a face of the refined side at the seam, or one the simplification
+    left between three of the model's vertices that is no triangle of it (across a crevice: the model's normals on
+    its banks would light it as a bright tooth) - keeps the computed normal."""
+    places = torch.tensor([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [2, 0, 0]], dtype=torch.float32)
+    theirs = torch.tensor([[0.6, 0.0, 0.8]] * 5, dtype=torch.float32)
+    kept = glbmod.Kept(places=places, normals=theirs, at=torch.arange(5),
+                       triangles=torch.tensor([[0, 1, 2], [1, 2, 3]]))
+    with CardMode():
+        vertices = torch.cat((places, torch.tensor([[2.0, 1.0, 0.5]]))).cuda()      # (the last: none of the model's)
+        faces = torch.tensor([[0, 1, 2], [3, 2, 1], [1, 4, 3], [4, 5, 3]], dtype=torch.int32).cuda()
+        computed = torch.tensor([[0.0, 0.0, 1.0]] * 6).cuda()
+        got = glbmod.own_normals(computed, vertices, faces, kept).cpu()
+    assert torch.equal(got[[0, 2]], theirs[[0, 2]])         # every face about them is the model's own
+    assert torch.equal(got[[1, 3, 4, 5]], computed.cpu()[[1, 3, 4, 5]])
+
+
+class _Simplify:
+    """cumesh.CuMesh.simplify stand-ins over the stand-in native part, whatever cumesh is installed."""
+
+    @staticmethod
+    def locking(self: Any, target_num_faces: int, verbose: bool = False, options: dict = {},
+                locked_vertices: int = 0) -> None:
+        LOG.append(("mesh.simplify", target_num_faces, options.get("lambda_skinny"), locked_vertices))
+        faces = self.num_faces + 1
+        while target_num_faces < self.num_faces < faces:
+            faces = self.num_faces
+            self.cu_mesh.simplify_step(1e-2, options.get("lambda_skinny", 1e-3), 1e-8, False, locked_vertices)
+
+    @staticmethod
+    def moving(self: Any, target_num_faces: int, verbose: bool = False, options: dict = {},
+               locked_vertices: int = 0) -> None:
+        _Simplify.locking(self, target_num_faces, verbose, options, locked_vertices)
+        if locked_vertices:
+            self.cu_mesh.v[0] += 1e-3
+
+    @staticmethod
+    def without_lock(self: Any, target_num_faces: int, verbose: bool = False, options: dict = {}) -> None:
+        _Simplify.locking(self, target_num_faces, verbose, options)
+
+
+def refined(staged_types: Any, folder: Path, given: Any = None, scale: float = 0.8) -> tuple[bytes, dict, Any]:
+    """(the GLB, the result, the mesh) of a refiner's mesh in the cube at `scale`, finished with `given`."""
+    out = folder / "mesh" / "mesh.glb"
+    out.parent.parent.mkdir()
+    mesh = decoded()
+    mesh.cube_scale = scale
+    steps = glbmod.finish_steps(Px(), mesh, LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), False, 0, False,
+                                ROTATION, streak(None), types=staged_types, remesh=False, given=given)
+    for kind, fn in steps.steps:
+        run_step(kind, fn, steps.state)
+    result = steps.result(steps.state)
+    return out.read_bytes(), result, mesh
+
+
+def in_the_file(points: Any) -> Any:
+    """Points (or directions) of the engine's frame as the GLB holds them."""
+    p = np.asarray(points, dtype=np.float64)
+    return np.stack((p[:, 0], p[:, 2], -p[:, 1]), 1) @ np.asarray(ROTATION, np.float64)[:3, :3].T
+
+
+@needs_sources
+def test_a_refinements_kept_side_stays_the_given_models_own_triangles_with_its_normals(
+        fakes: Fakes, staged_types: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A refinement that kept the given model's surface: the model's own triangles among the mesh's are left out of
+    the simplification - their vertices put first and locked, the rest simplified to what the prop's faces leave -
+    and are in the file at the model's places with the model's normals wherever every face about a vertex is the
+    model's; the artist is told nothing. The model is read on the CPU, when the steps come to it."""
+    import trimesh
+
+    monkeypatch.setattr(fakes.cumesh.CuMesh, "simplify", _Simplify.locking)
+    monkeypatch.setattr(glbmod, "_locks_vertices", None)
+    scale = 0.8
+    points, faces, normals = given_half(decoded(), scale)
+    read: list[bool] = []
+
+    def given() -> tuple[Any, Any, Any]:
+        read.append(CPU_ONLY[0])
+        return points, faces, normals
+
+    plain_file, plain_result, _ = refined(staged_types, tmp_path / "plain")
+    LOG.clear()
+    file, result, mesh = refined(staged_types, tmp_path / "kept", given)
+    assert read == [True] and result == plain_result and file != plain_file
+    own = len(faces) - 1                                    # (its last face is none of the mesh's)
+    corners = len(points) - 1                               # (one is doubled)
+    # the prop's faces measure the rest alone, by its share of the mesh's surface
+    v, f = mesh.vertices.numpy().astype(np.float64), mesh.faces.numpy()
+    areas = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+    rest = round(DECIMATION * float(areas[~(v[f][:, :, 2] <= 1e-6).all(1)].sum() / areas.sum()))
+    assert 0 < rest < DECIMATION and own + rest > DECIMATION
+    assert [entry for entry in LOG if entry[0] == "mesh.simplify"] == [
+        ("mesh.simplify", own + 3 * rest, 1.0, corners), ("mesh.simplify", own + rest, 1.0, corners)]
+    made = trimesh.load(io.BytesIO(file), file_type="glb", process=False).geometry
+    (made,) = made.values()
+    there = np.asarray(made.vertices, dtype=np.float64)
+    theirs = in_the_file(points)
+    gaps = np.abs(there[:, None] - theirs[None, :-1]).max(2)            # (the file's vertices x the model's)
+    which = np.where(gaps.min(1) < 1e-6, gaps.argmin(1), -1)
+    in_file = {tuple(sorted(face)) for face in which[np.asarray(made.faces)] if min(face) >= 0}
+    model = np.where(faces[:-1] == len(points) - 1, 0, faces[:-1])       # (the doubled point is the first)
+    assert {tuple(sorted(face)) for face in model} <= in_file
+    assert own <= len(made.faces) <= own + rest
+    # the model's normals where every face about a vertex is the model's: the pole and the ring next to it
+    inner = np.nonzero(points[:-1, 2] * scale < -0.3)[0]
+    got = np.asarray(made.vertex_normals, dtype=np.float64)
+    wanted = in_the_file(normals)
+    assert len(inner) == 9 and all((which == index).any() for index in range(corners))
+    for index in inner:
+        assert np.allclose(got[which == index], wanted[index], atol=1e-5), index
+    # ... and the computed ones on the seam, at a vertex with a refined face about it
+    file_faces = np.asarray(made.faces)
+    mixed = {int(index) for face in which[file_faces] if min(face) < 0 for index in face if index >= 0}
+    assert mixed and mixed <= set(np.nonzero(points[:-1, 2] * scale > -0.2)[0].tolist())
+    for index in mixed:
+        assert not np.allclose(got[which == index], wanted[index], atol=1e-2), index
+
+
+@needs_sources
+@pytest.mark.parametrize("why", ["no lock", "lock broken", "unreadable"])
+def test_a_kept_side_that_cannot_be_left_out_is_simplified_with_the_rest_and_the_artist_is_told(
+        fakes: Fakes, staged_types: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, why: str) -> None:
+    """A cumesh whose simplify cannot lock vertices, one that moved a vertex it was to lock, or a given model that
+    cannot be read: the mesh is simplified whole - the file a refinement without a given model gets, byte for byte -
+    and the artist is told that the kept side was simplified with the rest."""
+    simplify = {"no lock": _Simplify.without_lock, "lock broken": _Simplify.moving}.get(why, _Simplify.locking)
+    monkeypatch.setattr(fakes.cumesh.CuMesh, "simplify", simplify)
+    monkeypatch.setattr(glbmod, "_locks_vertices", None)
+    scale = 0.8
+
+    def given() -> tuple[Any, Any, Any]:
+        if why == "unreadable":
+            raise OSError("no such file")
+        return given_half(decoded(), scale)
+
+    plain_file, plain_result, _ = refined(staged_types, tmp_path / "plain")
+    file, result, _ = refined(staged_types, tmp_path / "kept", given)
+    assert plain_result["warning"] is None
+    assert file == plain_file and result == {**plain_result, "warning": glbmod.UNHELD_WARNING}
+
+
+@needs_sources
+def test_a_refined_mesh_with_none_of_the_given_models_triangles_is_simplified_as_any(
+        fakes: Fakes, staged_types: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A given model none of whose triangles is in the mesh (a refinement that redrew them all), and a Pixal3D prop
+    (remeshed) whatever it is given: the same file and result as without one, and nothing said."""
+    monkeypatch.setattr(fakes.cumesh.CuMesh, "simplify", _Simplify.locking)
+    monkeypatch.setattr(glbmod, "_locks_vertices", None)
+    points, faces, normals = given_half(decoded(), 0.8)
+    plain_file, plain_result, _ = refined(staged_types, tmp_path / "plain")
+    file, result, _ = refined(staged_types, tmp_path / "elsewhere", lambda: (points + 0.01, faces, normals))
+    assert (file, result) == (plain_file, plain_result)
+
+    def remeshed(name: str, given: Any) -> tuple[bytes, dict]:
+        out = tmp_path / name / "mesh" / "mesh.glb"
+        out.parent.parent.mkdir()
+        steps = glbmod.finish_steps(Px(), decoded(), LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(out), False, 0,
+                                    False, ROTATION, streak(None), types=staged_types, given=given)
+        assert "given" not in steps.state
+        with CardMode():
+            result = glbmod.run_all(steps)
+        return out.read_bytes(), result
+
+    assert remeshed("given", lambda: 1 / 0) == remeshed("none", None)
+
+
 class _HoleMesh:
     """cumesh.CuMesh where it matters to fill_after_remesh: a square of two faces with a hole beside it, which
     fill_holes closes with a fan around a new vertex put anywhere (as cumesh leaves it), wound against the square."""
@@ -1153,17 +1526,17 @@ def _atlas_with_a_crumb() -> tuple[Any, Any, Any, Any]:
 
 def test_the_unwrap_joins_small_islands_and_packs_the_atlas_again(fakes: Fakes,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    """join_islands: the sliver laid onto the grid's island (uv_islands), and the atlas packed again by xatlas from
+    """finished_atlas: the sliver laid onto the grid's island (uv_islands), and the atlas packed again by xatlas from
     those UVs; the same triangles, in the unwrap's dtypes. Off (PIXAL3D_JOIN_ISLANDS), xatlas's atlas as it was."""
     import uv_islands
 
     positions, vmap, faces, uvs = _atlas_with_a_crumb()
     assert int(uv_islands.chart_labels(faces.numpy(), len(vmap)).max()) + 1 == 2
-    same = glbmod.join_islands(fakes.cumesh, positions, vmap, faces, uvs)                  # off (the fixture's)
+    same = glbmod.finished_atlas(fakes.cumesh, positions, vmap, faces, uvs)                  # off (the fixture's)
     assert all(got is given for got, given in zip(same, (vmap, faces, uvs))) and LOG == []
 
     monkeypatch.setenv("PIXAL3D_JOIN_ISLANDS", "on")
-    got_vmap, got_faces, got_uvs = glbmod.join_islands(fakes.cumesh, positions, vmap, faces, uvs)
+    got_vmap, got_faces, got_uvs = glbmod.finished_atlas(fakes.cumesh, positions, vmap, faces, uvs)
     assert LOG[-2:] == [("xatlas.compute_charts", (("use_input_mesh_uvs", True),)), ("xatlas.pack_charts", ())]
     assert (got_vmap.dtype, got_faces.dtype, got_uvs.dtype) == (torch.int32, torch.int32, torch.float32)
     assert torch.equal(got_vmap[got_faces.long()], vmap[faces.long()])
@@ -1179,7 +1552,7 @@ def test_the_unwrap_joins_small_islands_and_packs_the_atlas_again(fakes: Fakes,
                             faces[5:]])
     more_uvs = torch.cat([uvs, torch.tensor([[8.0, 8.0], [9.0, 8.0], [8.0, 9.0]])])
     LOG.clear()
-    got_vmap, got_faces, got_uvs = glbmod.join_islands(fakes.cumesh, more_positions, more_vmap, more_faces, more_uvs)
+    got_vmap, got_faces, got_uvs = glbmod.finished_atlas(fakes.cumesh, more_positions, more_vmap, more_faces, more_uvs)
     added = [entry for entry in LOG if entry[0] == "xatlas.add_mesh"]
     assert [entry[2] for entry in added] == [(len(faces), 3), (1, 3)]         # the grid with its sliver; the far one
     assert (got_vmap.dtype, got_faces.dtype, got_uvs.dtype) == (torch.int32, torch.int32, torch.float32)
@@ -1192,8 +1565,49 @@ def test_the_unwrap_joins_small_islands_and_packs_the_atlas_again(fakes: Fakes,
             raise RuntimeError("xatlas: no room")
 
     monkeypatch.setattr(fakes.cumesh, "Atlas", Refuses)     # the join never costs the mesh: xatlas's atlas stays
-    kept = glbmod.join_islands(fakes.cumesh, positions, vmap, faces, uvs)
+    kept = glbmod.finished_atlas(fakes.cumesh, positions, vmap, faces, uvs)
     assert all(got is given for got, given in zip(kept, (vmap, faces, uvs)))
+
+
+def test_a_mesh_finer_than_an_ordinary_model_is_charted_as_a_copy_and_takes_its_atlas(
+        fakes: Fakes, staged_types: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Above COPY_ABOVE faces the geometry step charts a copy of the mesh reduced to CHART_FACES (the GPU clustering
+    runs on the copy alone) and asks the copy's BVH for the triangles nearest to the mesh's vertices and face
+    centres; the unwrap carries the copy's atlas over to the mesh (uv_carry) and packs it from those UVs. The model
+    keeps every face of the mesh, each on the atlas; the copy's tensors go with the unwrap's other inputs."""
+    monkeypatch.setattr(glbmod, "COPY_ABOVE", 20)                       # the fake mesh has 36 faces
+    monkeypatch.setattr(glbmod, "CHART_FACES", 12)
+    (tmp_path / "prop").mkdir()
+    steps = make_steps(staged_types, tmp_path / "prop" / "mesh" / "mesh.glb", remesh=False)
+    state = steps.state
+    for kind, fn in steps.steps[:2]:
+        run_step(kind, fn, state)
+    assert set(glbmod.CARRIED) <= set(state) and not card_things(state)
+    copy_faces = len(state["charted_faces"])
+    assert copy_faces <= 12 and len(state["unwrap_faces"]) > 20
+    assert int(state["chart_face_offset"][-1]) == copy_faces                # the charts are the copy's
+    assert len(state["near_vertex"]) == len(state["unwrap_vertices"])
+    assert len(state["near_face"]) == len(state["unwrap_faces"])
+    assert int(state["near_face"].max()) < copy_faces and int(state["near_vertex"].max()) < copy_faces
+    assert [entry[0] for entry in LOG].count("mesh.compute_charts") == 1
+    queries = [entry for entry in LOG if entry[0] == "cuBVH.unsigned_distance"]
+    assert [q[1][0] for q in queries[-2:]] == [len(state["unwrap_vertices"]), len(state["unwrap_faces"])]
+    mesh_faces = state["unwrap_faces"].clone()
+
+    LOG.clear()
+    run_step(*steps.steps[2], state)
+    added = [entry for entry in LOG if entry[0] == "xatlas.compute_charts"]
+    assert added[-1] == ("xatlas.compute_charts", (("use_input_mesh_uvs", True),))
+    out_faces, out_vertices = state["out_faces"].long(), state["out_vertices"]
+    assert len(out_faces) == len(mesh_faces)
+    # each face of the model is a face of the mesh, at the mesh's own vertices
+    corners = out_vertices[out_faces]
+    assert torch.equal(corners, state["unwrap_vertices"][mesh_faces.long()])
+    assert state["out_uvs"].shape == (len(out_vertices), 2) and bool(torch.isfinite(state["out_uvs"]).all())
+    for kind, fn in steps.steps[3:]:
+        run_step(kind, fn, state)
+    assert not set(glbmod.CARRIED) & set(state)
+    assert (tmp_path / "prop" / "mesh" / "mesh.glb").is_file()
 
 
 @needs_sources

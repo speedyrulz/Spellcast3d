@@ -29,6 +29,10 @@ run-browser\run-spellcast3d.bat
 - `spellcast3d-config.ini` is git-ignored: the installer makes it from
   `code/spellcast/config-template.ini`, and a release build puts it into the zip.
 - The submodules are shallow. To work on a tool's history: `git -C code/<tool> fetch --unshallow`.
+- `git submodule update` alone first clones each fork's default branch, which can hold much the app never
+  reads (Direct3D-V3's: ~500 MB of demo files). Run `python code\install.py --clone-new-submodules` (Python
+  3.11) before it, as `tools\update.bat`, the installer and `prepare_release.py build` do: each submodule
+  not cloned yet is then cloned from the branch `.gitmodules` names for it (else its pinned commit) only.
 - **TriFlow must stay byte-identical to its commits** (its licence, ADPNCL 1.0, section 3.4, asks that
   every change is documented and sent to the Contributor). That is why it is checked out with
   `core.autocrlf=false`, level by level, as above. Change it only in its own repository, in a commit, with
@@ -92,6 +96,12 @@ code\venvs\hub\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/te
 ```
 
 The image server's tests run with its own environment (`code\venvs\qwen`), the baker's with Instant Meshes'.
+Tests of the 3D generator's launcher that need its packages (numpy, torch, trimesh) skip in the hub's environment;
+`code/tests/in_tool_venv.py` runs pytest with a tool's interpreter:
+
+```bat
+code\venvs\pixal3d\Scripts\python.exe code/tests/in_tool_venv.py -q code/tests/test_refine_hub.py code/tests/test_pixal3d_launcher.py
+```
 
 GitHub Actions runs the page's tests and all of `code/tests` on Windows and Linux at every pull request and every
 push to `main`, plus lint: ruff's pyflakes rules on the Python that ships, and ESLint's recommended rules on

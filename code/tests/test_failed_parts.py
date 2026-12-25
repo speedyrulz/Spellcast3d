@@ -51,7 +51,7 @@ def _retopo_job(tmp_path: Path, adapter: Any, sizes: list[float], answer: Callab
             if unwrap is not None:
                 queue._unwrap = unwrap
             process = types.SimpleNamespace(base_url="http://127.0.0.1:1", alive=lambda: True, state="ready",
-                                            tool_id=adapter.tool_id)
+                                            tool_id=adapter.tool_id, proc=None, fault=None, faulted=asyncio.Event())
             await queue._run_prop(job, adapter, process, prop_id)
 
     asyncio.run(run())
@@ -100,6 +100,32 @@ def test_a_mesh_instant_meshes_finished_after_a_cancel_counts_as_made(tmp_path: 
 
     job, variants = _retopo_job(tmp_path, ImeshAdapter(), [2], solve)
     assert len(variants) == 1 and list(job.ended.values()) == ["done"] and job.cut_short == 0
+
+
+def test_a_deleted_prop_whose_tool_cannot_come_back_is_cancelled_not_failed(tmp_path: Path) -> None:
+    """The tool is gone and does not start again: of the props still to make, the one the artist deleted meanwhile is
+    cancelled (nothing is left to show an error on), the other says why it was not made."""
+    store = projects.ProjectStore(tmp_path / "projects")
+    project = store.create_project("P")["id"]
+    kept, deleted = (store.add_prop(project, name)["id"] for name in ("Barrel", "Crate"))
+    store.delete_prop(project, deleted)
+    adapter = ImeshAdapter()
+    job = jobs.Job("j1", "retopo", adapter.tool_id, project, [deleted, kept], {}, status=jobs.RUNNING)
+
+    async def no_tool(*_args: Any) -> None:
+        return None
+
+    async def run() -> None:
+        async with httpx.AsyncClient() as client:
+            queue = jobs.JobQueue(types.SimpleNamespace(stop=no_tool), store, types.SimpleNamespace(get=lambda: {}),
+                                  {adapter.tool_id: adapter}, client)
+            queue._restart_tool = no_tool
+            process = types.SimpleNamespace(alive=lambda: False, state="error", tool_id=adapter.tool_id, proc=None,
+                                            fault=None, faulted=asyncio.Event())
+            await queue._run_props(job, adapter, process)
+
+    asyncio.run(run())
+    assert job.ended == {deleted: "cancelled", kept: "failed"} and list(job.errors) == [kept] and job.done == 2
 
 
 def test_a_second_warning_of_a_prop_comes_after_its_first() -> None:

@@ -38,7 +38,7 @@ the more time you save.
 - NVIDIA graphics card with **8 GB of video memory** or more (GTX 10xx or newer; RTX 30xx and newer are fastest),
   driver **570 or newer**
 - **16 GB** of RAM
-- About **92 GB** of free disk space
+- About **103 GB** of free disk space
 
 Python, git and CUDA are bundled. You don't need to install them yourself.
 
