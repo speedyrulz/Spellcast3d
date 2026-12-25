@@ -1105,19 +1105,28 @@ def with_maps(model: Path, maps: Path, out: Path) -> dict[str, Any]:
     return {}
 
 
+def upright(opened: Image.Image) -> Image.Image:
+    """An opened picture as the engine's launcher reads it: turned as its EXIF says, 16-bit grey as 8-bit grey
+    (Pillow's convert cuts it off at 255 instead: white)."""
+    from PIL import ImageOps
+
+    picture = ImageOps.exif_transpose(opened)
+    if picture.mode.startswith("I;16"):
+        picture = picture.point(lambda value: value * (1 / 256)).convert("L")
+    return picture
+
+
 def blur(pictures: list[Path], side: int, out: Path, size: int = 1024, first: int = 3) -> list[str]:
     """The prop's own pictures with their details blurred away, so that Qwen-Image leans on picture 1 (the
     settings' test): each shrunk to `side` px on its longest side, then enlarged back smoothly to its own size (at
     least `size` on its longest side), saved in `out` as <n>-<name>.png (n from `first`: after pictures 1 and 2).
     Never sent small: the engine enlarges an example picture by nearest neighbour, which would give Qwen-Image hard
     pixel blocks instead. A picture no larger than `side` stays as it is (its own path)."""
-    from PIL import ImageOps
-
     out.mkdir(parents=True, exist_ok=True)
     made = []
     for n, src in enumerate(pictures, first):
         with Image.open(src) as opened:
-            picture = ImageOps.exif_transpose(opened)       # as the engine's launcher reads it
+            picture = upright(opened)
             picture.load()
         if max(picture.size) <= side:
             made.append(str(src))
@@ -1153,12 +1162,10 @@ def together(pictures: list[Path], out: Path, side: int = 1024) -> str:
     what is white in it shows it nothing. Laid out by their outlines as a sheet's views are (omnitexture_rows),
     TOGETHER_GAP between two of them: apart still, or they read as one thing. One picture alone: its figure, that
     large - a picture with nothing see-through has no figure to cut out, and alone it stays as it is."""
-    from PIL import ImageOps
-
     cut = []
     for src in pictures:
         with Image.open(src) as opened:
-            picture = ImageOps.exif_transpose(opened).convert("RGBA")
+            picture = upright(opened).convert("RGBA")
         cut.append(picture.crop(picture.getchannel("A").getbbox() or (0, 0, *picture.size)))
     out.parent.mkdir(parents=True, exist_ok=True)
     if len(cut) == 1 and cut[0].getchannel("A").getextrema()[0] == 255:
@@ -1194,10 +1201,8 @@ def fit(picture: Path, out: Path, most: int, step: int) -> dict[str, Any]:
     """The picture made ready for the lighting pass, saved as `out`: on white where it is see-through, its longer
     side `most` px at the most, on a canvas whose sides are multiples of `step` (the pass takes no others) - the
     picture in the canvas's middle, undistorted, the rest in the colour of its corner."""
-    from PIL import ImageOps
-
     with Image.open(picture) as opened:
-        shown = ImageOps.exif_transpose(opened)             # as the engine's launcher reads it
+        shown = upright(opened)
         if shown.mode in ("RGBA", "LA", "P"):
             shown = shown.convert("RGBA")
             shown = Image.alpha_composite(Image.new("RGBA", shown.size, (255, 255, 255, 255)), shown)

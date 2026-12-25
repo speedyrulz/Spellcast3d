@@ -2988,6 +2988,20 @@ def test_examples_are_moved_together_by_their_outlines_and_one_alone_fills_its_p
     assert np.array_equal(np.asarray(Image.open(w.together([tmp_path / "given.jpg"], tmp_path / "same.png"))), as_given)
 
 
+def test_16_bit_grey_pictures_keep_their_grey(tmp_path: Path) -> None:
+    """Pillow's convert cuts 16-bit grey off at 255: a mid-grey picture came out white from the blur, the prop's
+    pictures in one, and the lighting pass's picture."""
+    grey = tmp_path / "grey.png"
+    Image.new("I;16", (256, 256), 0x8000).save(grey)
+    with Image.open(grey) as opened:
+        assert opened.mode.startswith("I;16")
+    made = [w.blur([grey], 64, tmp_path / "blurred", 256)[0], w.together([grey], tmp_path / "one.png", 256),
+            w.fit(grey, tmp_path / "fit.png", 1024, 32)["picture"]]
+    for path in made:
+        with Image.open(path) as opened:
+            assert opened.convert("RGB").getextrema() == ((128, 128),) * 3, path
+
+
 def test_the_settings_test_blurs_the_props_pictures_without_a_model(tmp_path: Path) -> None:
     """The settings' test may blur the prop's own pictures: shrunk to the side asked, enlarged back smoothly to
     Qwen-Image's size (sent small, the engine would enlarge them into pixel blocks), transparency kept, numbered
