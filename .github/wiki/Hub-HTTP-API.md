@@ -16,13 +16,13 @@ Project ids are folder names (e.g. `dungeon-props`, `untitled-20261203-101500`).
 
 | Method | Path | What |
 |---|---|---|
-| GET | `/api/status` | version, GPU, tools' states, which tools run each stage, config problems, install progress, optional model downloads (`multiview`, `qwen_full`, `flux3`, `hi3d`), Omni-Texture detail networks |
+| GET | `/api/status` | version, GPU, tools' states, which tools run each stage, config problems, install progress, optional model downloads (`multiview`, `qwen_full`, `flux3`, `hi3d`, `direct3d`, `direct3d_bold`), Omni-Texture detail networks |
 | POST | `/api/tools/{tool}/start` | start a tool |
 | POST | `/api/tools/{tool}/warm` | start a tool early, for the stage the artist is arriving at |
 | POST | `/api/tools/{tool}/stop` | stop a tool |
 | GET | `/api/tools/{tool}/log` | the tail of `code/logs/<tool>.log` |
 | POST | `/api/install/start` | start the background installer |
-| POST | `/api/install/calibrate` | answer the calibration notice |
+| POST | `/api/install/calibrate` | measure the graphics card for Pixal3D again |
 | GET | `/api/install/log` | the tail of `install.log` |
 | GET / PATCH | `/api/settings` | read / deep-merge `code/settings.json` (`null` removes an override) |
 
@@ -35,9 +35,12 @@ Tool ids: `qwen`, `forge`, `pixal3d`, `imesh`, `lato2`, `triflow`.
 | POST | `/api/qwen/full/download` |
 | POST | `/api/flux3/download` |
 | POST | `/api/hi3d/download` |
+| POST | `/api/direct3d/download` |
+| POST | `/api/direct3d/bold/download` |
 | POST | `/api/pixal3d/multiview/download` |
 
 Progress is reported in `/api/status` as `{"available", "downloading", "waiting", "done_bytes", "total_bytes", "error"}`.
+Some add keys of their own: `code` (Hi3D, Direct3D-V3), `engine` (FLUX.3), `finishing` (Hi3D).
 
 ## Projects
 
@@ -46,9 +49,9 @@ Progress is reported in `/api/status` as `{"available", "downloading", "waiting"
 | GET | `/api/projects` | list projects |
 | POST | `/api/projects` | create one |
 | POST | `/api/projects/open-last` | open the project used last (or a fresh untitled one) |
-| GET / PATCH | `/api/projects/{project}` | read / change a project |
+| GET / PATCH | `/api/projects/{project}` | read / change a project (`ui`, 3D-Refine's settings `refine`, sampler `steps`) |
 | POST | `/api/projects/{project}/rename` | rename (also renames its export folder) |
-| POST | `/api/projects/{project}/export-all` | save every prop's best result into `exports/` |
+| POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone) |
 | POST | `/api/projects/{project}/import-folder` | make props from a folder of pictures |
 | POST | `/api/projects/{project}/draft` | the draft prop |
 | POST | `/api/pick-folder` | open the native folder picker (local requests only) |
@@ -62,20 +65,24 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | Method | Path | What |
 |---|---|---|
 | POST | `/api/projects/{project}/props` | add a prop |
-| PATCH / DELETE | `…/{prop_id}` | change settings / delete (moved to `deleted/`) |
+| PATCH / DELETE | `…/{prop_id}` | change name, stage settings or `placement` / delete (moved to `deleted/`) |
 | POST | `/api/projects/{project}/deleted/{name}/restore` | undo a delete |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
-| POST | `…/export` | save one prop's model (`.glb` / `.fbx` / `.obj`) |
+| POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj` |
 | POST | `…/images/upload`, `…/images/select`, `…/images/remove`, `…/images/restore`, `…/images/save` | pictures |
 | PUT | `…/images/views` | the slices (front / back / left / right) |
 | POST / DELETE | `…/images/references` | example pictures |
 | POST | `…/images/viewport` | the picture with marks for *Re-Render Viewport* |
 | POST | `…/mesh/import`, `/api/projects/{project}/props/import-model`, `…/mesh/reimport` | your own 3D model |
+| PUT / DELETE | `…/mesh/shape` | save the shape the Smooth and Sharpen brushes gave the model / get the shape as made back |
+| POST | `…/mesh/refinement?glb=…&use=N` | make a kept version the prop's model (`0` the one as made, `N` the N-th refinement) |
 | POST | `…/retopo/pick` | pick a clean mesh variant |
 | PUT | `…/projection/paint` | save painting on a bake |
 | PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint |
 | POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
+| GET | `…/omnitexture/examples` | the pictures Omni-Texture goes by, one a side |
+| PUT / DELETE | `…/omnitexture/examples/{side}` | give / take back your own picture of `front`, `back`, `left` or `right` |
 
 Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's `temp/` is ever served.
 
@@ -92,8 +99,14 @@ Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's
 A job's state is one of `queued`, `starting_tool`, `running`, `done`, `error` or `cancelled`. Each prop in a job has
 `{"state", "fraction", "message"}`, with state `waiting`, `working`, `resting`, `done`, `failed` or `cancelled`.
 
+3D-Refine has no stage id of its own: it queues `mesh` jobs with `"refine": true` in `params`. They may add `refiner`
+(`direct3d`, the default, or `hi3d`), `refine_way` (`faithful` / `bold`), `refine_unseen` (`keep` / `redraw`) and
+`refine_faces`.
+
+A `mesh` job, making or refining, also takes `"textured": false` in `params`: the shape alone, with no texture made on it.
+
 In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
-409 while `spellcast3d-config.ini` has a mistake. Omni-Texture jobs fail with 409 unless the image generator is
+409 while a mistake in `spellcast3d-config.ini` leaves no image generator. Omni-Texture jobs fail with 409 unless the image generator is
 Qwen-Image 2.1.
 
 ### Example

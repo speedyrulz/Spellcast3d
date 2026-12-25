@@ -38,14 +38,23 @@ renames its folder and its export folder.
 | `images/.given/NNNN/` | what Qwen-Image was given for a picture and what it answered (Alt + click) |
 | `reference/reference_NNN.<ext>` | example pictures, up to 10 |
 | `viewport/viewport.png` | the picture with marks that *Re-Render Viewport* sends |
-| `mesh/…` | the 3D model (GLB), or your imported model converted to GLB |
+| `mesh/mesh.glb` | the 3D model |
+| `mesh/mesh.detail.npz` | its full-detail surface, which 3D-Refine starts from and the bake reads the shape from |
+| `mesh/refined-N.glb`, `mesh/unrefined.glb` | the other versions kept when a model is refined: the N-th refinement's and the one as made |
+| `mesh/unsculpted.glb` | the shape as made, once you've used the Smooth or Sharpen brush |
+| `mesh/import_NNN/`, `mesh/imported_NNN.glb` | your imported model's files, and the GLB converted from them |
 | `omnitexture/ot_NNN/` | Omni-Texture results, each with its painted views, sheets and repaints; the two newest are kept |
+| `omnitexture/given/` | the pictures you gave Omni-Texture to go by, one a side |
 | `retopo/<size>k/` | one clean mesh per size, e.g. `retopo/2k/triflow.obj`, `retopo/0.25k/lato2.obj` |
 | `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; the two newest are kept |
 | `thumbs/<stage>.*` | small pictures for the props list and stage headings |
 | `export_cache/<stage>/<format>/` | FBX/OBJ conversions kept so a re-save is instant |
 
 ## project.json
+
+Besides its props, a project keeps the settings that hold for all of it: `geometry` (the *Shape* new props take),
+`refine` (3D-Refine's refiner, way, unseen side and triangles), `steps` (the sampler steps of 3D and 3D-Refine),
+`omnitexture` (the detail and its boldness) and `ui` (the stage you're on).
 
 Every change is a **read-modify-write under one lock**, written atomically: a temporary file is written and flushed
 to disk, then renamed over the old one. Before each save, the previous version is kept as `project.json.bak`. If
@@ -54,16 +63,19 @@ the unreadable file as `project.json.broken`.
 
 ### A prop
 
-Each entry in `props` has an `id`, `name`, `created`, `draft` flag, `thumbs`, and one block per editable stage. Each
-block has `settings` (what you chose) and its results:
+Each entry in `props` has an `id`, `name`, `created`, `draft` flag, `thumbs`, and one block per editable stage. A prop
+you moved or turned also has a `placement` (`{"move": [x, y, z], "turn": [x, y, z, w]}`). Only the saved files use it
+(see [All Pivots](All-Pivots)).
+
+Each block has `settings` (what you chose) and its results:
 
 | Block | Settings (main ones) | Results |
 |---|---|---|
 | `images` | `prompt`, `width`, `height`, `resolution`, `seed`, `batch_count`, `transparent`, `tileable`, `qwen_model` (`turbo`/`full`/`flux3`), `qwen_steps`, `first_block_cache`; Forge Neo: `negative_prompt`, `checkpoint`, `sampler`, `scheduler`, `steps`, `cfg_scale`, `denoising_strength` | `candidates`, `chosen`, `references`, `views` |
-| `mesh` | `seed`, `resolution` (1024/1536), `decimation_target`, `texture_size`, `geometry` (`pixal3d`/`hi3d`) | `glb`, `source`, `imported`, `geometry`, `textured` |
-| `omnitexture` | `chosen`, `detail` (`original`/`upscaled`/`detailed`), `detail_boldness` | `glb`, `views`, `sheets`, `steps`, `repaints`, `stale`, … |
+| `mesh` | `seed`, `resolution` (1024/1536), `decimation_target`, `texture_size`, `geometry` (`pixal3d`/`hi3d`), `refine_chosen`, `refine_passes`, `refine_all_round` | `glb`, `source`, `imported`, `geometry`, `textured`, `stats`, `detail`, `sculpted`, `unsculpted`, `refined`, `unrefined` |
+| `omnitexture` | `chosen`, `detail` (`original`/`upscaled`/`detailed`), `detail_boldness`, `examples` | `glb`, `source_mesh`, `views`, `sheets`, `steps`, `repaints`, `bases`, `stale`, `painted`, … |
 | `retopo` | `method` (`triflow`/`lato2`/`imesh`), `sizes`, Instant Meshes' viewer settings, `lato2_seed`, `triflow_quad_ratio`, `triflow_seed`, `uv_leniency` | `obj`, `method`, `source`, `variants`, `accepted`, `stale` |
-| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_retopo`, `stale` |
+| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_detail`, `source_retopo`, `stale` |
 
 ### Freshness
 
@@ -79,5 +91,6 @@ list. It becomes a normal prop, at the end of the list, the moment it gets its f
 
 ### A new prop's settings
 
-A new prop copies the settings of the last prop, except results and per-prop choices such as `omnitexture.chosen`.
+A new prop copies the settings of the last prop, except results and per-prop choices: the prompt, *Tileable*, the
+3D-Refine ticks, `omnitexture.chosen` and its pictures, and the clean-mesh sizes.
 The retopology method comes from your last pick in any project. The 3D *Shape* comes from the project's last pick.

@@ -27,6 +27,9 @@ run-browser\run-spellcast3d.bat
   `code/release/manifest.json`. Both are git-ignored.
 - The launcher installs the hub's environment and starts the hub, which installs the tools in the background.
 - Submodules are shallow. To work on a tool's history: `git -C code/<tool> fetch --unshallow`.
+- `git submodule update` alone first clones each fork's default branch, which can hold much the app never reads
+  (Direct3D-V3's: ~500 MB of demo files). Run `python code\install.py --clone-new-submodules` (Python 3.11) before
+  it, as `tools\update.bat`, the installer and `prepare_release.py build` do.
 
 ## Setup (Linux)
 
@@ -48,14 +51,14 @@ A plain clone runs the same way as the Linux release:
 
 | Path | What |
 |---|---|
-| `code/spellcast/` | the hub: `server.py`, `jobs.py`, `procman.py`, `projects.py`, `settings.py`, `config.py`, `exports.py`, `paths.py` |
+| `code/spellcast/` | the hub: `server.py`, `jobs.py`, `procman.py`, `toolwatch.py`, `projects.py`, `settings.py`, `config.py`, `exports.py`, `model_downloads.py`, `paths.py` |
 | `code/spellcast/adapters/` | one adapter per tool (see [Architecture → The adapter contract](Architecture#the-adapter-contract)) |
 | `code/spellcast/launchers/` | the processes the hub starts: image server, Pixal3D server, retopology servers, bake / export / Omni-Texture workers |
 | `code/spellcast/launchers/spellbake/` | the CPU baker |
 | `code/spellcast/install/` | the installer: environments, pinned requirements, model downloads, preflight (stdlib only) |
 | `code/spellcast/static/` | the page (plain ES modules, no build step) |
 | `code/spellcast/profiling/` | developers' profilers (see [Configuration → Profiling](Configuration#profiling-developers)) |
-| `code/forge`, `pixal3d`, `hi3d`, `instant-meshes`, `lato2`, `triflow` | the tools, as git submodules on each fork's `spellcast3d` branch |
+| `code/forge`, `pixal3d`, `hi3d`, `direct3d`, `instant-meshes`, `lato2`, `triflow` | the tools, as git submodules on each fork's `spellcast3d` branch |
 | `code/whl/` | Windows wheels built for this project, each with a `.json` describing its build |
 | `code/release/` | pins of the portable tools; wheel and engine build scripts |
 | `code/tests/` | tests of the hub (`test_*.py`), the baker (`bake/`) and the page (`web/*.test.mjs`) |
@@ -103,6 +106,13 @@ code/venvs/hub/bin/python -m pytest -q -p no:cacheprovider code/tests
 ```
 
 - The image server's tests run with its own environment (`code/venvs/qwen`), and the baker's with Instant Meshes'.
+- Tests of the 3D generator's launcher that need its packages (numpy, torch, trimesh) skip in the hub's environment.
+  `code/tests/in_tool_venv.py` runs pytest with a tool's interpreter:
+
+  ```bat
+  code\venvs\pixal3d\Scripts\python.exe code/tests/in_tool_venv.py -q code/tests/test_refine_hub.py code/tests/test_pixal3d_launcher.py
+  ```
+
 - Tests that need a graphics card or another tool's submodule **skip themselves** when it's missing.
 - `code/tests/fake_tool.py` stands in for a tool process in hub tests.
 
@@ -155,7 +165,7 @@ git commit -m "Update Forge"
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (*Actions → Release → Run
 workflow*). On a Windows runner it runs `fetch-tools`, `check` and `build`, then publishes both zips as the release
 `v<version>`. Tick *draft* to test them first and publish the draft yourself. It refuses a version that already has
-a release.
+a release. A pull request that changes the release tooling builds both zips the same way without publishing them.
 
 **Never amend or force-push a released commit**: users update from it.
 

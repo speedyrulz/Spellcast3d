@@ -2,17 +2,17 @@
 
 ## 3D navigation
 
-Every 3D viewport (3D, Omni-Texture, Retopo, Projection, Export All) uses the same navigation as Instant Meshes'
-viewer in Retopo, so you only learn it once.
+Every 3D viewport (3D, 3D-Refine, Omni-Texture, Retopo, Projection, All Pivots, Export All) uses the same navigation
+as Instant Meshes' viewer in Retopo, so you only learn it once.
 
 | Action | Mouse |
 |---|---|
 | **Orbit** | left drag, or middle drag |
 | **Pan** | right drag, or Shift + left drag |
 | **Zoom** | mouse wheel, Ctrl + left drag, or Alt + right drag |
-| **Reset the view** | the reset button in the viewport |
+| **Frame the model** | **F** |
 
-While a painting tool is active, the left button paints. **Alt + left drag**, the middle button and the right button
+While a brush is active, the left button paints or sculpts. **Alt + left drag**, the middle button and the right button
 still move the camera.
 
 ## The map bar
@@ -20,10 +20,13 @@ still move the camera.
 Under each 3D viewer, on the right:
 
 - **None**: the bare shape in plain grey
-- **All**: the lit render with every map
+- **All**: the lit render with every map, with lights going round the model (two still ones on All Pivots and Export
+  All)
 - one button per texture map (**Base colour**, **Normal**, **Roughness**, **Metallic**, **AO**, **Opacity**, …),
   showing that map's own pixels on the model, unlit, exactly as the file stores them
 - **Wireframe** (where offered): the triangle edges, or a clean mesh's polygon edges, over whichever view is on
+
+Retopo has only the **Wireframe** button.
 
 ## Painting tools
 
@@ -32,16 +35,34 @@ On the Omni-Texture and Projection viewports, the painting tools sit in the bott
 | Tool | What it does |
 |---|---|
 | **Orbit** | no brush: the left button orbits again |
-| **Clone stamp** | copies the texture from an offset source |
-| **Marker** | paints any colour (the rainbow circle opens the palette). **Alt + click** (no drag) picks the colour under the pointer. |
+| **Clone stamp** | copies the texture from an offset source (**Ctrl + click** sets where to copy from) |
+| **Marker** | paints any colour (the rainbow circle opens the palette). **Alt + click** (no drag) picks what is under the pointer. |
 | **Mask marker** | Omni-Texture only: paints magenta over what should be repainted (see [Omni-Texture](Stage-3-Omni-Texture#fixing-parts-by-hand)) |
 
+- The marker and the clone stamp paint the map the view shows: **Base colour**, **Roughness**, **Metallic**, **AO**,
+  **Normal** or **Emissive**. On roughness, metallic and AO the marker paints grey; on the normal map it paints a
+  normal (flat until you pick another). *None*, *Opacity* and *Height* can't be painted.
+- Picking a tool in the lit *All* view switches to *Base colour*.
 - The brush-size slider sits on the glass, or use **Shift + move sideways** over the model.
-- **P**: pen pressure sizes the brush. **F**: pen pressure sets the opacity.
-- The **x** beside a tool wipes what it painted.
-- Picking a tool in the lit *All* view switches to *Base colour*, which is what the brushes paint.
+- The **P** button: pen pressure sizes the brush. The **F** button: pen pressure sets the opacity.
+- The **×** beside the mask marker discards the mask.
 - Paint lands only on surfaces that face the camera and are visible.
 - Strokes are saved into the model's files a moment after each change.
+
+## Shaping and light tools
+
+On the 3D and 3D-Refine viewports, the bottom-right corner holds these tools:
+
+| Tool | What it does |
+|---|---|
+| **Orbit** | no brush: the left button orbits again |
+| **Light** | drag over the model to turn the light round it (double-click the button: the light as it was) |
+| **Smooth** | rounds off flat facets and steps |
+| **Sharpen** | makes a soft edge crisp |
+
+- **Ctrl + move** (no button pressed) turns the light with any of these tools.
+- The brushes have **Size** and **Strength** sliders; **Shift + move sideways** also sizes them.
+- The brushes change the model's shape, saved into its file. **Reset shape** gives back the shape it was made with.
 
 ## Keyboard shortcuts
 
@@ -49,8 +70,12 @@ On the Omni-Texture and Projection viewports, the painting tools sit in the bott
 |---|---|---|
 | **↑ / ↓** | anywhere (not while typing) | select the previous / next prop |
 | **Escape** | anywhere | deselect the prop; put down the active tool; stop slicing; cancel a rename |
-| **Ctrl+Z** / **Ctrl+Y** | the stage on screen | undo / redo the newest change *made in this stage*: strokes, removed pictures, deleted props, slices, repaints |
-| **Ctrl+V** | Images | add the copied picture as an example |
+| **Ctrl+Z** / **Ctrl+Y** | the stage on screen | undo / redo the newest change *made in this stage*: strokes, removed pictures, deleted props, slices, repaints, placements (Ctrl+Shift+Z also redoes a stroke; Cmd works as Ctrl) |
+| **F** | pointer over a 3D view | frame the model |
+| **W** / **E** | Retopo, All Pivots | the Move / Rotate handles |
+| **Ctrl + click** | clone stamp | set where to copy from |
+| **Ctrl + move** | 3D, 3D-Refine | turn the light |
+| **Ctrl+V** | Images | use the copied picture: as the prop's picture on the first screen, as an example in *Render Images* |
 | **Enter** | Images words field | Render (or **Re-Render Viewport** when a mask is painted). Shift+Enter adds a new line. |
 | **Enter** | Render Masked's words field | Render Masked |
 | **Alt + click** | a picture tile (Images) or a painted view (Omni-Texture) | show what Qwen-Image was given and what it answered |
@@ -67,7 +92,8 @@ Retopo stage comes back with Ctrl+Z in Retopo.
 
 In *Settings → Advanced*. These are kept in this browser only:
 
-- **Animations**: *Full* (the page swipes between stages) or *Reduced* (short cross-fades, nothing pops or pulses).
+- **Animations**: *Full* (the page swipes between stages) or *Reduced* (short cross-fades, nothing pops or pulses, and
+  the lights of *All* hold still).
 - **Show tooltips**: the explanations shown when the pointer rests on something. Error messages always show.
 - **Faster 3D view: no anti-aliasing**: slightly jagged edges, but about a third less work for the graphics chip that
   draws the page. Useful on a high-resolution screen driven by a processor's built-in graphics.

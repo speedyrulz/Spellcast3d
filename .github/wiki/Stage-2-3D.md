@@ -5,22 +5,24 @@ Each prop's chosen picture, or the views sliced from it, becomes a **textured hi
 
 ## Making the models
 
-Arriving at the 3D stage makes nothing by itself. Use the buttons in the viewport's lower-left corner:
+Arriving at the 3D stage makes nothing by itself. Use the controls in the viewport's lower-left corner:
 
-- **Generate 3D** makes the model of every prop that doesn't have an up-to-date one yet.
-- **Without textures** makes only the shape, with its UVs and plain grey maps. It's quicker, and suits props that
-  [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
+- **Generate All 3D** makes the model of every prop that doesn't have an up-to-date one yet. Once every prop has
+  one, it reads **Generate All 3D again** and asks before it makes them all anew.
+- **Textures now: YES | NO**: with **NO**, only the shape is made, with its UVs and plain grey maps. It's quicker,
+  and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 
-**Make 3D again** in the settings panel remakes the selected prop.
+The panel on the right has **Make 3D model** / **Make 3D again** for the selected prop alone. It appears once
+**Generate All 3D** has run to its end since you opened the project.
 
 ### How the batch runs
 
 All of a job's props are made **together**, step by step: cutting out the background, the rough shape, its
 details, the texture, then the mesh. Each step's model is read from disk once per job, and only one is in memory at a
-time. Props made from several views go first. Each finished model is saved, and shows up, as soon as it's ready,
-while the others are still being made.
+time. Props made from several views go first. Each model is saved as soon as it's ready; the 3D viewer shows the
+models once the whole job is done.
 
-Pixal3D starts early, while you're still in Images, but only takes the graphics card when its job begins. The first
+Pixal3D starts early, as you arrive at the 3D stage, but only takes the graphics card when its job begins. The first
 3D job after an install waits for the graphics-card **calibration** to finish.
 
 ## Settings
@@ -29,10 +31,11 @@ Pixal3D starts early, while you're still in Images, but only takes the graphics 
 |---|---|---|
 | **Shape** | Pixal3D | Which networks make the shape: **Pixal3D** (faster, follows the picture closely) or **Hi3D** (finer carved detail, slower, from the front picture alone). The texture is always Pixal3D's. A new prop takes the Shape picked last in its project. |
 | **Quality** | High 1.5K | The voxel grid: **Standard 1K** (1024) or **High 1.5K** (1536) |
-| **High-poly detail** | 300 000 tris | Fewer triangles make a lighter file. Retopo cleans it up afterwards anyway. |
+| **High-poly detail** | 500 000 tris | 50 000 to 1 000 000. Fewer triangles make a lighter file. Retopo cleans it up afterwards anyway. |
 | **Texture size** | 4K | The colour texture's resolution: 1K, 2K or 4K |
 | **Seed** | 0 | Change it for a different take on the same picture |
-| **More → Faster 3D generation** | off | Runs Pixal3D's conditioning and coarse stages on their fast paths. Applies to every project. It changes something only on RTX 30xx and newer. |
+| **More → Think Steps** | Pixal3D 12, Hi3D 25 | How many steps shape the model (Pixal3D 6 to 32, Hi3D 12 to 50). More take longer. Holds for every model the project makes with that Shape from then on. |
+| **More → Faster 3D generation** | off | Runs Pixal3D's conditioning and coarse stages on their fast paths. Applies to every project. It's there only on RTX 30xx and newer. |
 
 ## Multi-view
 
@@ -43,29 +46,47 @@ multi-view slots), Pixal3D makes **one** model from all of them, facing the fron
 
 Until the download finishes, a prop with several views is made from its **front view alone**, and the panel says so.
 
+One of the views must be **Front**. If the views are small slices of a sheet, the panel notes that the model will be
+softer than from full pictures.
+
 ## Hi3D
 
-[Hi3D](http://hi3d.ai/) refines Pixal3D's coarse shape into finer carved detail. Its models (**11.4 GB**) are never
-part of the installation. Picking Hi3D for a prop while they aren't on your PC asks first, then starts the
-download. It's slower and uses the front picture alone. When the files are in place, a short calibration for Hi3D
-runs; keep the graphics card quiet meanwhile.
+[Hi3D](http://hi3d.ai/) refines Pixal3D's coarse shape into finer carved detail. It's slower and uses the front
+picture alone. Its AI models (**11.4 GB**) download by themselves once the installation is through. If they aren't
+on your PC and no download is running, picking Hi3D asks first, then starts it. When the files are in place, a short
+calibration for Hi3D runs; keep heavy programs closed meanwhile.
 
-While Hi3D is picked, or made the model shown, the panel shows "Powered by Hi3D 1.0", as Hi3D's licence asks. See
-[Licences](Licences).
+While Hi3D is picked, the panel shows "Powered by Hi3D 1.0", as Hi3D's licence asks. See [Licences](Licences).
+
+Hi3D can also refine models you've already made: see [3D-Refine](3D-Refine).
 
 ## Viewing and saving
 
 The 3D viewer shows the model with the **map bar** under it: *None* (bare shape), *All* (lit render) or each texture
 map on its own. **Wireframe** shows the triangles. See [Viewer and Shortcuts](Viewer-and-Shortcuts).
 
-The **[.glb] [.fbx] [.obj]** buttons save this high-poly model into the export folder, as
-`exports/<project>/<prop>/<Prop>_high.<ext>`, and open it in your file manager.
+The **[.glb] [.fbx] [.obj]** buttons save this high-poly model into the project's export folder, as
+`exports/<project>/<prop>/H_<prop>.<ext>` (spaces in the name become underscores), and open it in your file manager.
+A prop you placed in [All Pivots](All-Pivots) is saved where you put it.
+
+## Touching up the shape
+
+Brushes in the viewport's lower-right corner change the model's shape:
+
+- **Smooth** rounds off flat facets.
+- **Sharpen** makes a soft edge crisp.
+- **Light** turns the light round the model (Ctrl + moving the pointer does it with any tool).
+- **Orbit** puts the brush down.
+
+*Shift + moving sideways* resizes the brush. Ctrl+Z / Ctrl+Y undo and redo, Escape puts the tool down. The shape is
+saved into the model's file by itself. **Reset shape** gives the model back the shape it was made with.
 
 ## Importing your own 3D model
 
-Bring in a model you already have as a new prop: use **+** under the props list in the 3D stage, *Import 3D model*,
+Bring in a model you already have as a new prop: use **+** under the props list in the 3D stage (*Import 3D model*),
 or drop the files onto the workbench. Supported formats are `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.ply`, `.stl`
-and `.off`. Drop the whole folder, so textures referenced by the model come along.
+and `.off`, or a `.zip` with the model and its textures. Drop the whole folder, so textures referenced by the model
+come along. The models are read by the retopology tool, so it has to be installed first.
 
 The model is converted into the GLB the later stages read. Instead of the settings, the panel then shows
 **Detected maps**: the texture role guessed for each image file. If a role is wrong, correct it and the model is
@@ -74,9 +95,9 @@ converted again.
 ## Out-of-date models
 
 A model remembers what it was made from. If you choose another picture, or change the views, the model is marked out
-of date (amber dot) and **Generate 3D** makes it again. Going back to the picture it was made from makes it current
-again. Once the multi-view models are downloaded, a model made from the front view alone is out of date too, so the
-next **Generate 3D** uses every view.
+of date (amber dot) and **Generate All 3D** makes it again. Going back to the picture it was made from makes it
+current again. Once the multi-view models are downloaded, a model made from the front view alone is out of date too,
+so the next **Generate All 3D** uses every view.
 
 ## Supported cards
 
