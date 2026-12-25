@@ -1075,6 +1075,8 @@ test('while clean meshes are made, or textures baked, no model is drawn: the pro
 test('Projection\'s "Bake textures" waits until the props were baked together since the project was opened - the button over the call to action bakes even the prop shown alone -, in a project with bakes too: not while they are baked, nor once that was stopped; once no prop is left for that button, "Bake again" does not wait; no file keeps it', async () => {
   const ready = (id = 'a') => made(prop(id, 'triflow'), 'triflow', { 2: 2000 }, { picked: 2 });
   const baked = (id) => ({ ...ready(id), projection: { glb: 'projection/bake_001/projection.glb' } });
+  // (the project's ui is saved half a second after a change, whenever that falls)
+  const lastCall = () => hub.calls.filter((call) => call !== 'PATCH /api/projects/Props').at(-1);
   const stage = await mountStage(PROJECTION, 'projection', [ready()]);
   try {
     store.completed = { mesh: true, refine: true, omnitexture: true, retopo: true };     // (the stages before it: theirs alone)
@@ -1086,7 +1088,7 @@ test('Projection\'s "Bake textures" waits until the props were baked together si
     assert.equal(row.label, 'Bake 1 prop', 'the prop on the workbench too');
     await row.run();
     await settle();
-    assert.equal(hub.calls.at(-1), 'POST /api/jobs');
+    assert.equal(lastCall(), 'POST /api/jobs');
     const button = bake();
     await stage.update();
     assert.deepEqual([button.textContent, button.hidden], ['Waiting…', true], 'being baked');
@@ -1105,7 +1107,7 @@ test('Projection\'s "Bake textures" waits until the props were baked together si
     assert.equal(bake().hidden, true);
     await PROJECTION.enter.run();
     await settle();
-    assert.equal(hub.calls.at(-1), 'POST /api/jobs');
+    assert.equal(lastCall(), 'POST /api/jobs');
     jobEnds('done');
     await stage.update();
     assert.equal(bake().hidden, false);
