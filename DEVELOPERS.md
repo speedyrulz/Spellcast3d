@@ -1,7 +1,7 @@
 # Spellcast3D for developers
 
 Users install a release zip; the newest release is
-[Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4) (see [README.md](README.md)).
+[Spellcast3D 1.1.5](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.5) (see [README.md](README.md)).
 This page is for working on the code.
 
 ## Setup
@@ -57,7 +57,7 @@ as a pinned zip (`code/spellcast/install/sdcpp.py`) and called in-process by
 
 ## Linux
 
-Artists on Linux unpack `spellcast3d-<version>-linux.zip` (1.1.4's: [`spellcast3d-1.1.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.4/spellcast3d-1.1.4-linux.zip); see
+Artists on Linux unpack `spellcast3d-<version>-linux.zip` (1.1.5's: [`spellcast3d-1.1.5-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.5/spellcast3d-1.1.5-linux.zip); see
 [README.md](README.md)); a plain git clone runs the same way. The code is the same; what differs:
 
 - **Start**: `run-browser/run-spellcast3d.sh` and `tools/update.sh`. `tools/environment.sh` downloads a
@@ -164,7 +164,7 @@ identical, or look the same where a change is allowed to alter rounding.
 
 ## Making a release
 
-The newest release is [Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4) (tag `v1.1.4`), published by the Release
+The newest release is [Spellcast3D 1.1.5](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.5) (tag `v1.1.5`), published by the Release
 workflow below.
 
 1. Bump `__version__` in `code/spellcast/__init__.py`, commit and push. The tools' pinned commits must
