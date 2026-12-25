@@ -4,9 +4,6 @@ Spellcast3D is a free, open-source app for making **many game-ready 3D assets at
 locally and you use it in your web browser. It turns pictures into textured 3D models, rebuilds them as clean
 low-poly meshes with UVs, and bakes PBR textures onto them, ready to drop into a game engine.
 
-> This wiki describes Spellcast3D 1.1.4. The download zips are 1.0.4: `tools\update.bat`
-> (Linux: `tools/update.sh`) brings them up to date. See [Updating](Updating).
-
 ![Four assets made one at a time load a neural net 12 times; stage by stage, only 3 times](https://raw.githubusercontent.com/speedyrulz/Spellcast3d/main/spellcast3d-stage-by-stage.gif)
 
 ## The core idea: stage by stage
@@ -32,7 +29,7 @@ the more time you save.
 
 ## Start here
 
-- **Download** [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4): [Windows zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-windows.zip) (711 MB) · [Linux zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip) (654 MB)
+- **Download** [Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4): [Windows zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.4/spellcast3d-1.1.4-windows.zip) (715 MB) · [Linux zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.4/spellcast3d-1.1.4-linux.zip) (659 MB)
 - **New user?** Read [Installation](Installation), then [Getting Started](Getting-Started).
 - **Something broken?** See [Troubleshooting](Troubleshooting).
 - **Selling what you make?** Check [Licences](Licences) first: some parts are non-commercial.
@@ -79,6 +76,6 @@ Python, git and CUDA are bundled; on Linux you install git and a few system pack
 ## Links
 
 - Source code: [speedyrulz/Spellcast3d](https://github.com/speedyrulz/Spellcast3d)
-- Downloads: [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4) · [all releases](https://github.com/speedyrulz/Spellcast3d/releases)
+- Downloads: [Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4) · [all releases](https://github.com/speedyrulz/Spellcast3d/releases)
 - Video demo: [YouTube](https://www.youtube.com/watch?v=PVsLIxGTDQM)
 - Community: [Discord](https://discord.gg/yg4dABJpyZ) · [Website](https://spellcast3d.com)
