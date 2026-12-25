@@ -12,6 +12,7 @@ import asyncio
 import importlib
 import io
 import json
+import logging
 import os
 import re
 import struct
@@ -77,16 +78,18 @@ def ready_to_bake(store: ProjectStore, project: str, prop_id: str, low_poly: str
 class FakeConverter:
     """Stands in for exports.run_export_worker (the hub venv cannot run export_worker.py): writes the files
     the worker would, and remembers each call as (source GLB, formats, name) - and the placements it was given, one
-    per call (None: the model as it is)."""
+    per call (None: the model as it is), and the renamed map files (a bake's FBX)."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Path, list[str], str]] = []
         self.placements: list[dict[str, Any] | None] = []
+        self.files: list[dict[str, str]] = []
 
     def __call__(self, src: Path, outputs: dict[str, Path], name: str,
-                 placement: dict[str, Any] | None = None) -> dict[str, Any]:
+                 placement: dict[str, Any] | None = None, files: dict[str, str] | None = None) -> dict[str, Any]:
         self.calls.append((Path(src), sorted(outputs), name))
         self.placements.append(placement)
+        self.files.append(files or {})
         result: dict[str, Any] = {"warnings": []}
         for fmt, folder in outputs.items():
             folder.mkdir(parents=True, exist_ok=True)
@@ -106,15 +109,18 @@ class FakeConverter:
 
 class FakeRepainter:
     """Stands in for exports.run_repaint_worker: remembers each call as (bake folder, raw file, its bytes, width,
-    height, where the bake's own map is to be kept or None) and runs `during` (when set) while it works."""
+    height, where the bake's own map is to be kept or None) and the map painted (kinds), and runs `during` (when
+    set) while it works."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[Path, Path, bytes, int, int, Path | None]] = []
+        self.kinds: list[str] = []
         self.during: Any = None
 
     def __call__(self, bake_dir: Path, rgba: Path, width: int, height: int,
-                 unpainted: Path | None = None) -> dict[str, Any]:
+                 unpainted: Path | None = None, kind: str = "basecolor") -> dict[str, Any]:
         self.calls.append((Path(bake_dir), Path(rgba), Path(rgba).read_bytes(), width, height, unpainted))
+        self.kinds.append(kind)
         if self.during is not None:
             self.during()
         return {"files": ["maps/basecolor.png", "projection.glb"]}
@@ -201,8 +207,8 @@ def test_props_get_a_projection_block_that_goes_stale_with_its_inputs(tmp_path: 
     prop = store.add_prop("P", "Barrel")
     pid = prop["id"]
     assert prop["projection"] == {"settings": DEFAULT_STAGE_SETTINGS["projection"], "glb": None, "fbx": None,
-                                  "obj": None, "maps": [], "source_mesh": None, "source_retopo": None,
-                                  "stale": False, "stats": None}
+                                  "obj": None, "maps": [], "source_mesh": None, "source_detail": None,
+                                  "source_retopo": None, "stale": False, "stats": None}
     assert prop["mesh"]["imported"] is None
 
     def stale_after(stage: str, patch: dict[str, Any]) -> bool:
@@ -219,6 +225,19 @@ def test_props_get_a_projection_block_that_goes_stale_with_its_inputs(tmp_path: 
     assert store.apply_stage_patch("P", pid, "retopo", {"session_id": "s2"})["retopo"]["stale"] is True
     assert store.apply_stage_patch("P", pid, "retopo", {"obj": "retopo/retopo.obj"})["retopo"]["stale"] is False
     assert stale_after("projection", {"glb": "projection/bake_003/projection.glb", "stale": True}) is True
+    # The bake's shape comes from the model's detail surface where it has one (projects.model_detail): a detail that
+    # comes, goes or is set aside by the brushes changes the bake; a mesh patch that leaves it as it is does not.
+    detail = {"file": "mesh/mesh.detail.npz", "faces": 4_000_000}
+    assert stale_after("projection", {"glb": "projection/bake_004/projection.glb"}) is False
+    assert stale_after("mesh", {"detail": detail}) is True
+    assert stale_after("projection", {"glb": "projection/bake_005/projection.glb"}) is False
+    assert stale_after("mesh", {"detail": dict(detail), "stats": {"faces": 300_000}}) is False
+    assert stale_after("mesh", {"sculpted": 1}) is True
+    assert stale_after("projection", {"glb": "projection/bake_006/projection.glb"}) is False
+    assert stale_after("mesh", {"detail": None}) is False                  # (sculpted: the GLB was the shape already)
+    assert stale_after("mesh", {"sculpted": None, "detail": detail}) is True
+    assert stale_after("projection", {"glb": "projection/bake_007/projection.glb"}) is False
+    assert stale_after("mesh", {"detail": None}) is True
 
     # A mesh that was not imported (Pixal3D made it) drops the details of an earlier import.
     store.apply_stage_patch("P", pid, "mesh", {"glb": "mesh/imported_001.glb", "imported": {"materials": []}})
@@ -251,6 +270,18 @@ def test_props_get_a_projection_block_that_goes_stale_with_its_inputs(tmp_path: 
     assert json.loads(file.read_text(encoding="utf-8"))["texture_size_default"] == 4096
     assert store.get_prop("P", pid)["mesh"]["settings"]["texture_size"] == 2048
     assert store.add_prop("P", "The next one")["mesh"]["settings"]["texture_size"] == 2048      # copied, as any setting
+
+    # The 3D stage's old High-poly detail, 300,000, likewise: today's in a project from before it, once.
+    today = projects_mod.DEFAULT_DETAIL
+    assert DEFAULT_STAGE_SETTINGS["mesh"]["decimation_target"] == today != 300_000
+    data = json.loads(file.read_text(encoding="utf-8"))
+    for marked, kept, expected in (({}, 300_000, today), ({}, 200_000, 200_000), ({"detail_default": today}, 300_000, 300_000)):
+        data["props"][0]["mesh"]["settings"]["decimation_target"] = kept
+        file.write_text(json.dumps({**{k: v for k, v in data.items() if k != "detail_default"}, **marked}), encoding="utf-8")
+        assert store.get_prop("P", pid)["mesh"]["settings"]["decimation_target"] == expected
+    store.patch_prop("P", pid, {"mesh": {"settings": {"decimation_target": 300_000}}})
+    assert json.loads(file.read_text(encoding="utf-8"))["detail_default"] == today
+    assert store.get_prop("P", pid)["mesh"]["settings"]["decimation_target"] == 300_000
 
 
 def test_model_files_are_saved_inside_their_folder(tmp_path: Path) -> None:
@@ -379,6 +410,7 @@ def test_a_projection_job_bakes_on_instant_meshes_and_saves_the_result(tmp_path:
                                         "path": "projection/bake_001/maps/basecolor.png"}
             assert [m["id"] for m in baked["maps"]] == ["basecolor", "normal", "orm"]
             assert (baked["source_mesh"], baked["source_retopo"]) == ("mesh/mesh.glb", "retopo/retopo.obj")
+            assert baked["source_detail"] is None
             assert baked["stale"] is False and baked["stats"]["resolution"] == 4096
             assert baked["settings"] == DEFAULT_STAGE_SETTINGS["projection"]
             second = store.get_prop("Demo", ids[1])["projection"]
@@ -387,10 +419,67 @@ def test_a_projection_job_bakes_on_instant_meshes_and_saves_the_result(tmp_path:
             asked = (await pm.client.get(f"{pm.get(paths.IMESH).base_url}/fake/bakes")).json()
             request = asked[0]["request"]
             assert request == {"high": str((first_dir / "mesh" / "mesh.glb").resolve()),
-                               "low": str((first_dir / "retopo" / "retopo.obj").resolve()),
+                               "low": str((first_dir / "retopo" / "retopo.obj").resolve()), "detail": None,
                                "out_root": str((first_dir / "projection").resolve()),
                                "settings": projection.bake_settings({}), "threads": 6}
             await queue.close()
+
+    asyncio.run(main())
+
+
+def test_a_bake_takes_its_shape_from_the_models_detail_surface_and_its_paint_from_the_high_poly(tmp_path: Path) -> None:
+    """The bake is given the model's detail surface where the record names one the brushes have not set aside
+    (projects.model_detail) - one whose file is gone too: the worker then says so and bakes from the model - and its
+    paint from the high poly, the Omni-Texture where the prop uses one. A detail that changes while the bake runs
+    makes the result stale, as a new model would."""
+    from test_omnitexture_hub import _give_omnitexture
+
+    store, ids = _project(tmp_path, ("Detailed", "Painted", "Sculpted", "Gone", "Changing"))
+    detail = {"file": "mesh/mesh.detail.npz", "faces": 4_000_000}
+    folders = []
+    for pid in ids:
+        folders.append(ready_to_bake(store, "Demo", pid))
+        store.apply_stage_patch("Demo", pid, "mesh", {"detail": dict(detail)})
+        if pid != ids[3]:
+            (folders[-1] / "mesh" / "mesh.detail.npz").write_bytes(b"detail")
+    painted = _give_omnitexture(store, "Demo", ids[1])
+    store.patch_prop("Demo", ids[1], {"omnitexture": {"settings": {"chosen": True}}})
+    store.apply_stage_patch("Demo", ids[2], "mesh", {"sculpted": 1})
+
+    async def main() -> None:
+        adapters = {paths.IMESH: FakeImesh(tmp_path, "--bake-seconds", "1.0")}
+        async with manager(tmp_path, adapters) as pm:
+            async def asked() -> list[dict[str, Any]]:
+                listing = await pm.client.get(f"{pm.get(paths.IMESH).base_url}/fake/bakes")
+                return [entry["request"] for entry in listing.json()]
+
+            queue = JobQueue(pm, store, pm.settings, adapters, pm.client)
+            queue.start()
+            job = await queue.submit("projection", "Demo", ids[:4])
+            final, _, _ = await _follow_job(queue, job["id"], pm)
+            assert final["status"] == "done", final
+            job = await queue.submit("projection", "Demo", ids[4:])
+            while len(await asked()) < 5:                                   # the last bake has started
+                await asyncio.sleep(0.05)
+            (folders[4] / "mesh" / "mesh.detail.npz").write_bytes(b"another detail")
+            final, _, _ = await _follow_job(queue, job["id"], pm)
+            assert final["status"] == "done", final
+            requests = await asked()
+            await queue.close()
+
+        def given(index: int) -> tuple[str, str | None]:
+            return requests[index]["high"], requests[index]["detail"]
+
+        own_detail = [str((folder / "mesh" / "mesh.detail.npz").resolve()) for folder in folders]
+        model = [str((folder / "mesh" / "mesh.glb").resolve()) for folder in folders]
+        assert given(0) == (model[0], own_detail[0])
+        assert given(1) == (str((folders[1] / painted).resolve()), own_detail[1])
+        assert given(2) == (model[2], None)
+        assert given(3) == (model[3], own_detail[3])
+        bakes = [store.get_prop("Demo", pid)["projection"] for pid in ids]
+        assert [bake["source_detail"] for bake in bakes] == [detail["file"], detail["file"], None, detail["file"],
+                                                             detail["file"]]
+        assert [bake["stale"] for bake in bakes] == [False, False, False, False, True]
 
     asyncio.run(main())
 
@@ -490,22 +579,28 @@ def test_api_projection_job_saved_files_and_tool_stop(hub: Any, tmp_path: Path) 
     assert baked["glb"] == "projection/bake_001/projection.glb" and baked["stale"] is False
     assert client.get(f"/files/Demo/props/{pid}/{baked['fbx']}").content == b"Kaydara FBX Binary"
 
-    # The bake's files, flat in the prop's folder exports/Demo/Wooden_barrel: the MTL and the OBJ's mtllib name
-    # the flat map files.
+    # The bake's files, flat in the prop's folder exports/Demo/Wooden_barrel, each starting with L_ (the low poly):
+    # the MTL and the OBJ's mtllib name the flat map files.
     folder = tmp_path / "exports" / "Demo" / "Wooden_barrel"
     obj = client.post(url, json={"stage": "projection", "format": "obj"}).json()
-    assert obj == {"folder": "exports\\Demo\\Wooden_barrel", "folder_path": str(folder), "shown": "Wooden_barrel.obj",
-                   "files": ["Wooden_barrel.obj", "Wooden_barrel.mtl", "Wooden_barrel_basecolor.png",
-                             "Wooden_barrel_normal.png", "Wooden_barrel_orm.png"], "opened": False, "warnings": []}
+    assert obj == {"folder": "exports\\Demo\\Wooden_barrel", "folder_path": str(folder), "shown": "L_Wooden_barrel.obj",
+                   "files": ["L_Wooden_barrel.obj", "L_Wooden_barrel.mtl", "L_Wooden_barrel_basecolor.png",
+                             "L_Wooden_barrel_normal.png", "L_Wooden_barrel_orm.png"], "opened": False, "warnings": []}
     assert sorted(p.name for p in folder.iterdir()) == sorted(obj["files"])
-    assert (folder / "Wooden_barrel.mtl").read_text(encoding="utf-8") == \
-        "newmtl projection\nmap_Kd Wooden_barrel_basecolor.png\n"
-    assert (folder / "Wooden_barrel.obj").read_text(encoding="utf-8") == "mtllib Wooden_barrel.mtl\nv 0 0 0\n"
-    assert (folder / "Wooden_barrel_normal.png").read_bytes().endswith(b"normal")
+    assert (folder / "L_Wooden_barrel.mtl").read_text(encoding="utf-8") == \
+        "newmtl projection\nmap_Kd L_Wooden_barrel_basecolor.png\n"
+    assert (folder / "L_Wooden_barrel.obj").read_text(encoding="utf-8") == "mtllib L_Wooden_barrel.mtl\nv 0 0 0\n"
+    assert (folder / "L_Wooden_barrel_normal.png").read_bytes().endswith(b"normal")
+    # Its own FBX is saved again by the worker under the new name, the map files it names renamed the same way.
+    converter = app.state.hub.exporter.convert
     fbx = client.post(url, json={"stage": "projection", "format": "fbx"}).json()
-    assert fbx["files"] == ["Wooden_barrel.fbx"] and (folder / "Wooden_barrel.fbx").read_bytes() == b"Kaydara FBX Binary"
-    assert client.post(url, json={"stage": "projection", "format": "glb"}).json()["shown"] == "Wooden_barrel.glb"
-    assert (folder / "Wooden_barrel.glb").read_bytes() == b"glTF-baked"
+    assert fbx["files"] == ["L_Wooden_barrel.fbx"]
+    assert (folder / "L_Wooden_barrel.fbx").read_bytes() == b"Kaydara FBX Binary Kaydara FBX Binary"
+    prop_dir = store.prop_dir("Demo", pid)
+    assert converter.calls[-1] == (prop_dir / baked["fbx"], ["fbx"], "L_Wooden_barrel")
+    assert converter.files[-1] == {f"maps/{key}.png": f"L_Wooden_barrel_{key}.png" for key in ("basecolor", "normal", "orm")}
+    assert client.post(url, json={"stage": "projection", "format": "glb"}).json()["shown"] == "L_Wooden_barrel.glb"
+    assert (folder / "L_Wooden_barrel.glb").read_bytes() == b"glTF-baked"
     for body in ({"stage": "retopo", "format": "obj"}, {"stage": "projection", "format": "zip"}, {}):
         assert client.post(url, json=body).status_code == 400
     assert client.get(f"/api/projects/Demo/props/{pid}/projection/obj.zip").status_code == 404     # no zips any more
@@ -530,9 +625,10 @@ def test_api_projection_job_saved_files_and_tool_stop(hub: Any, tmp_path: Path) 
     assert client.get("/api/projects/Demo").json()["props"][0]["projection"]["glb"] == baked["glb"]
 
 
-def _paint(client: TestClient, pid: str, body: bytes, glb: str, width: int = 4, height: int = 2) -> httpx.Response:
+def _paint(client: TestClient, pid: str, body: bytes, glb: str, width: int = 4, height: int = 2,
+           **more: str) -> httpx.Response:
     return client.put(f"/api/projects/Demo/props/{pid}/projection/paint", content=body,
-                      params={"width": width, "height": height, "glb": glb},
+                      params={"width": width, "height": height, "glb": glb, **more},
                       headers={"content-type": "application/octet-stream"})
 
 
@@ -614,6 +710,80 @@ def test_api_paint_saves_into_the_bake(hub: Any, monkeypatch: pytest.MonkeyPatch
     repaint.during = None
     assert _paint(client, pid, pixels, baked["glb"]).status_code == 200
     assert repaint.calls[-1][5] == (prop_dir / "projection" / "bake_002" / "maps" / "basecolor.unpainted.png").resolve()
+
+
+def test_api_paint_saves_roughness_and_metallic_into_the_bakes_orm_map(hub: Any) -> None:
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    bake_dir = (store.prop_dir("Demo", pid) / "projection" / "bake_001").resolve()
+    pixels = bytes(range(32))
+    unknown = _paint(client, pid, pixels, glb, map="height")
+    assert unknown.status_code == 422 and "Only these maps can be painted" in unknown.json()["detail"]
+    gone = _paint(client, pid, pixels, glb, map="orm")
+    assert gone.status_code == 404 and "missing" in gone.json()["detail"]
+    (bake_dir / "maps" / "orm.png").write_bytes(tiny_png(2, 2))
+    wrong = _paint(client, pid, pixels, glb, map="orm")
+    assert wrong.status_code == 422 and "this bake's roughness, metallic and AO map is 2 x 2" in wrong.json()["detail"]
+    assert repaint.calls == []
+
+    (bake_dir / "maps" / "orm.png").write_bytes(tiny_png(4, 2))
+    assert _paint(client, pid, pixels, glb, map="orm").status_code == 200
+    assert repaint.kinds == ["orm"] and repaint.calls[0][5] == bake_dir / "maps" / "orm.unpainted.png"
+    (bake_dir / "maps" / "orm.unpainted.png").write_bytes(tiny_png(4, 2))      # what the worker kept
+    # The base colour painted after its roughness: its own map is kept too, though the bake is painted by now.
+    assert _paint(client, pid, pixels, glb).status_code == 200
+    assert repaint.kinds[-1] == "basecolor"
+    assert repaint.calls[-1][5] == bake_dir / "maps" / projects_mod.UNPAINTED_BASECOLOR
+    saved = store.get_prop("Demo", pid)["projection"]["painted_maps"]
+    assert saved == {"orm": projects_mod.OWN_KEPT, "basecolor": projects_mod.OWN_KEPT}
+    store.apply_stage_patch("Demo", pid, "projection", {"glb": glb})
+    assert "painted_maps" not in store.get_prop("Demo", pid)["projection"]      # a new bake is unpainted
+
+
+def _painted_before_records(store: ProjectStore, pid: str) -> None:
+    """The prop's bake as a hub that kept no record of the maps painted left it: only "painted"."""
+    with store._editing("Demo") as proj:
+        next(p for p in proj["props"] if p["id"] == pid)["projection"]["painted"] = 1
+
+
+def test_api_paint_never_keeps_a_base_colour_painted_before_copies_were_kept(hub: Any) -> None:
+    """A base colour painted when no copy was kept, then the ORM map painted: the base colour's next painting keeps
+    no copy of it (it is a painting), and its own stays unknown."""
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    maps = (store.prop_dir("Demo", pid) / "projection" / "bake_001" / "maps").resolve()
+    (maps / "orm.png").write_bytes(tiny_png(4, 2))
+    _painted_before_records(store, pid)
+    pixels = bytes(range(32))
+    assert _paint(client, pid, pixels, glb, map="orm").status_code == 200
+    assert repaint.calls[-1][5] == maps / "orm.unpainted.png"
+    (maps / "orm.unpainted.png").write_bytes(tiny_png(4, 2))       # what the worker kept
+    assert _paint(client, pid, pixels, glb).status_code == 200
+    assert repaint.kinds[-1] == "basecolor" and repaint.calls[-1][5] is None
+    assert store.get_prop("Demo", pid)["projection"]["painted_maps"] == \
+        {"basecolor": projects_mod.OWN_UNKNOWN, "orm": projects_mod.OWN_KEPT}
+
+
+def test_api_paint_reads_the_maps_painted_before_records_from_the_kept_copies(hub: Any) -> None:
+    """A bake painted before the record of its maps: a kept copy says its map is painted, with its own kept."""
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    maps = (store.prop_dir("Demo", pid) / "projection" / "bake_001" / "maps").resolve()
+    (maps / "orm.png").write_bytes(tiny_png(4, 2))
+    (maps / projects_mod.UNPAINTED_BASECOLOR).write_bytes(tiny_png(4, 2))
+    _painted_before_records(store, pid)
+    assert _paint(client, pid, bytes(32), glb).status_code == 200
+    assert repaint.calls[-1][5] is None                             # painted already: its copy stays the one kept
+    assert _paint(client, pid, bytes(32), glb, map="orm").status_code == 200
+    assert repaint.calls[-1][5] == maps / "orm.unpainted.png"       # never painted: kept now
+    assert store.get_prop("Demo", pid)["projection"]["painted_maps"] == \
+        {"basecolor": projects_mod.OWN_KEPT, "orm": projects_mod.OWN_KEPT}
 
 
 def test_api_paint_is_refused_while_the_prop_is_baked(hub: Any) -> None:
@@ -851,6 +1021,21 @@ def test_launcher_runs_one_bake_at_a_time_and_cancel_kills_it(launcher: Any) -> 
         pids.append(others.tasks[task].proc.pid)
     assert not any(pid_alive(pid) for pid in pids)
     assert sorted(p.name for p in (prop_dir / "projection").iterdir()) == ["bake_001"]
+
+
+def test_launcher_writes_no_line_per_request(launcher: Any) -> None:
+    """The hub's watch reads a tool's console writes as work: the server's access log stays quiet, its other logs
+    do not."""
+    module = launcher[0]
+    access = logging.getLogger("uvicorn.access")
+    filters = list(access.filters)
+    try:
+        module.quiet_access_log()
+        record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, '"GET /spellcast/bake/1" 200', (), None)
+        assert not access.filter(record)
+        assert logging.getLogger("uvicorn.error").filter(record)
+    finally:
+        access.filters[:] = filters
 
 
 def test_launcher_reports_what_went_wrong(launcher: Any) -> None:

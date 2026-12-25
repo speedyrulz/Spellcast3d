@@ -13,16 +13,21 @@ settings.
 
 ## What the update does
 
-1. Checks that Spellcast3D and no installer are running. If one is, it stops and changes nothing.
+1. Checks that neither Spellcast3D nor an installer is running. If one is, it stops and changes nothing.
 2. Downloads only the newest commit (`git fetch --depth 1`) and moves to it with `git reset --keep`. That works even
    if the published history was rewritten, but it **refuses to overwrite a file you edited** inside the Spellcast3D
    folder. Git names the file. Undo the edit or move the file away, and run the update again.
-3. Updates the tools (git submodules, shallow) to their pinned commits. TriFlow is checked out byte-for-byte (see
-   [Licences](Licences)). If only TriFlow fails, the other tools are still updated.
+3. Updates the tools (git submodules, shallow) to their pinned commits. A tool your copy doesn't have yet is
+   cloned from its pinned line only, not from its repository's default branch. TriFlow is checked out
+   byte-for-byte (see [Licences](Licences)). If only TriFlow fails, the other tools are still updated.
 4. Runs the installer, which reinstalls only the components whose fingerprint changed: requirements, wheels, the
    tool's commit, pins.
 
 If the download fails, nothing is changed. Check your connection and try again.
+
+An update can bring new AI models. Hi3D's (11.4 GB), if they are missing, download by themselves at the next start,
+once the installer is through. Direct3D-V3's are downloaded the first time you pick or use it. See
+[Models and Disk Space](Models-and-Disk-Space).
 
 ## A copy without git
 

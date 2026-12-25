@@ -308,34 +308,6 @@ test('the props list draws each prop of a job as it stands: bar and pulse, still
   assert.deepEqual([1, 2, 3].map((n) => tile(n).dataset.badge), [undefined, undefined, undefined], 'the clock is gone once a prop is begun');
 });
 
-test('a stage may put a box to tick beside each tile: a click on it goes to the stage alone, a click on the tile selects the prop', () => {
-  reset({ props: [prop(1), prop(2), prop(3)] });
-  const heard = [];
-  const list = createPropList({ select: (id) => heard.push(`select ${id}`), check: (id) => heard.push(`check ${id}`) });
-  const chosen = new Set(['p_2']);
-  // The stage offers a box for the first two props only.
-  const stage = { ...MESH, tileCheck: (p) => (p.id === 'p_3' ? null : { on: chosen.has(p.id), title: chosen.has(p.id) ? 'Chosen' : 'Choose it' }) };
-  list.render(ctxOf(), stage, 'p_1');
-  const box = (n) => list.tile(`p_${n}`).byClass('tile-check')[0];
-  assert.deepEqual([1, 2, 3].map((n) => box(n).hidden), [false, false, true]);
-  assert.deepEqual([1, 2].map((n) => [box(n).getAttribute('role'), box(n).getAttribute('aria-checked'), box(n).title]),
-    [['checkbox', 'false', 'Choose it'], ['checkbox', 'true', 'Chosen']]);
-  assert.equal(box(1).getAttribute('aria-label'), 'Choose it: Barrel');
-  assert.equal(list.el.classList.contains('checks'), true, 'the list makes room for the boxes');
-  let stopped = 0;
-  box(1).fire('click', { stopPropagation() { stopped += 1; } });
-  assert.deepEqual([heard, stopped], [['check p_1'], 1], 'the tile under it hears nothing: the prop is not selected');
-  list.tile('p_1').fire('click', {});
-  assert.deepEqual(heard, ['check p_1', 'select p_1']);
-  chosen.add('p_1');
-  list.render(ctxOf(), stage, 'p_1');
-  assert.equal(box(1).getAttribute('aria-checked'), 'true');
-  // A stage without boxes: none shows, and the list is as narrow as ever.
-  list.render(ctxOf(), MESH, 'p_1');
-  assert.deepEqual([1, 2, 3].map((n) => box(n).hidden), [true, true, true]);
-  assert.equal(list.el.classList.contains('checks'), false);
-});
-
 test('a tileable texture says so on its tile, top left, in every stage', () => {
   const texture = (settings) => ({ ...prop(1), images: { ...prop(1).images, settings } });
   reset({ props: [texture({ tileable: true }), prop(2)] });
@@ -426,13 +398,38 @@ test('the call to action leads down even with nothing to make, unless its stage 
     { go() {}, cta() {}, plus() {}, row() {} });
   const cta = column.el.byClass('cta')[0];
   const draw = (gate, hover = 'What it does.') => {
-    column.render({ ...RETOPO, ctaEnabled: () => gate, ctaHover: hover }, { ...ctxOf(), stageId: 'retopo' });
+    column.render(RETOPO, { ...ctxOf(), stageId: 'retopo' }, null, { next: 'projection', label: 'Project textures', hover, gate });
     return [cta.classList.contains('disabled'), cta.getAttribute('aria-disabled'), column.el.byClass('sr-only')[0].textContent];
   };
   assert.deepEqual(draw({ enabled: true }), [false, 'false', 'What it does.']);
   assert.deepEqual(draw({ enabled: false, hint: 'Nothing yet.' }), [false, 'false', 'What it does.'], 'it still leads down');
   assert.deepEqual(draw({ enabled: false, blocked: true, hint: 'Pick them first.' }, 'Pick them first.'),
     [true, 'true', 'Pick them first.'], 'held back: disabled, and its hover says why');
+});
+
+test('the stage\'s own button over the call to action ("Bake 3 props") is made as every stage\'s own button: it pops on arriving there, and never rings', async () => {
+  const { createColumn } = await load('shell/column.js');
+  const { popAfterCues } = await load('stages/common.js');
+  reset({ props: [prop(1)] });
+  const column = createColumn({ list: { el: new FakeEl('div'), tail: new FakeEl('div') }, statusLine: { el: new FakeEl('div') } },
+    { go() {}, cta() {}, plus() {}, row() {} });
+  const bakes = { ...RETOPO, rowAction: () => ({ label: 'Bake 3 props', icon: 'sun', hint: 'Bakes 3 props.', run() {} }) };
+  column.render(bakes, { ...ctxOf(), stageId: 'projection' }, null, null);
+  const [row] = column.el.byClass('row-action');
+  assert.deepEqual([row.textContent, row.hidden, row.classList.contains('stage-go')], ['Bake 3 props', false, true]);
+  const played = [];
+  const { animate } = FakeEl.prototype;
+  FakeEl.prototype.animate = function (frames, timing) {
+    played.push([this === row, frames.map((f) => f.transform || f.boxShadow).join(' ')]);
+    return animate.call(this, frames, timing);
+  };
+  try {
+    popAfterCues([0], column.el);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  } finally {
+    FakeEl.prototype.animate = animate;
+  }
+  assert.deepEqual(played, [[true, 'none scale(1.18) none']]);
 });
 
 // ---- the workbench ------------------------------------------------------------------------------------
@@ -1180,4 +1177,306 @@ test('the steps the fixtures name are the launcher\'s: each prop\'s fraction res
   const ends = Object.values(PARTS).map(([, end]) => end);
   assert.deepEqual(ends, [...ends].sort((a, b) => a - b));
   assert.deepEqual(Object.keys(PARTS), ['cutout', 'camera', 'features', 'ss', 'cond_lr', 'lr', 'upsample', 'cond_hr', 'hr', 'tex', 'finish']);
+});
+
+test('the header shows where the artist is among the stages, and a stage clicked asks the shell to go there', async () => {
+  const { mountHeader } = await load('shell/header.js');
+  const { STAGES, emit, on } = await load('store.js');
+  reset({ props: [prop(1)] });
+  store.projects = [];
+  store.project.ui = { stage: 'omnitexture' };
+  const host = new FakeEl('header');
+  mountHeader(host);
+  const steps = () => host.byClass('st-step');
+  assert.deepEqual(steps().map((s) => s.byClass('st-name')[0].textContent),
+    ['Images', '3D', '3D-Refine', 'Omni-Texture', 'Retopo', 'Projection', 'All Pivots', 'Export']);
+  assert.equal(host.byClass('st-n').length, 0, 'the stages by their names alone, no numbers');
+  const marks = () => steps().map((s) => (s.classList.contains('on') ? 'on' : s.classList.contains('past') ? 'past' : '')).join(',');
+  assert.equal(marks(), 'past,past,past,on,,,,');
+  assert.deepEqual(steps().map((s) => s.getAttribute('aria-current')), [null, null, null, 'step', null, null, null, null]);
+  assert.deepEqual(host.byClass('st-link').map((l) => l.classList.contains('past')), [true, true, true, false, false, false, false], 'the line is lit as far as the artist is');
+  assert.equal(host.byClass('tagline').length, 0);
+  // A click asks; the shell moves the page and says where it is.
+  const asked = [];
+  on('goto-stage', (stage) => asked.push(stage));
+  steps()[5].click();
+  steps()[0].click();
+  assert.deepEqual(asked, ['projection', 'images']);
+  assert.equal(marks(), 'past,past,past,on,,,,', 'not there until the shell says so');
+  store.project.ui.stage = 'images';
+  emit('stage', 'images');
+  assert.equal(marks(), 'on,,,,,,,');
+  store.project.ui.stage = STAGES.at(-1);
+  emit('stage', STAGES.at(-1));
+  assert.equal(marks(), 'past,past,past,past,past,past,past,on');
+  // No project open: no stages.
+  const open = store.project;
+  store.project = null;
+  emit('project', {});
+  assert.equal(host.byClass('stage-trail')[0].hidden, true);
+  store.project = open;
+  emit('project', {});
+  assert.equal(host.byClass('stage-trail')[0].hidden, false);
+});
+
+test('a stage clicked in the header: back to any, on to a later one as far as no stage on the way holds the props back', async () => {
+  const { heldOnTheWay } = await load('shell/stages.js');
+  const gates = { retopo: { enabled: false, blocked: true, hint: 'Every prop needs a picked clean mesh first.' }, images: { enabled: false },
+    mesh: { enabled: true }, omnitexture: undefined, projection: { enabled: true, blocked: true } };
+  const asked = [];
+  const gateOf = (stage) => { asked.push(stage); return gates[stage]; };
+  assert.equal(heldOnTheWay('images', 'retopo', gateOf), null, 'up to the stage that holds them');
+  assert.deepEqual(asked, ['images', 'mesh', 'refine', 'omnitexture'], 'only the stages left behind are asked');
+  assert.deepEqual(heldOnTheWay('images', 'projection', gateOf), { stage: 'retopo', hint: 'Every prop needs a picked clean mesh first.' });
+  assert.deepEqual(heldOnTheWay('retopo', 'export', gateOf), { stage: 'retopo', hint: 'Every prop needs a picked clean mesh first.' });
+  assert.equal(heldOnTheWay('projection', 'export', gateOf), null, 'a stage with work to do holds nothing back');
+  asked.length = 0;
+  assert.equal(heldOnTheWay('export', 'images', gateOf), null);
+  assert.equal(heldOnTheWay('retopo', 'retopo', gateOf), null);
+  assert.deepEqual(asked, [], 'the way back is always free');
+});
+
+test('arriving at a stage with number boxes or a choice on the tiles: a ring out of each in view, none from a tile scrolled away', () => {
+  reset({ props: [prop(1), prop(2), prop(3)] });
+  const list = createPropList({ select() {} });
+  const offer = { values: [2], count: 3, min: 0.1, max: 99, decimals: 2, unit: 'k verts', title: 'Sizes' };
+  const stage = { ...MESH, tileSizes: (p) => (p.id === 'p_2' ? null : offer) };
+  list.render(ctxOf(), stage, 'p_1');
+  const box = (top) => () => ({ left: 10, top, right: 210, bottom: top + 30, width: 200, height: 30 });
+  list.scroller.getBoundingClientRect = () => ({ left: 0, top: 100, right: 300, bottom: 600, width: 300, height: 500 });
+  const sizes = (n) => list.tile(`p_${n}`).byClass('tile-sizes')[0];
+  sizes(1).getBoundingClientRect = box(300);
+  sizes(2).getBoundingClientRect = box(450);       // (a tile without boxes: hidden)
+  sizes(3).getBoundingClientRect = box(900);       // (scrolled out of the list)
+  const rings = () => document.body.children.filter((e) => e.className === 'ripple');
+  const before = rings().length;
+  const played = [];
+  const { animate } = FakeEl.prototype;
+  FakeEl.prototype.animate = function (frames, timing) {
+    played.push([this.className, timing?.iterations, timing?.duration, frames.at(-1).boxShadow]);
+    return animate.call(this);
+  };
+  const realNow = Date.now;
+  let clock = realNow();              // (the test's own clock from before the ring: what is left of it is exact)
+  Date.now = () => clock;
+  let rang;
+  try {
+    rang = list.beckonTiles();
+  } finally {
+    FakeEl.prototype.animate = animate;
+    Date.now = realNow;
+  }
+  const made = rings().slice(before);
+  assert.equal(made.length, 1);
+  assert.match(made[0].style.cssText, /left: 10px; top: 300px; width: 200px; height: 30px/);
+  assert.deepEqual(played, [['ripple', 1, 900, '0 0 0 48px rgba(139, 125, 255, 0)']],
+    'one ring, once, reaching 48 px out; the boxes themselves do not move');
+  assert.equal(rang, 900, 'how long it lasts: the stage\'s button pops as it fades');
+  Date.now = () => clock;
+  try {
+    // Asked again while it goes on (the pointer onto the stage's button just then): no second ring over it.
+    clock += 300;
+    const ringing = rings().length;
+    assert.deepEqual([list.beckonTiles(), rings().length], [600, ringing], 'what is left of the one ring');
+    // 3D-Refine's and Omni-Texture's choice on the tiles rings the same way.
+    clock += 1000;
+    const choosing = { ...MESH, tileChoice: () => ({ options: [{ value: 'skip', label: 'Skip' }, { value: 'go', label: 'Go' }],
+      value: 'skip', title: 'Whether', chosen: false }) };
+    list.render(ctxOf(), choosing, 'p_1');
+    const choice = (n) => list.tile(`p_${n}`).byClass('tile-choice')[0];
+    choice(1).getBoundingClientRect = box(200);
+    choice(2).getBoundingClientRect = box(350);
+    choice(3).getBoundingClientRect = box(900);
+    const ringsBefore = rings().length;
+    assert.equal(list.beckonTiles(), 900);
+    assert.deepEqual(rings().slice(ringsBefore).map((r) => /top: (\d+)px/.exec(r.style.cssText)[1]), ['200', '350']);
+    // Neither on the tiles (3D, say): nothing rings, and the button pops at once.
+    clock += 1000;
+    list.render(ctxOf(), MESH, 'p_1');
+    const none = rings().length;
+    assert.equal(list.beckonTiles(), 0);
+    assert.equal(rings().length, none);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test('a stage may put buttons on each tile to pick one of: a click on another goes to the stage alone, the tile is not selected', () => {
+  reset({ props: [prop(1), prop(2)] });
+  const heard = [];
+  const list = createPropList({ select: (id) => heard.push(`select ${id}`), choose: (id, value) => heard.push(`choose ${id} ${value}`) });
+  const picked = { p_1: '1536' };
+  const stage = { ...MESH, tileChoice: (p) => (p.id === 'p_2' ? null : {
+    options: [{ value: '1536', label: '1.5K', title: 'One' }, { value: '1536,1536', label: '1.5K+1.5K', title: 'Two' }],
+    value: picked[p.id], title: 'Passes', chosen: picked[p.id] === '1536,1536',
+  }) };
+  list.render(ctxOf(), stage, 'p_1');
+  const row = (n) => list.tile(`p_${n}`).byClass('tile-choice')[0];
+  const outlined = () => [1, 2].map((n) => list.tile(`p_${n}`).classList.contains('chosen'));
+  assert.deepEqual(outlined(), [false, false]);
+  const buttons = () => row(1).byClass('tile-choice-btn');
+  assert.deepEqual([row(1).hidden, row(2).hidden], [false, true]);
+  assert.deepEqual(buttons().map((b) => [b.textContent, b.classList.contains('on'), b.title]),
+    [['1.5K', true, 'One'], ['1.5K+1.5K', false, 'Two']]);
+  assert.equal(row(1).getAttribute('aria-label'), 'Passes: Barrel');
+  buttons()[0].click();
+  buttons()[1].click();
+  let stopped = 0;
+  row(1).fire('click', { stopPropagation() { stopped += 1; } });
+  assert.deepEqual([heard, stopped], [['choose p_1 1536,1536'], 1], 'the one on is no news; the prop is not selected');
+  list.tile('p_1').fire('click', {});
+  assert.deepEqual(heard, ['choose p_1 1536,1536', 'select p_1'], 'a click on the tile selects it');
+  picked.p_1 = '1536,1536';
+  list.render(ctxOf(), stage, 'p_1');
+  assert.deepEqual(buttons().map((b) => b.classList.contains('on')), [false, true]);
+  assert.deepEqual(outlined(), [true, false], 'the stage is to work on it: its tile is outlined');
+  list.render(ctxOf(), MESH, 'p_1');
+  assert.equal(row(1).hidden, true, 'a stage without them');
+  assert.deepEqual(outlined(), [false, false]);
+});
+
+test('a deck\'s views show beside it however the pointer comes onto the tile: also from below, over the buttons or the number boxes', () => {
+  const deck = {
+    ...prop(1), images: { chosen: 'images/0001.png', candidates: ['images/0001.png', 'images/0002.png'],
+      views: [{ view: 'front', src: 'images/0001.png', rect: null }, { view: 'back', src: 'images/0002.png', rect: null }] },
+  };
+  reset({ props: [deck, prop(2)] });
+  const list = createPropList({ select() {}, choose() {}, sizes() {} });
+  document.body.append(list.el);
+  const shown = () => document.body.byClass('tile-views').length;
+  const offers = {
+    choice: { ...MESH, tileChoice: () => ({ options: [{ value: 'skip', label: 'Skip', title: '' }], value: 'skip', title: 'Pick' }) },
+    sizes: { ...MESH, tileSizes: () => ({ values: [2], count: 1, min: 0.1, max: 99, decimals: 2, unit: 'k', title: 'Sizes' }) },
+  };
+  for (const [name, stage] of Object.entries(offers)) {
+    list.render(ctxOf(), stage, null);
+    const tile = list.tile('p_1');
+    const [over] = tile.byClass(name === 'choice' ? 'tile-choice' : 'tile-sizes');
+    const [pic] = tile.byClass('tile-pic');
+    tile.fire('mouseenter');                 // (from below: the tile and its controls at once)
+    over.fire('mouseenter');
+    assert.equal(shown(), 0, `${name}: none over the controls`);
+    over.fire('mouseleave', { relatedTarget: pic });
+    assert.equal(shown(), 1, `${name}: the views as the pointer goes up onto the picture`);
+    // Out of the tile, down, over the controls: gone, whichever of the two hears it first.
+    for (const order of [[over, tile], [tile, over]]) {
+      tile.fire('mouseenter');
+      over.fire('mouseenter');
+      for (const el of order) el.fire('mouseleave', { relatedTarget: document.body });
+      assert.equal(shown(), 0, `${name}: gone with the pointer`);
+    }
+  }
+  list.el.remove();
+});
+
+test('a skipped stage is passed over: the stage after, the stage before, what holds the props back, and the call to action', async () => {
+  const { callToAction, heldOnTheWay, nextStage, prevStage, skippedStages, SKIPPABLE } = await load('shell/stages.js');
+  assert.deepEqual(SKIPPABLE, ['refine', 'omnitexture', 'retopo', 'projection', 'pivots'], 'never the first two stages, nor the last');
+  const way = (skip) => ['images', 'mesh', 'omnitexture', 'retopo', 'projection', 'pivots', 'export'].map((s) => `${prevStage(s, skip) || '-'}<${s}>${nextStage(s, skip) || '-'}`);
+  assert.deepEqual(way(['refine']), ['-<images>mesh', 'images<mesh>omnitexture', 'mesh<omnitexture>retopo', 'omnitexture<retopo>projection',
+    'retopo<projection>pivots', 'projection<pivots>export', 'pivots<export>-']);
+  assert.deepEqual(way(['refine', 'pivots']).slice(4), ['retopo<projection>export', 'projection<pivots>export', 'projection<export>-'],
+    'All Pivots skipped: Projection leads to Export');
+  assert.deepEqual([nextStage('mesh', []), prevStage('omnitexture', []), prevStage('refine', []), nextStage('refine', [])],
+    ['refine', 'refine', 'mesh', 'omnitexture'], '3D-Refine taken in: between 3D and Omni-Texture');
+  assert.deepEqual(way(['refine', 'omnitexture', 'retopo', 'projection']), ['-<images>mesh', 'images<mesh>pivots', 'mesh<omnitexture>pivots',
+    'mesh<retopo>pivots', 'mesh<projection>pivots', 'mesh<pivots>export', 'pivots<export>-'], 'from a skipped stage too, should the artist have gone there');
+  assert.deepEqual(way(['refine', 'retopo']).slice(2, 5), ['mesh<omnitexture>projection', 'omnitexture<retopo>projection', 'omnitexture<projection>pivots']);
+  // The setting is read as the stages that may be skipped, whatever else a file holds.
+  store.settings = { skip_stages: ['projection', 'images', 'omnitexture', 'nonsense'] };
+  assert.deepEqual(skippedStages(), ['omnitexture', 'projection']);
+  assert.equal(nextStage('mesh'), 'refine');
+  store.settings = null;
+  assert.deepEqual(skippedStages(), [], 'until the settings are read: every stage is on the way, as in a new installation');
+  // A skipped stage holds nothing back.
+  const held = { enabled: false, blocked: true, hint: 'Pick them first.' };
+  const gateOf = (stage) => (stage === 'retopo' ? held : { enabled: true });
+  assert.deepEqual(heldOnTheWay('mesh', 'export', gateOf, []), { stage: 'retopo', hint: 'Pick them first.' });
+  assert.equal(heldOnTheWay('mesh', 'export', gateOf, ['retopo']), null);
+  const R = ['refine'];       // (the views below are those of the stages without 3D-Refine)
+  // The call to action is the entered stage's: its words, its explanation, its work; the stage left says whether
+  // its props may go, and the entered one whether it takes them.
+  const ran = [];
+  const views = {
+    mesh: { ctaEnabled: () => ({ enabled: true }) },
+    omnitexture: { enter: { label: 'Omni-Texture', hover: 'Paint some.' }, ctaEnabled: () => ({ enabled: true }) },
+    retopo: { enter: { label: 'Retopo', hover: () => 'Clean meshes.', gate: () => ({ enabled: false, hint: 'Models first.' }), run: () => ran.push('retopo') },
+      ctaEnabled: () => held },
+    projection: { enter: { label: 'Project textures', hover: 'Bake.' }, ctaEnabled: () => ({ enabled: true }) },
+    pivots: { enter: { label: 'All Pivots', hover: 'Place.' }, ctaEnabled: () => ({ enabled: true }) },
+    export: { enter: { label: 'Export all', hover: 'Save.', gate: () => ({ enabled: true }) } },
+  };
+  const asked = [];
+  const call = (stage, skip) => callToAction(views, stage, (s) => { asked.push(s); return {}; }, skip);
+  assert.deepEqual(call('mesh', R), { next: 'omnitexture', label: 'Omni-Texture', hover: 'Paint some.', gate: { enabled: true } });
+  assert.deepEqual(call('omnitexture', R), { next: 'retopo', label: 'Retopo', hover: 'Clean meshes.', gate: { enabled: false, hint: 'Models first.' } });
+  assert.deepEqual(asked, ['mesh', 'omnitexture', 'retopo', 'retopo'], 'each view is asked with its own context');
+  assert.deepEqual(call('retopo', R), { next: 'projection', label: 'Project textures', hover: 'Pick them first.', gate: held },
+    'held back: the hover says why, whatever the next stage would explain');
+  assert.deepEqual(call('mesh', [...R, 'omnitexture', 'retopo', 'projection']), { next: 'pivots', label: 'All Pivots', hover: 'Place.', gate: { enabled: true } });
+  assert.deepEqual(call('mesh', [...R, 'omnitexture', 'retopo', 'projection', 'pivots']), { next: 'export', label: 'Export all', hover: 'Save.', gate: { enabled: true } });
+  assert.deepEqual(call('mesh', [...R, 'omnitexture']).label, 'Retopo');
+  assert.equal(call('export', R), null, 'the last stage has none');
+  assert.deepEqual(ran, [], 'asking never does the work');
+});
+
+test('the stages as they are: every call to action is the next stage\'s, and with those in the middle skipped 3D leads to Export', async () => {
+  const { callToAction, loadViews } = await load('shell/stages.js');
+  const views = await loadViews();
+  reset({ props: [prop(1)] });
+  const label = (stage, skip = []) => callToAction(views, stage, () => ctxOf(), skip)?.label ?? null;
+  assert.deepEqual(['images', 'mesh', 'refine', 'omnitexture', 'retopo', 'projection', 'pivots', 'export'].map((s) => label(s)),
+    ['Generate 3D', '3D-Refine', 'Omni-Texture', 'Retopo', 'Project textures', 'All Pivots', 'Export all', null]);
+  assert.equal(label('mesh', ['refine']), 'Omni-Texture', 'as a new installation has it: 3D-Refine passed over');
+  const skip = ['refine', 'omnitexture', 'retopo', 'projection'];
+  assert.deepEqual([label('images', skip), label('mesh', skip), label('mesh', [...skip, 'pivots'])],
+    ['Generate 3D', 'All Pivots', 'Export all']);
+  for (const view of Object.values(views)) assert.equal('onCta' in view || 'ctaLabel' in view || 'ctaHover' in view, false, view.id);
+});
+
+test('the header: a "Skip" button under each stage that may be skipped; a skipped stage is fainter and can be taken in again', async () => {
+  const { mountHeader } = await load('shell/header.js');
+  const { emit } = await load('store.js');
+  reset({ props: [prop(1)] });
+  store.projects = [];
+  store.project.ui = { stage: 'mesh' };
+  store.settings = { skip_stages: [] };
+  const sent = [];
+  const fetchWas = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => {
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (init.method === 'PATCH') sent.push([path, body]);
+    return { status: 200, text: async () => JSON.stringify({ ...store.settings, ...body }) };
+  };
+  try {
+    const host = new FakeEl('header');
+    mountHeader(host);
+    const cells = host.byClass('st-cell');
+    const name = (cell) => cell.byClass('st-name')[0].textContent;
+    assert.deepEqual(cells.filter((c) => c.byClass('st-skip').length).map(name), ['3D-Refine', 'Omni-Texture', 'Retopo', 'Projection', 'All Pivots']);
+    const retopo = cells.find((c) => name(c) === 'Retopo');
+    const [step] = retopo.byClass('st-step');
+    const [skip] = retopo.byClass('st-skip');
+    assert.deepEqual([skip.textContent, step.classList.contains('skipped'), step.getAttribute('title')], ['Skip', false, null]);
+    assert.match(cells[0].byClass('st-step')[0].getAttribute('title'), /^Give every prop its picture/, 'the others keep their tooltip');
+    const settled = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setTimeout(r, 0)); };
+    skip.click();
+    await settled();
+    assert.deepEqual(sent, [['/api/settings', { skip_stages: ['retopo'] }]]);
+    assert.deepEqual([skip.textContent, step.classList.contains('skipped')], ['Don’t skip', true]);
+    // Another is added in the stages' order; the first is taken in again.
+    cells.find((c) => name(c) === 'Omni-Texture').byClass('st-skip')[0].click();
+    await settled();
+    skip.click();
+    await settled();
+    assert.deepEqual(sent.slice(1), [['/api/settings', { skip_stages: ['omnitexture', 'retopo'] }], ['/api/settings', { skip_stages: ['omnitexture'] }]]);
+    assert.deepEqual([skip.textContent, step.classList.contains('skipped')], ['Skip', false]);
+    // The setting changed elsewhere: the header follows.
+    store.settings = { skip_stages: ['projection'] };
+    emit('settings');
+    assert.deepEqual(host.byClass('st-step').map((s) => s.classList.contains('skipped')), [false, false, false, false, false, true, false, false]);
+  } finally {
+    globalThis.fetch = fetchWas;
+    store.settings = null;
+  }
 });

@@ -12,12 +12,16 @@ paints them in one go and they agree in colour. A view's camera then looks at it
     {"cmd": "load", "glb": <the 3D model>, "work": <folder for the pictures>, "size": 1024, "views": <optional count>,
      "together": <optional: the sides a sheet may have, e.g. [1024, 1152, ... 2048]>,
      "plan": <optional: false for a repaint ("look"): the views are not looked through ahead>,
+     "depth": <optional, true: the pictures asked for after it show the depth maps (a job's), so every view's is
+               made as it is looked through ahead; else when a picture first shows it>,
      "skip": <optional: indices of views laid out as the others but painting nothing, as if their cameras were
               not there (a view the artist took off: the result composed again from the pictures kept)>,
      "kept_plan": <optional: the plan another worker kept of this model and these views ("keep_plan"), taken in
                    place of making it when it fits. Nothing is looked through then: pictures go on as they come
-                   ("agree": false) and no cut of a view is kept>}
-        -> {"views": [names], "texture": [w, h], "faces": n,
+                   ("agree": false) and no cut of a view is kept>,
+     "layout": <optional: how the views are laid out in their sheets, of omnitexture_sheets.LAYOUTS - a result is
+                composed again with its views where they were painted; a new painting leaves it out>}
+        -> {"views": [names], "texture": [w, h], "faces": n, "layout": <as above: the one used>,
             "sheets": [{"size": its side, "views": [indices, as the words name them], "scale": the model's size in
                         it against a view alone}],
             "windows": [per view its window in its sheet: [x, y, width, height]]}: the pictures to paint, a view
@@ -48,7 +52,8 @@ paints them in one go and they agree in colour. A view's camera then looks at it
      "mask": <optional: false leaves the mask picture and "paint" out - they wait for the plan, the pictures
               Qwen-Image is given do not: asked so, they are there as soon as the model is read ("mask" follows)>}
         -> the pictures for view k, alone in its picture, in work/: <k>_<name>_render.png (picture 1: the model's
-           depth map, white near, on black; also the picture Qwen-Image starts from; the settings' test may ask
+           depth map, white near, on black, its creases shaded by its ambient occlusion: omnitexture_views
+           openness; also the picture Qwen-Image starts from; the settings' test may ask
            for the model in plain clay grey lit from slightly to the side, its own texture, or its normal map as
            the camera sees it, instead of the depth), <k>_<name>_model.png (picture 2: the model with its own
            texture, the 3D stage's, nothing painted over it) and <k>_<name>_mask.png (where the painting goes onto
@@ -63,10 +68,12 @@ paints them in one go and they agree in colour. A view's camera then looks at it
            colour at the albedo's brightness (keep_colour); "keep" saves what was projected; "layer" saves this
            view's share alone as a texture of the model (over LAYER_GREY, which is wherever it painted nothing),
            which the page shows on the model.
-    {"cmd": "finish", "out": <glb to write>, "tone": <optional: false leaves the model's own texture as it is>,
+    {"cmd": "finish", "out": <glb to write>, "maps": <the glb whose other maps it holds>,
+     "tone": <optional: false leaves the model's own texture as it is>,
      "hand_paint": <optional: a paint layer (below) to lay over the texture>, "unpainted": <optional: the glb
                    without it>}
-        -> the 3D model with the new texture (its other maps and the geometry as they were) -> {"glb", "stats"}.
+        -> the model "maps" names (one of this surface) with the new texture as its base colour: Omni-Texture paints
+           that alone, every other map stays as that model holds it -> {"glb", "stats"}.
            Where no camera painted, the model's own texture stays, retinted to the paintings' tone (match_tone);
            stats "own": the share of the texture that is mostly its own
     {"cmd": "look", "eye": [x, y, z], "forward": [..], "up": [..], "tan": <the tangent of half the picture's angle>,
@@ -91,8 +98,8 @@ paints them in one go and they agree in colour. A view's camera then looks at it
            as a seam between views is -> {"painted": texels}; then "finish" with "tone": false
     {"cmd": "fades", "repaints": [{"mask", "picture", "eye", "forward", "up", "tan", "wide", "size", "fade",
                                    "hidden", "layer", "hand_paint", "unpainted"}, ..],
-     "outs": [<glb or null per repaint>] or null, "earlier": [<optional: repaints as above, oldest first>],
-     "gently": <optional>}
+     "outs": [<glb or null per repaint>] or null, "maps": <as "finish"'s, when a model is written>,
+     "earlier": [<optional: repaints as above, oldest first>], "gently": <optional>}
         -> the repaints put onto the model as loaded, one after the other, each as "look" ("pictures": false) and
            "repaint" (its kept picture) with its fade - a "hidden" one puts nothing on -, then what was
            painted by hand on its step over it ("hand_paint": its paint layer, below); the model after each
@@ -109,8 +116,8 @@ paints them in one go and they agree in colour. A view's camera then looks at it
            model, or the pointer is at its pictures or at a repaint's slider). "ahead": the repaint whose weights
            at the slider's other fades are worked out too -> {"painted": [texels per repaint laid]}
     {"cmd": "texture", "glb": <another model of the prop loaded: the same surface>}
-        -> that model in the loaded one's place, for "fades" to put the repaints onto: its file and its texture
-           are read, the surface and what is kept of the repaints stay (the painted views hidden, or shown
+        -> that model in the loaded one's place, for "fades" to put the repaints onto: its texture is read, the
+           surface and what is kept of the repaints stay (the painted views hidden, or shown
            again: the repaints go onto the other texture) -> {"texture": [w, h]}
     {"cmd": "blur", "pictures": [paths], "side": px, "out": <folder>, "size": 1024}   (needs no "load")
     {"cmd": "together", "pictures": [paths], "out": <.png>}   (needs no "load")
@@ -122,6 +129,8 @@ paints them in one go and they agree in colour. A view's camera then looks at it
     {"cmd": "fit", "picture": <path>, "out": <path>, "most": px, "step": px}   (needs no "load")
         -> the picture made ready for the lighting pass (fit(): a repaint's example, before its lighting is taken
            off) -> {"picture", "size": [width, height]}
+    {"cmd": "cut", "picture": <path>, "rect": [x, y, w, h], "out": <.png>}   (needs no "load")
+        -> that part of the picture saved as "out" (cut(): a view sliced out of a sheet) -> {"picture": out}
     {"cmd": "hand_paint", "model": <the step's glb as it was made>, "layer": <its paint layer .png>,
      "patch": <raw RGBA of the texture's size>, "width", "height", "out": <the step's glb>}   (needs no "load")
         -> what the page's hand painted since its last save (the patch: alpha 0 where nothing changed) into the
@@ -130,6 +139,9 @@ paints them in one go and they agree in colour. A view's camera then looks at it
            model's own), encoded once from the model as made -> {"painted": texels, "texture": [w, h]}.
            Without "patch", "width" and "height": only "out", the model with the layer as it is (a step's hand
            paint on another model of the prop: its painted views hidden, or shown again) -> {"texture": [w, h]}
+           Either way every other map is the model's own: a step's model as made holds the step's.
+    {"cmd": "with_maps", "model": <glb>, "maps": <a glb of the same surface>, "out": <glb>}   (needs no "load")
+        -> "out" the model "maps" names with the base colour of "model", as stored -> {}
 
 The mask is ours alone: Qwen-Image paints the whole model from picture 1 and the start, and the mask picks what of
 it goes onto the model - every surface this camera sees facing it at FACING or more (smoothed normals), the same
@@ -142,12 +154,15 @@ goes onto its texels at its weight, mixed over what the paint holds so that ever
 the order.
 
 Pictures painted apart differ in tone, and they meet on the model: every picture after the first goes on in the tone
-of those before it (Prop._agree; omnitexture_tone).
+of those before it (Prop._agree; omnitexture_tone) - per colour over the whole picture, then place by place on the
+model, where one picture is darker than the others on one part and lighter on another.
 
 Answers are {"ok": true, ...} or {"error": "<words for the artist>", "kind": "user" | "internal"}.
 
-From the load on, the worker works ahead on a thread of its own: what every camera sees of the model (rays, hits,
-texels, depths, facing), then the plan from it, which the first mask and the first painting wait for.
+From the load on, the worker works ahead on threads of its own: what every camera sees of the model (rays, hits,
+texels, depths, facing) and, for a load with "depth", its depth map, shaded - a job's first picture then waits for
+nothing else, and a worker started for the job's next prop has it made by its turn -; then the plan from what the
+cameras see, which the first mask and the first painting wait for.
 """
 
 from __future__ import annotations
@@ -173,12 +188,16 @@ from omnitexture_masks import SNAP, clean, closing, grow, snaps
 from omnitexture_model import RASTER_PARTS, open_base_colour, pixels, read_model, texels
 from omnitexture_pixels import between, four_around, nearest
 from omnitexture_repaint import Look, Repaints
-from omnitexture_sheets import Sheet, lay_out
-from omnitexture_tone import (LAYER_GREY, keep_colour, laid_over, match_tone, on_clay, recolour, to_bytes,
-                               tone_table)
-from omnitexture_views import VIEWS, Camera, PageLens, Sight, faced, page_lens, see
+from omnitexture_rows import Rows
+from omnitexture_sheets import IN_ROWS, Sheet, lay_out
+from omnitexture_tone import (LAYER_GREY, keep_colour, laid_over, match_tone, on_clay, recolour, retone, to_bytes,
+                               tone_by_place, tone_table)
+from omnitexture_views import (VIEWS, Camera, Met, PageLens, Sight, depth_grey, faced, meet, openness, page_lens,
+                               see)
 
 WEBP_QUALITY = 95
+TOGETHER_GAP = 0.05          # of the largest figure's longer side: the white left between two figures (together)
+TOGETHER_OUTLINE = 384       # px: how large the figures' outlines are laid out at the most
 QUICK_PNG = 3                # zlib level of a PNG texture written quickly (a third of level 6's time, 6 % larger)
 SEAM = 0.008                 # of the texture's width: the texels a seam's blend is across (16 at 2048, 8 at 1024)
 DEPTH_TOLERANCE = 0.003      # of the model's diagonal: a texel this close behind the surface a pixel sees is seen
@@ -190,7 +209,9 @@ LAYER_QUALITY = 90           # the layer's WebP quality (it is looked at, never 
 LAYER_SIDE = 2048            # ... and its side at most: the page holds several on the graphics card at once, and a
                              # repaint keeps its own for as long as its step, whatever the texture's size
 CUT_REACH = 6                # px around the model kept in a view's own cut of its sheet's picture
-SEEING = 4                   # the cameras looked through at once from the load on (threads)
+SEEING = 4                   # the cameras looked through at once from the load on (threads); a first sheet of more
+                             # views has them all looked through at once: a job's first picture waits for those
+CASTING = 32                 # the threads the scene casts its rays on: one a logical core, this many at the most
 
 
 class RequestError(Exception):
@@ -212,17 +233,20 @@ class Prop:
 
     def __init__(self, glb_path: Path, work: Path, size: int, views: int | None = None,
                  together: list[int] | None = None, ahead: bool = True, skip: list[int] | None = None,
-                 kept_plan: Path | None = None) -> None:
+                 kept_plan: Path | None = None, layout: str = IN_ROWS, depth_shown: bool = False) -> None:
         """size: the side of a picture with one view alone in it; together: the sides a sheet of several views
         may have (None: every view alone in its picture); ahead False: the views are not looked through from the
         load on (a repaint through the page's camera needs none of them shared out); skip: the views laid out
-        with the others that paint nothing; kept_plan: another worker's plan of these views (_take_plan)."""
+        with the others that paint nothing; kept_plan: another worker's plan of these views (_take_plan); layout:
+        how the views lie in their sheets (omnitexture_sheets.LAYOUTS); depth_shown: the pictures to come show the
+        depth maps, so each is made with its view looked through ahead."""
         self.work = work
         self.size = size
+        self.layout = layout
+        self.depth_shown = depth_shown
         self.sides = VIEWS if views is None else VIEWS[:max(1, int(views))]      # the cameras used, in order
         self.skip = frozenset(int(k) for k in skip or ())
-        self.data = glb_path.read_bytes()
-        picture, self.kind = open_base_colour(self.data)
+        picture, self.kind = open_base_colour(glb_path.read_bytes())
         if picture.width != picture.height:
             raise BakeError("Only a square colour texture can be painted. Make the 3D model again in the 3D stage.")
         self.res = res = picture.width
@@ -236,8 +260,9 @@ class Prop:
                 raise BakeError("Omni-Texture paints 3D models with one material; this one has "
                                 f"{self.mesh.materials}.")
             self.area = self.mesh.area()
-            scene = pool.submit(rays.Scene, self.mesh.positions, self.mesh.faces, threads=16)
-            laid_out = pool.submit(lambda: lay_out(scene.result(), self.mesh, self.sides, size, together))
+            scene = pool.submit(rays.Scene, self.mesh.positions, self.mesh.faces,
+                                threads=min(CASTING, os.cpu_count() or CASTING))
+            laid_out = pool.submit(lambda: lay_out(scene.result(), self.mesh, self.sides, size, together, layout))
             self.texel, self.point, self.normal, self.smooth = texels(self.mesh, res, pool)
             self.inside = np.zeros(res * res, dtype=bool)
             self.inside[self.texel] = True
@@ -257,6 +282,7 @@ class Prop:
         self.matched: dict[int, int] = {}            # per sheet painted: the texels its tone was matched over (_agree)
         self.masks: dict[int, np.ndarray] = {}      # per view: the pixels whose surfaces may take its picture
         self.depths: dict[int, np.ndarray] = {}     # per view: the depth each pixel sees (inf: no model)
+        self.shades: dict[int, np.ndarray] = {}     # per view: its depth map's grey, per pixel on the model
         # Per view the texels its picture goes onto, their places in it and their weights (_share_out: made once,
         # from every camera), and per texel the weight what the paint holds now has (the model's own texture's at
         # first).
@@ -274,10 +300,11 @@ class Prop:
         self.layers = ThreadPoolExecutor(2)          # the views' layers, written while the next view is painted
         self._layers: list[Future[None]] = []
         self.bands = ThreadPoolExecutor(fill.BANDS)  # settle's steps, in bands of rows (the same bits)
-        # What every camera sees (and its mask from that), a few cameras at a time, then the plan from the masks
-        # on a thread of its own, from the load on (a worker started for a job's next prop has them made by its
-        # turn). A view's pictures wait for its sight alone; its mask picture and its painting for the plan.
-        self.seeing = ThreadPoolExecutor(SEEING)
+        # What every camera sees (its mask from that, and its depth map when the pictures will show it), a few
+        # cameras at a time, then the plan from the masks on a thread of its own, from the load on (a worker
+        # started for a job's next prop has them made by its turn). A view's pictures wait for its sight alone;
+        # its mask picture and its painting for the plan.
+        self.seeing = ThreadPoolExecutor(max(SEEING, len(self.sheets[0].views)))
         self.ahead = ThreadPoolExecutor(1)
         # The plan kept as a file for another worker (keep_plan), or taken from one (taken: nothing looked through).
         self._keeping: Path | None = None
@@ -285,9 +312,10 @@ class Prop:
         self._keep_once = threading.Lock()
         self.taken = kept_plan is not None and self._take_plan(kept_plan)
         ahead = ahead and not self.taken
+        # (kept until the view's mask is made; in the order their pictures are asked for, the first sheet's first)
         self._sights: dict[int, Future[Sight]] = {k: self.seeing.submit(self._look_through, k)
-                                                  for k in range(len(self.sides) if ahead else 0)
-                                                  if k not in self.skip}       # kept until the view's mask is made
+                                                  for sheet in (self.sheets if ahead else ())
+                                                  for k in sheet.views if k not in self.skip}
         self._planned: Future[None] | None = self.ahead.submit(self._share_out) if ahead else None
         self.repaints = Repaints(self)
         # the paint layers read (hand_paint): file -> (its time and size, its painted texels and their colours)
@@ -305,20 +333,27 @@ class Prop:
     def loaded(self) -> dict[str, Any]:
         """The answer to "load": the pictures to paint."""
         return {"views": [side[0] for side in self.sides], "texture": [self.res, self.res],
-                "faces": int(len(self.mesh.faces)),
+                "faces": int(len(self.mesh.faces)), "layout": self.layout,
                 "sheets": [{"size": sheet.side, "views": sheet.views, "scale": round(sheet.scale, 4)}
                            for sheet in self.sheets],
                 "windows": [[*map(int, self.sheets[self.sheet_of[k]].at[k]), cam.width, cam.height]
                             for k, cam in enumerate(self.cameras)]}
 
     # ---- what each camera sees, and the plan -----------------------------------------------------------------------
-    def sight(self, k: int) -> Sight:
-        return see(self.cameras[k], self.scene, self.mesh, self.smooth, self.res)
+    def _met(self, k: int) -> Met:
+        return meet(self.cameras[k], self.scene, self.mesh)
+
+    def sight(self, k: int, met: Met | None = None) -> Sight:
+        return see(self.cameras[k], met or self._met(k), self.mesh, self.smooth, self.res)
 
     def _look_through(self, k: int) -> Sight:
-        """View k's Sight and, from it, its mask: all the plan reads of it."""
-        sight = self.sight(k)
+        """View k's Sight and, from it, its mask: all the plan reads of it. For a load that shows the depth maps,
+        its own from the same rays."""
+        met = self._met(k)
+        sight = self.sight(k, met)
         self._mask(k, sight)
+        if self.depth_shown:
+            self._shade(k, met)
         return sight
 
     def _sight_of(self, k: int) -> Sight:
@@ -492,15 +527,18 @@ class Prop:
         render = np.zeros((s, s, 3), np.uint8)                  # picture 1 and the start, on black
         textured = np.zeros((s, s, 3), np.uint8)                # picture 2: the model as the 3D stage textured it
         views = []
+        sights = {k: self._sight_of(k) for k in sheet.views}
+        if show == "depth":             # those not made ahead, side by side: their occlusion is most of the work
+            list(self.seeing.map(self._shade, [k for k in sheet.views if k not in self.shades]))
         for k in sheet.views:
             name, side, _, _ = self.sides[k]
             cam = self.cameras[k]
-            sight = self._sight_of(k)
+            sight = sights[k]
             x, y = sheet.at[k]
             hit = sight.hit.reshape(cam.height, cam.width)      # only its own pixels: windows may overlap
             colours = self.own[sight.texel]
             render[self._window(sheet, k)][hit] = (colours if show == "texture"
-                                                    else sight.grey[:, None] if show == "depth"
+                                                    else self.shades[k][:, None] if show == "depth"
                                                     else sight.normal if show == "normal" else sight.clay)
             textured[self._window(sheet, k)][hit] = colours
             views.append({"index": k, "name": name, "side": side, "object": int(sight.ids.size) / (s * s),
@@ -539,6 +577,12 @@ class Prop:
         out = self.work / f"{self._stem(j)}_mask.png"
         Image.fromarray(np.round(painted * 255.0).astype(np.uint8)).save(out, compress_level=1)
         return {"mask": str(out), "views": views}
+
+    def _shade(self, k: int, met: Met | None = None) -> None:
+        """View k's depth map greys (shades), made once: its depth, shaded by the model's ambient occlusion."""
+        if k not in self.shades:
+            met = met or self._met(k)
+            self.shades[k] = depth_grey(met.t, openness(self.cameras[k], met, self.scene, self.mesh))
 
     def _stem(self, j: int) -> str:
         """What sheet j's pictures are named by: a view alone by its number and name."""
@@ -695,8 +739,9 @@ class Prop:
         they join `shown` for the pictures after it, once this one is painted). What this picture shows of each
         texel its cameras can paint (the camera facing it best) is set against what the earlier pictures show
         there, wherever both do: only surface both have painted, never a picture's empty black. tone_table reads
-        the change from those pairs, recolour makes it on the model's part of the picture. Not `agree`: the
-        picture stays as it is, and only says what it shows."""
+        the change from those pairs, recolour makes it on the model's part of the picture; what then still differs
+        from part to part of the model, tone_by_place reads and the picture takes too (_pictured). Not
+        `agree`: the picture stays as it is, and only says what it shows."""
         side = sheet.side * scale
         best = np.full(len(self.texel), -1.0, np.float32)
         place = np.zeros(len(self.texel), np.int64)                 # the pixel of the picture a texel is read at
@@ -721,6 +766,10 @@ class Prop:
             image[near] = recolour(image[near], table)
             colours = image.reshape(-1, 3)[place[mine]]
             pairs = int(np.count_nonzero(both))
+            gains = tone_by_place(self.point[mine], colours, self.shown[mine], both)
+            if gains is not None:
+                image[near] = retone(image[near], _pictured(gains, place[mine], side, scale)[near])
+                colours = image.reshape(-1, 3)[place[mine]]
         return image, pairs, (mine[~both], colours[~both])
 
     # ---- a repaint of what the artist masked, through the page's camera (omnitexture_repaint) ---------------------
@@ -734,20 +783,24 @@ class Prop:
                 fade: float = 1.0) -> dict[str, Any]:
         return self.repaints.repaint(self._looked("repaint"), picture, keep, layer, fade)
 
-    def fades(self, repaints: list[dict[str, Any]], outs: list[str] | None, ahead: int | None = None,
-              earlier: list[dict[str, Any]] | None = None, gently: bool = False) -> dict[str, Any]:
-        return self.repaints.fades(repaints, [_lens(asked) for asked in repaints], outs, ahead,
+    def fades(self, repaints: list[dict[str, Any]], outs: list[str] | None, maps: Path | None = None,
+              ahead: int | None = None, earlier: list[dict[str, Any]] | None = None,
+              gently: bool = False) -> dict[str, Any]:
+        writes = any(outs or ())
+        if writes and maps is None:
+            raise RequestError("'fades' writes models without 'maps'")
+        return self.repaints.fades(repaints, [_lens(asked) for asked in repaints], outs,
+                                   maps.read_bytes() if writes else None, ahead,
                                    [(asked, _lens(asked)) for asked in earlier or ()], gently)
 
     def retexture(self, glb_path: Path) -> dict[str, Any]:
-        """The module doc's "texture": another model of this prop in the loaded one's place - its file and its
-        texture, nothing painted; the surface, and what "fades" keeps of the repaints, stay."""
-        data = glb_path.read_bytes()
-        picture, kind = open_base_colour(data)
+        """The module doc's "texture": another model of this prop in the loaded one's place - its texture,
+        nothing painted; the surface, and what "fades" keeps of the repaints, stay."""
+        picture, kind = open_base_colour(glb_path.read_bytes())
         if picture.size != (self.res, self.res):
             raise BakeError(f"That model's texture is {picture.width} x {picture.height} pixels, not this one's "
                             f"{self.res} x {self.res}.")
-        self.data, self.kind, self.texture = data, kind, pixels(picture)
+        self.kind, self.texture = kind, pixels(picture)
         self.own = self.texture[..., :3].reshape(-1, 3)
         self.paint = self.own.copy()
         self.done[:] = self.filled[:] = self.seen_done[:] = False
@@ -863,11 +916,11 @@ class Prop:
             picture = picture.resize((LAYER_SIDE, LAYER_SIDE), Image.Resampling.BOX)
         picture.save(path, "WEBP", quality=LAYER_QUALITY, method=2)
 
-    def write_model(self, out: Path, pixels: np.ndarray, quick: bool = False) -> None:
-        """The 3D model with `pixels` (res x res x 3, bytes) as its base colour, its other maps and the geometry as
-        they were. quick: as model_with's."""
+    def write_model(self, out: Path, pixels: np.ndarray, maps: bytes, quick: bool = False) -> None:
+        """The model `maps` (a GLB of this surface) with `pixels` (res x res x 3, bytes) as its base colour, its
+        other maps as they are. quick: as model_with's."""
         out.parent.mkdir(parents=True, exist_ok=True)
-        replace_files({out: model_with(self.data, self.kind, self.texture, pixels, quick)})
+        replace_files({out: model_with(maps, self.kind, self.texture, pixels, quick)})
 
     def hand_paint(self, layer: Path) -> tuple[np.ndarray, np.ndarray]:
         """What a step's paint layer holds (painted_texels), read again only when its file changed. Kept as the
@@ -894,10 +947,11 @@ class Prop:
             models.append((Path(out), self.pixels().copy()))
         return models
 
-    def finish(self, out: Path, debug: bool = False, tone: bool = True, hand_paint: Path | None = None,
+    def finish(self, out: Path, maps: Path, debug: bool = False, tone: bool = True, hand_paint: Path | None = None,
                unpainted: Path | None = None) -> dict[str, Any]:
         """The module doc's "finish"."""
         res = self.res
+        held = maps.read_bytes()
         own = self._retint() if tone else float("nan")
         if debug:                                    # white: painted; grey: the model's own; black: no island
             done = np.where(self.seen_done, 255, np.where(self.inside, 90, 0)).astype(np.uint8)
@@ -905,9 +959,9 @@ class Prop:
         pixels = self.pixels() if self.settled else self._with_gutter()
         if hand_paint is not None:
             if unpainted is not None:
-                self.write_model(unpainted, pixels)
+                self.write_model(unpainted, pixels, held)
             pixels = lay_painted(pixels.copy(), self.hand_paint(hand_paint))
-        self.write_model(out, pixels)
+        self.write_model(out, pixels, held)
         for written in self._layers:                 # (a layer that could not be written fails the prop; the last
             written.result()                         # picture's were written beside the retint and the model)
         self._layers.clear()
@@ -918,7 +972,7 @@ class Prop:
                   for j, sheet in enumerate(self.sheets)]
         return {"glb": str(out), "stats": {"painted": round(self._done(), 4), "views": self.views, "texture": res,
                                            "own": None if np.isnan(own) else round(own, 4),
-                                           "sheets": sheets}}
+                                           "layout": self.layout, "sheets": sheets}}
 
     def _with_gutter(self) -> np.ndarray:
         """The paint as a picture, its gutter filled from the islands (a texture nothing settled: settle leaves
@@ -935,10 +989,23 @@ def _larger(mask: np.ndarray, scale: int) -> np.ndarray:
     return mask if scale == 1 else np.repeat(np.repeat(mask, scale, axis=0), scale, axis=1)
 
 
+def _pictured(gains: np.ndarray, place: np.ndarray, side: int, scale: int) -> np.ndarray:
+    """Texels' gains (n, 3) as a picture's (side x side x 3, float32): `place` is the pixel each texel is read at.
+    A pixel of the sheet has the mean of the gains of the texels read in it; one none is read in - a surface no
+    camera of the sheet paints, the black round the model - is filled from those around it, so a place read
+    between two pixels meets no step."""
+    own = side // scale                                   # the sheet's own side: a larger picture has its pixels' gains
+    pixel = (place // side // scale) * own + place % side // scale
+    read = np.bincount(pixel, minlength=own * own)
+    total = np.stack([np.bincount(pixel, gains[:, c], minlength=own * own) for c in range(3)], axis=1)
+    picture = (total / np.maximum(read, 1)[:, None]).astype(np.float32).reshape(own, own, 3)
+    return _larger(fill.push_pull(picture, (read > 0).reshape(own, own)), scale)
+
+
 def model_with(data: bytes, kind: str, texture: np.ndarray, pixels: np.ndarray, quick: bool = False) -> bytes:
-    """The 3D model (`data`, a GLB whose base colour is `texture` as stored, in the format `kind`) with `pixels`
-    (h x w x 3, bytes) as its base colour, in that format (WebP at WEBP_QUALITY, PNG) and with that texture's
-    alpha; its other maps and the geometry as they were.
+    """The model `data` (a GLB) with `pixels` (h x w x 3, bytes) as its base colour, in the format `kind` (WebP at
+    WEBP_QUALITY, PNG) with the alpha of `texture` (the base colour as stored of a model of the same surface); its
+    other maps and the geometry as they were.
     quick: the artist waits for this model (a repaint put on again) - WebP without loss at its least effort, PNG
     at QUICK_PNG: a quarter of the time to write, every pixel as given, the texture some four times the size."""
     if texture.shape[2] == 4:
@@ -1027,6 +1094,17 @@ def painted_by_hand(model: Path, layer: Path, out: Path) -> dict[str, Any]:
     return {"texture": list(picture.size)}
 
 
+def with_maps(model: Path, maps: Path, out: Path) -> dict[str, Any]:
+    """The module doc's "with_maps": `out` is the model `maps` with the base colour of `model` (the same surface)
+    as stored, not encoded again."""
+    image = glb.texture_image(model.read_bytes(), "baseColorTexture")
+    if image is None:
+        raise BakeError("That model's colour texture is not stored in its file. Make the 3D model again in the 3D "
+                        "stage.")
+    replace_files({out: glb.set_base_color_image(maps.read_bytes(), image)})
+    return {}
+
+
 def blur(pictures: list[Path], side: int, out: Path, size: int = 1024, first: int = 3) -> list[str]:
     """The prop's own pictures with their details blurred away, so that Qwen-Image leans on picture 1 (the
     settings' test): each shrunk to `side` px on its longest side, then enlarged back smoothly to its own size (at
@@ -1066,13 +1144,15 @@ def _load(request: dict[str, Any]) -> Prop:
     work.mkdir(parents=True, exist_ok=True)
     return Prop(Path(request["glb"]), work, int(request.get("size", 1024)), request.get("views"),
                 request.get("together"), request.get("plan") is not False, request.get("skip"),
-                _path(request, "kept_plan"))
+                _path(request, "kept_plan"), request.get("layout") or IN_ROWS, request.get("depth") is True)
 
 
-def together(pictures: list[Path], out: Path, side: int = 1024, gap: int = 16) -> str:
-    """The pictures beside each other in one square picture of `side` px, on white (how the engine shows what is
-    see-through): each cut to what it shows, all at one scale, in the rows and columns that leave them largest
-    (three tall figures stand in a row, three wide ones lie in a column), `gap` between them."""
+def together(pictures: list[Path], out: Path, side: int = 1024) -> str:
+    """The pictures in one square picture of `side` px, on white (how the engine shows what is see-through): each
+    cut to what it shows, all at one scale and as large as the picture lets them - Qwen-Image sees it small, and
+    what is white in it shows it nothing. Laid out by their outlines as a sheet's views are (omnitexture_rows),
+    TOGETHER_GAP between two of them: apart still, or they read as one thing. One picture alone: its figure, that
+    large - a picture with nothing see-through has no figure to cut out, and alone it stays as it is."""
     from PIL import ImageOps
 
     cut = []
@@ -1080,20 +1160,21 @@ def together(pictures: list[Path], out: Path, side: int = 1024, gap: int = 16) -
         with Image.open(src) as opened:
             picture = ImageOps.exif_transpose(opened).convert("RGBA")
         cut.append(picture.crop(picture.getchannel("A").getbbox() or (0, 0, *picture.size)))
-
-    def laid(rows: int) -> tuple[float, int]:
-        cols = -(-len(cut) // rows)
-        return min(min((side / cols - gap) / p.width, (side / rows - gap) / p.height) for p in cut), cols
-
-    rows = max(range(1, len(cut) + 1), key=lambda r: laid(r)[0])
-    scale, cols = laid(rows)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if len(cut) == 1 and cut[0].getchannel("A").getextrema()[0] == 255:
+        cut[0].convert("RGB").save(out, compress_level=3)
+        return str(out)
+    largest = max(max(picture.size) for picture in cut)
+    coarse = -(-largest // TOGETHER_OUTLINE)             # the outlines are compared this many times smaller
+    gap = max(1, round(TOGETHER_GAP * largest / coarse))
+    layout = Rows([np.asarray(picture.getchannel("A").reduce(coarse)) > 0 for picture in cut],
+                  gap, gap // 2).pack(list(range(len(cut))))               # (half the gap at each edge)
+    scale = layout.scale * side / coarse                 # the picture's pixels per pixel of one cut out
     sheet = Image.new("RGB", (side, side), "white")
-    for i, picture in enumerate(cut):
+    for picture, (x, y) in zip(cut, layout.places):
         small = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))),
                                Image.Resampling.LANCZOS)
-        middle = ((i % cols + 0.5) * side / cols, (i // cols + 0.5) * side / rows)
-        sheet.paste(small, (round(middle[0] - small.width / 2), round(middle[1] - small.height / 2)), small)
-    out.parent.mkdir(parents=True, exist_ok=True)
+        sheet.paste(small, (round(x * side), round(y * side)), small)
     sheet.save(out, compress_level=3)
     return str(out)
 
@@ -1133,6 +1214,26 @@ def fit(picture: Path, out: Path, most: int, step: int) -> dict[str, Any]:
     return {"picture": str(out), "size": [width, height]}
 
 
+def cut(picture: Path, rect: list[int], out: Path) -> str:
+    """The part `rect` ([x, y, w, h], clamped to the picture) of the picture, saved as `out` whole or not at all: a
+    view Images slices out of a sheet, as the 3D generator takes it (EXIF rotation applied)."""
+    from PIL import ImageOps
+
+    x, y, w, h = (int(n) for n in rect)
+    with Image.open(picture) as opened:
+        shown = ImageOps.exif_transpose(opened)
+        width, height = shown.size
+        box = (min(max(x, 0), width), min(max(y, 0), height), min(max(x + w, 0), width), min(max(y + h, 0), height))
+        if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+            raise ValueError(f"the slice {rect} lies outside {picture.name}")
+        part = shown.crop(box)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    partial = out.with_name(f"{out.stem}.{os.getpid()}.tmp.png")
+    part.save(partial)
+    os.replace(partial, out)
+    return str(out)
+
+
 def _blur(request: dict[str, Any]) -> dict[str, Any]:
     return {"pictures": blur([Path(p) for p in request["pictures"]], int(request["side"]), Path(request["out"]),
                              int(request.get("size", 1024)))}
@@ -1147,11 +1248,15 @@ def _hand_paint(request: dict[str, Any]) -> dict[str, Any]:
 
 # What is asked without a loaded prop: command -> its answer.
 WITHOUT_LOAD = {"blur": _blur, "hand_paint": _hand_paint,
+                "with_maps": lambda request: with_maps(Path(request["model"]), Path(request["maps"]),
+                                                       Path(request["out"])),
                 "together": lambda request: {"picture": together([Path(p) for p in request["pictures"]],
                                                                  Path(request["out"]))},
                 "mirror": lambda request: {"picture": mirror(Path(request["picture"]), Path(request["out"]))},
                 "fit": lambda request: fit(Path(request["picture"]), Path(request["out"]), int(request["most"]),
-                                           int(request["step"]))}
+                                           int(request["step"])),
+                "cut": lambda request: {"picture": cut(Path(request["picture"]), list(request["rect"]),
+                                                       Path(request["out"]))}}
 
 
 # What a loaded prop is asked (the module doc): command -> its answer.
@@ -1170,11 +1275,11 @@ COMMANDS: dict[str, Callable[[Prop, dict[str, Any]], dict[str, Any]]] = {
     "left": lambda prop, r: prop.left(Path(r["picture"])),
     "repaint": lambda prop, r: prop.repaint(Path(r["picture"]), _path(r, "keep"), _path(r, "layer"),
                                             float(r.get("fade") or 1.0)),
-    "fades": lambda prop, r: prop.fades(list(r["repaints"]), r.get("outs"), r.get("ahead"), r.get("earlier"),
-                                        r.get("gently") is True),
+    "fades": lambda prop, r: prop.fades(list(r["repaints"]), r.get("outs"), _path(r, "maps"), r.get("ahead"),
+                                        r.get("earlier"), r.get("gently") is True),
     "texture": lambda prop, r: prop.retexture(Path(r["glb"])),
-    "finish": lambda prop, r: prop.finish(Path(r["out"]), bool(r.get("debug")), r.get("tone") is not False,
-                                          _path(r, "hand_paint"), _path(r, "unpainted")),
+    "finish": lambda prop, r: prop.finish(Path(r["out"]), Path(r["maps"]), bool(r.get("debug")),
+                                          r.get("tone") is not False, _path(r, "hand_paint"), _path(r, "unpainted")),
 }
 
 
@@ -1225,4 +1330,6 @@ def main(stdin=sys.stdin, stdout=sys.stdout) -> int:
 
 
 if __name__ == "__main__":
+    import _stacks          # launchers/: the hub may ask for its threads' stacks (spellcast/toolwatch.py)
+    _stacks.answer_requests()
     sys.exit(main())

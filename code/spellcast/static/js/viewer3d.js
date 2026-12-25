@@ -36,16 +36,23 @@ const OFFLOAD_AFTER = 5000;
 const ANISOTROPY = 8;
 // How deep an inverse lens shows the model, of the way from the camera's own plane to where its lines of sight
 // meet: nearer to that point a surface would fill the picture many times over. Omni-Texture's worker looks no
-// deeper either (launchers/omnitexture_views.py LENS_REACH; a test holds the two together). The view keeps the
-// model's deepest part in the picture this side of it (LensCamera.held), so it is also how large that part may
-// show: 1 / (1 - LENS_REACH) times what lies at the camera's own plane.
+// deeper either (launchers/omnitexture_views.py LENS_REACH; a test holds the two together). The lens bends as far
+// as the artist asks: what of the model lies deeper than that is not drawn.
 export const LENS_REACH = 0.94;
-// An inverse lens is held back for what its picture holds of the model (LensCamera.held, the viewer's deepBehind).
-// The model's surface is known there as the middles of the cells it crosses, of a grid CLOUD_CELLS a side over its
-// box (surfaceCloud). A part outside the picture counts the less the further out it lies, down to nothing LENS_EDGE
-// of the picture's half size outside it: the lens changes smoothly as the view brings a part into the picture.
-const CLOUD_CELLS = 64;
-const LENS_EDGE = 0.25;
+// A bent lens turns about the depth of what the artist looks at: the model's surface in the middle of the picture
+// (the viewer's focusAhead), which so keeps its size while what lies before it and behind it changes. The surface is
+// known there as points on it, one per cell it crosses of a grid FOCUS_CELLS a side over its box (surfaceCloud). A
+// part beside the view's axis counts as FOCUS_SLOPE times its distance from the axis deeper - it takes the focus only
+// when it is far nearer than what lies on the axis -, and the depths within FOCUS_SOFT cells of the nearest by that
+// measure are weighed together (those FOCUS_FAR times as far weigh nothing), so the focus moves evenly over the grid.
+// From one part of the model to the next it glides in time too: most of the way in FOCUS_EASE ms, and it is there
+// (refocus stops asking for frames) within FOCUS_THERE of the focus's own depth: half a pixel at the picture's edge.
+const FOCUS_CELLS = 128;
+const FOCUS_SLOPE = 4;
+const FOCUS_SOFT = 4;
+const FOCUS_FAR = 12;
+const FOCUS_EASE = 150;
+const FOCUS_THERE = 5e-4;
 
 const { ROTATE, DOLLY, PAN } = THREE.MOUSE;
 const BUTTONS = ['LEFT', 'MIDDLE', 'RIGHT'];
@@ -88,6 +95,7 @@ const MAP_VIEWS = {
   height: { texture: null, swizzle: 'vec3( texel.r )', constant: () => grey(0) },
 };
 const MAP_MODES = Object.keys(MAP_VIEWS);
+const MAP_SLOTS = [...new Set(MAP_MODES.map((mode) => MAP_VIEWS[mode].texture).filter(Boolean))];
 
 const grey = (v) => new THREE.Color(v, v, v);
 
@@ -210,7 +218,7 @@ class ModelViews {
     // An OBJ (loadObj) brings its own lines, the file's polygon edges: they are its wireframe.
     this.edges = object.userData.edges || null;
     this.back = new WeakSet();   // the materials setBack moved back in depth
-    this.shaders = new Map();    // own material -> its shader hooks before replaceMap patched it
+    this.shaders = new Map();    // own material -> its shader hooks without replaceMap's patch of the base colour (applyLayer)
     this.layers = new Map();     // url -> a picture laid out like the base colour map (applyLayer)
     this.layerMade = new Map();  // 'all' | 'flat' | 'clay' -> Map(own material -> the material that carries a layer)
   }
@@ -271,7 +279,8 @@ class ModelViews {
         if (kind === 'all') {
           m = own.clone();
           // (a baked model's Mikk tangent frame: patchMikk)
-          [m.onBeforeCompile, m.customProgramCacheKey] = this.shaders.get(own) || [own.onBeforeCompile, own.customProgramCacheKey];
+          const { onBeforeCompile, customProgramCacheKey } = this.shaders.get(own) || own;
+          Object.assign(m, { onBeforeCompile, customProgramCacheKey });
         } else if (kind === 'flat') {
           m = mapMaterial(MAP_VIEWS.basecolor, own, texture);
         } else {
@@ -356,18 +365,25 @@ class ModelViews {
   }
 
   /**
-   * The base colour texture `from` becomes `to` on every material of the model that has it (paint3d.js: the painted
-   * copy), patch(material) adapting each; the views made from the old texture are made again when next shown.
+   * The texture `from` becomes `to` in every slot of the model's materials that shows it (paint3d.js: the painted
+   * copy of the base colour, or of the roughness and metallic map), patch(material) adapting each material; the views
+   * made from the old texture are made again when next shown.
    */
   replaceMap(from, to, patch) {
     for (const { own } of this.meshes) {
       for (const m of [own].flat()) {
-        if (m.map !== from) continue;
-        // (a layer's texture needs no patch: applyLayer takes the shader from before it)
-        if (!this.shaders.has(m)) this.shaders.set(m, [m.onBeforeCompile, m.customProgramCacheKey]);
-        m.map = to;
+        const slots = MAP_SLOTS.filter((slot) => m[slot] === from);
+        if (!slots.length) continue;
+        // A layer takes the base colour's place and needs no patch of it; the other maps it keeps need theirs.
+        let hooks = this.shaders.get(m);
+        if (!hooks) {
+          hooks = { onBeforeCompile: m.onBeforeCompile, customProgramCacheKey: m.customProgramCacheKey };
+          this.shaders.set(m, hooks);
+        }
+        for (const slot of slots) m[slot] = to;
         patch?.(m);
-        for (const mode of ['basecolor', 'opacity']) {
+        if (!slots.includes('map')) patch?.(hooks);
+        for (const mode of MAP_MODES.filter((one) => slots.includes(MAP_VIEWS[one].texture))) {
           const made = this.made.get(mode)?.get(m);
           if (!made) continue;
           made.dispose();
@@ -465,11 +481,13 @@ class Viewer {
     this.token = 0;
     this.loading = null;   // LoadingManager of the download in progress (aborted when superseded)
     this.dirty = true;
-    this.paintHook = null; // paint3d.js while a brush is up: it takes the presses it paints with
+    this.paintHook = null; // paint3d.js while a brush is up: it takes the presses it paints with, hears of each view
     this.orbiting = false; // a model's "all" view is on screen: OrbitLights light it (orbitLight)
     this.lit = false;      // a model's "all" view is on screen (orbitLight's `on`), lit by OrbitLights or GROUND_LIGHTS
     this.grounded = false; // ... the latter (setGroundLights)
     this.holdLight = false;   // those lights hold still (a brush is up)
+    this.lightTurn = new THREE.Quaternion();   // how far the artist turned every light round the model (turnLight)
+    this.lightDrag = false;   // the left button turns the lights, not the view (the 3D stage's Light tool)
     this.place = null;     // where the model last on screen stood (show's keepView)
     this.lightsAt = 0;     // when the lights of "all" last moved on (ms)
     this.layerUrl = null;  // the layer shown over the view (setLayer)
@@ -492,11 +510,14 @@ class Viewer {
     this.renderer = r;
     this.scene = studio(r);
     this.orbit = new OrbitLights(this.scene);
+    this.orbit.turned = this.lightTurn;
     this.root = new THREE.Group();
     this.scene.add(this.root);
 
     this.camera = new LensCamera(32, 1, 0.01, 1000);
-    this.camera.deepest = (halfHeight) => this.deepBehind(halfHeight);
+    this.focusedAt = null;      // the frame refocus last saw (null: the lens's focus is put in place at once)
+    this.focusing = false;      // ... and whether it is still on its way
+    this.focusRead = { view: new THREE.Matrix4(), ahead: 0 };   // where the surface lay, and the view it was read for
     const controls = new OrbitControls(this.camera, r.domElement);
     this.camera.about = controls.target;
     controls.enableDamping = true;
@@ -517,6 +538,7 @@ class Viewer {
     const canvas = this.renderer.domElement;
     // OrbitControls reads mouseButtons in its own pointerdown listener on the canvas, registered first:
     // a capture-phase listener on the document runs before it, whatever the order they were added in.
+    let turning = null;                      // {id, x, y}: the press that turns the lights (lightDrag)
     this.onPointerDownCapture = (e) => {
       if (e.target !== canvas) return;
       if (this.paintHook?.down(e)) {         // a brush stroke: the navigation never sees this press
@@ -525,6 +547,14 @@ class Viewer {
         return;
       }
       if (e.pointerType === 'touch') return;
+      // The Light tool: a plain left drag turns the lights; with Alt, Shift or Ctrl it moves the camera as ever.
+      if (this.lightDrag && e.button === 0 && !(e.altKey || e.shiftKey || e.ctrlKey || e.metaKey)) {
+        turning = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* the pointer is gone already */ }
+        e.stopPropagation();
+        e.preventDefault();
+        return;
+      }
       const action = dragAction(e.button, e);
       if (action == null) return;
       // OrbitControls itself swaps orbit and pan while Ctrl, Cmd or Shift is held: undo that, so the
@@ -537,6 +567,14 @@ class Viewer {
     };
     this.onAuxClick = (e) => { if (e.button === 1) e.preventDefault(); };
     canvas.addEventListener('auxclick', this.onAuxClick);
+    canvas.addEventListener('pointermove', (e) => {
+      if (turning?.id !== e.pointerId) return;
+      this.turnLight(e.clientX - turning.x, e.clientY - turning.y);
+      turning.x = e.clientX;
+      turning.y = e.clientY;
+    });
+    const turned = (e) => { if (turning?.id === e.pointerId) turning = null; };
+    for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(end, turned);
     // F frames the model, like Blender's "View Selected" and Unity's F: only while the pointer is over
     // the viewer or the focus is in it, and never while a field is being typed in.
     this.onKeyDown = (e) => {
@@ -563,6 +601,7 @@ class Viewer {
     document.addEventListener('keydown', this.onKeyDown);
     this.renderer.setAnimationLoop((now) => {
       this.controls.update();
+      this.refocus(now);
       // The lights of "all" hold still where they are while a job works (3D, retopo...: nothing is drawn but what
       // the artist moves), while a brush is up and with "Reduced" animations, and go on from there. A hidden tab
       // draws no frames at all. Their turning alone asks for ORBIT_FPS frames a second, not for every frame the
@@ -588,7 +627,7 @@ class Viewer {
 
   /**
    * A model in its "all" view - the lit render with every map, or the clay of a model without maps (Retopo's clean
-   * mesh) - is lit by point lights going round it from every side (OrbitLights), so the artist sees the light move
+   * mesh) - is lit by far lights going round it from every side (OrbitLights), so the artist sees the light move
    * over its top, bottom and sides instead of baked shading; the studio's key and rim lights go dark and the
    * ambience drops. Off in the map views (unlit anyway) and in "none": the studio light, as in the thumbnails.
    * Lights are darkened, never taken out, so every view has the same lights and a switch compiles no shaders.
@@ -609,6 +648,35 @@ class Viewer {
   }
 
   /**
+   * The artist turns the lights round the model by hand: the pointer went `dx`, `dy` pixels, and what lights the
+   * side of the model facing the camera goes that way with it - sideways about the camera's up, up and down about
+   * its right, wherever the camera looks from. The studio's key and rim, the lights of "all" and the environment
+   * turn as one: the bare clay of "none" has most of its light from the environment, and under the key alone its
+   * shading hardly followed.
+   */
+  turnLight(dx, dy) {
+    const about = (axis, angle) => LIGHT_TURNED.setFromAxisAngle(LIGHT_AXIS.fromArray(axis).applyQuaternion(this.camera.quaternion), angle);
+    this.lightTurn.premultiply(about([0, 1, 0], dx * LIGHT_TURN)).premultiply(about([1, 0, 0], dy * LIGHT_TURN)).normalize();
+    this.placeLights();
+  }
+
+  /** The lights as far round the model as `turn` says ([x, y, z, w], what lightTurn.toArray() gave; none: as made). */
+  setLightTurn(turn = null) {
+    if (turn) this.lightTurn.fromArray(turn).normalize();
+    else this.lightTurn.identity();
+    this.placeLights();
+  }
+
+  placeLights() {
+    const { key, rim } = this.scene.userData;
+    key.position.fromArray(KEY_LIGHT.from).applyQuaternion(this.lightTurn);
+    rim.position.fromArray(RIM_LIGHT.from).applyQuaternion(this.lightTurn);
+    this.scene.environmentRotation.setFromQuaternion(this.lightTurn);
+    this.orbit.place();
+    this.dirty = true;
+  }
+
+  /**
    * "All" lit by GROUND_LIGHTS - two lights shining down at the model from above, holding still - instead of the
    * lights going round it (Export: the artist stands the model on the floor, and moving light would move its shading
    * as they do).
@@ -617,14 +685,6 @@ class Viewer {
     if (this.grounded === !!on) return;
     this.grounded = !!on;
     this.orbitLight(this.lit);
-  }
-
-  /** How far the lights of "all" reach, in model radii (ORBIT_REACH_WIDE for Retopo; none given: the usual). */
-  setLightReach(reach = ORBIT_REACH) {
-    if (this.orbit.reach === reach) return;
-    this.orbit.reach = reach;
-    this.orbit.power();
-    this.dirty = true;
   }
 
   /**
@@ -701,7 +761,7 @@ class Viewer {
    * object last on screen (its high or low poly, its texture changed): it takes that model's place and the
    * camera stays where the artist left it, so the two can be compared up close - and that model stays on screen
    * until this one is there, loaded at once. placement ({move, turn} | null): where the model stands in its saved
-   * files (the Retopo and Export pages): it is shown turned and moved so, about the files' origin (setGizmo draws
+   * files (the Retopo and All Pivots pages): it is shown turned and moved so, about the files' origin (setGizmo draws
    * it); every other page shows a model as it was made.
    */
   async show(url, kind, { onProgress, extraMaps = {}, keepView = false, placement = null } = {}) {
@@ -762,6 +822,7 @@ class Viewer {
     this.root.clear();
     this.root.add(pivot);
     this.current = pivot;
+    this.focusedAt = null;      // (another model: a bent lens's focus is its surface's, at once)
     this.keepOnCard(pivot);
     this.offloadLater();        // the model it took the place of
     this.orbitLight(true);
@@ -889,11 +950,19 @@ class Viewer {
 
   /** The model back as it was made, no move and no turn -> that placement, or null without a model. */
   placeBack() {
+    return this.placeAt(null);
+  }
+
+  /**
+   * The model where `placement` ({move, turn}; null: as it was made) puts it in its saved files (Ctrl+Z, Ctrl+Y)
+   * -> that placement, read back, or null without a model.
+   */
+  placeAt(placement) {
     const object = this.current?.children[0];
     if (!object) return null;
     const origin = this.fileOrigin();
-    object.position.copy(origin);
-    object.quaternion.identity();
+    object.position.copy(origin).add(new THREE.Vector3().fromArray(placement?.move || [0, 0, 0]));
+    object.quaternion.fromArray(placement?.turn || [0, 0, 0, 1]);
     return this.readPlaced(origin);
   }
 
@@ -910,6 +979,7 @@ class Viewer {
     this.layerUrl = null;
     this.orbitLight(mode === 'all');
     this.dirty = true;
+    this.paintHook?.viewChanged?.();
     return true;
   }
 
@@ -980,32 +1050,91 @@ class Viewer {
   }
 
   /**
-   * How far behind the point the artist orbits the model reaches, along the view, where the view's picture holds
-   * it (LensCamera.deepest; 0: nothing of it lies behind that point). halfHeight: the picture's, at that point's
-   * depth. Every part in the picture counts, whatever stands before it.
+   * The view holds still from here: what is left of a drag's glide goes, and a bent lens's focus is put where it
+   * was going. A brush stroke takes the camera once, for all of it - the picture must not move under it after.
    */
-  deepBehind(halfHeight) {
+  holdStill() {
+    this.stopGlide();
+    this.controls.update();
+    this.focusedAt = null;
+    this.refocus(0);
+    this.camera.updateMatrixWorld();
+  }
+
+  /**
+   * How far ahead of the camera, along its view, the model's surface lies where the artist looks - the middle of
+   * the picture (refocus: a bent lens turns about that depth). The surface's points nearest by the measure of
+   * FOCUS_SLOPE, their depths weighed together within FOCUS_SOFT cells of the nearest; with nothing of the model on
+   * the view's axis, the part nearest to it. 0 without a model before the camera.
+   */
+  focusAhead() {
     const object = this.current?.children[0];
-    if (!object || !(halfHeight > 0)) return 0;
-    const cloud = (this.current.userData.cloud ||= surfaceCloud(object));
+    if (!object) return 0;
+    const cloud = (this.current.userData.cloud ||= surfaceCloud(object, FOCUS_CELLS));
     const m = toView.multiplyMatrices(this.camera.matrixWorldInverse, object.matrixWorld).elements;
-    const pad = cloud.pad * Math.hypot(m[0], m[1], m[2]);
-    const halfWidth = halfHeight * this.camera.aspect;
-    const about = this.camera.position.distanceTo(this.camera.about);
+    const soft = FOCUS_SOFT * cloud.step * Math.hypot(m[0], m[1], m[2]);
+    const { near } = this.camera;
     const { points } = cloud;
-    let deep = 0;
-    for (let i = 0; i < points.length; i += 3) {
-      const x = points[i];
-      const y = points[i + 1];
-      const z = points[i + 2];
-      const behind = -(m[2] * x + m[6] * y + m[10] * z + m[14]) - about + pad;
-      if (behind <= deep) continue;
-      // How far outside the picture it lies, of the picture's half size (0 or less: in it).
-      const out = Math.max((Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) - pad) / halfWidth,
-        (Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) - pad) / halfHeight) - 1;
-      if (out < LENS_EDGE) deep = Math.max(deep, out > 0 ? behind * (1 - out / LENS_EDGE) : behind);
+    let least = Infinity;       // the nearest by the measure so far: the shares weighed are against it
+    let sum = 0;
+    let weight = 0;
+    for (let p = 0; p < points.length; p += 3) {
+      const x = points[p];
+      const y = points[p + 1];
+      const z = points[p + 2];
+      const depth = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+      if (depth <= near) continue;                  // (behind the camera: not looked at)
+      const across = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const up = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const reach = depth + FOCUS_SLOPE * Math.sqrt(across * across + up * up);
+      if (reach > least + FOCUS_FAR * soft) continue;
+      if (reach < least) {
+        const fade = Math.exp((reach - least) / soft);
+        sum *= fade;
+        weight *= fade;
+        least = reach;
+      }
+      const share = Math.exp((least - reach) / soft);
+      sum += share * depth;
+      weight += share;
     }
-    return deep;
+    return weight ? sum / weight : 0;
+  }
+
+  /**
+   * A bent lens turns about what the artist looks at. Each frame the camera's `lead` - how far before the point they
+   * orbit that depth lies - goes towards the surface's (focusAhead) by the time passed over FOCUS_EASE: as the view
+   * passes from one part of the model to another the picture's size glides, and it is there at once for a model just
+   * shown, a lens just bent and with reduced motion. Moving in and out changes nothing of it: the lead is the
+   * surface's, not the camera's. Where the surface lies is read anew only when the view has moved (a brush redraws
+   * the picture without that).
+   */
+  refocus(now) {
+    const camera = this.camera;
+    const object = this.current?.children[0];
+    if (camera.perspective === 1 || !object) {
+      this.focusedAt = null;
+      return;
+    }
+    const first = this.focusedAt === null;
+    const passed = first || !fullMotion() ? Infinity : now - this.focusedAt;
+    this.focusedAt = now;
+    if (!first && !this.dirty && !this.focusing) return;
+    camera.updateMatrixWorld();         // (where the controls have just put it)
+    const read = this.focusRead;
+    if (first || !read.view.equals(toView.multiplyMatrices(camera.matrixWorldInverse, object.matrixWorld))) {
+      read.ahead = this.focusAhead();
+      read.view.copy(toView);
+    }
+    const { ahead } = read;
+    const lead = ahead ? camera.position.distanceTo(camera.about) - ahead : 0;
+    const left = (lead - camera.lead) * Math.exp(-passed / FOCUS_EASE);
+    this.focusing = Math.abs(left) > FOCUS_THERE * (ahead || 1);
+    const next = this.focusing ? lead - left : lead;
+    if (next === camera.lead) return;
+    camera.lead = next;
+    camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 
   /**
@@ -1021,44 +1150,39 @@ class Viewer {
 }
 
 /**
- * The viewer's camera: a perspective camera whose perspective can be turned down, or inside out, about the point the
- * artist orbits (`about`), what lies at that point's depth keeping its size. `perspective`: 1 as a camera sees, 0
- * none (orthographic), below 0 inverse - the lines of sight meet behind the model, so what is farther shows larger
- * and the sides of a round shape turn towards the artist. `deepest`: (the picture's half height at `about`'s depth)
- * -> how far behind `about`, along the view, what the picture holds reaches; an inverse lens is then held back for
- * it (held). None: nothing holds it back.
+ * The viewer's camera: a perspective camera whose perspective can be turned down, or inside out, about a depth ahead
+ * of it (focusAt), what lies at that depth keeping its size. `perspective`: 1 as a camera sees, 0 none (orthographic),
+ * below 0 inverse - the lines of sight meet behind the model, so what is farther shows larger and the sides of a
+ * round shape turn towards the artist. `about`: the point the artist orbits; `lead`: how far before it, along the
+ * view, what they look at lies (the viewer's refocus; 0: the lens turns about that point's own depth).
  */
 export class LensCamera extends THREE.PerspectiveCamera {
   constructor(fov, aspect, near, far) {
     super(fov, aspect, near, far);
     this.perspective = 1;
     this.about = new THREE.Vector3();
-    this.deepest = null;
+    this.lead = 0;
+  }
+
+  /**
+   * How far ahead of the camera, along its view, a bent lens turns: the depth of what the artist looks at. Looked
+   * at closely or from afar, that shows as large as through the camera itself, and what lies behind it grows round
+   * it. (Never at the camera's own plane, however close it has moved.)
+   */
+  focusAt() {         // (not `focus`: that is a number of THREE's own camera)
+    return Math.max(this.position.distanceTo(this.about) - this.lead, this.near * 2);
   }
 
   /**
    * {tan, wide, far}: half the picture's height at depth z, from the camera along its view, is wide + tan * z, and
-   * nothing shows deeper than `far`. A camera's own: its angle's tangent, wide 0.
+   * nothing shows deeper than `far`. A camera's own: its angle's tangent, wide 0. An inverse lens's lines of sight
+   * meet focusAt() * (1 - 1 / perspective) from the camera; what lies past LENS_REACH of the way there is not drawn.
    */
   lens() {
     const half = Math.tan(THREE.MathUtils.degToRad(this.fov) / 2) / this.zoom;
-    const distance = this.position.distanceTo(this.about);
-    const perspective = this.held(half * distance, distance);
-    const tan = half * perspective;
-    const wide = half * distance * (1 - perspective);
+    const tan = half * this.perspective;
+    const wide = half * this.focusAt() * (1 - this.perspective);
     return { tan, wide, far: tan < 0 ? Math.min(this.far, (LENS_REACH * wide) / -tan) : this.far };
-  }
-
-  /**
-   * `perspective`, an inverse one no further inside out than leaves all the picture holds (`deepest`) drawn. The
-   * lines of sight meet `distance` * (1 - 1 / perspective) from the camera, and what lies past LENS_REACH of the
-   * way there is not drawn: so they meet behind the model's deepest part in the picture, and nothing of it is cut
-   * off, however far the artist bends the view and wherever they look from.
-   */
-  held(halfHeight, distance) {
-    const asked = this.perspective;
-    const deep = asked < 0 && this.deepest ? this.deepest(halfHeight) : 0;
-    return deep > 0 ? Math.max(asked, -1 / ((distance + deep) / (LENS_REACH * distance) - 1)) : asked;
   }
 
   updateProjectionMatrix() {
@@ -1077,7 +1201,7 @@ export class LensCamera extends THREE.PerspectiveCamera {
     this.projectionMatrixInverse.copy(this.projectionMatrix).invert();
   }
 
-  /** A bent lens follows the distance to the point it turns about: whoever reads the camera's place reads its lens. */
+  /** A bent lens follows the depth it turns about: whoever reads the camera's place reads its lens. */
   updateMatrixWorld(force) {
     super.updateMatrixWorld(force);
     if (this.perspective !== 1) this.updateProjectionMatrix();
@@ -1087,12 +1211,12 @@ export class LensCamera extends THREE.PerspectiveCamera {
 const toView = new THREE.Matrix4();
 
 /**
- * A model's surface as points in its own space (`object`'s): the middles of the cells its triangles cross, of a
- * grid `cells` a side over its box -> {points: x, y, z of each, pad: no part of the surface lies further than that
- * from one of them}. A few thousand points for a million triangles: what asks where the model lies at every move
- * of the camera (deepBehind) reads these.
+ * A model's surface as points in its own space (`object`'s): one per cell its triangles cross, of a grid `cells` a
+ * side over its box - the middle of the surface's own points in that cell, so it lies on the surface -> {points: x,
+ * y, z of each, step: a cell's side}. Some sixty thousand points for a million triangles: what asks where the model
+ * lies at every move of the camera (focusAhead) reads these.
  */
-export function surfaceCloud(object, cells = CLOUD_CELLS) {
+export function surfaceCloud(object, cells) {
   object.updateWorldMatrix(true, true);
   const inverse = new THREE.Matrix4().copy(object.matrixWorld).invert();
   const box = new THREE.Box3();
@@ -1109,17 +1233,21 @@ export function surfaceCloud(object, cells = CLOUD_CELLS) {
     }
     parts.push({ at, index: mesh.geometry.index?.array });
   });
-  if (box.isEmpty()) return { points: new Float32Array(0), pad: 0 };
+  if (box.isEmpty()) return { points: new Float32Array(0), step: 0 };
   const size = box.getSize(v);
   const step = Math.max(size.x, size.y, size.z, 1e-9) / cells;
   const side = cells + 1;
-  const taken = new Uint8Array(side * side * side);
+  const taken = new Float32Array(side * side * side * 4);      // of each cell: its points added up, and how many
   let count = 0;
   // (kept inside the grid: a corner on the box's own side can fall a rounding outside it)
   const along = (value, low) => Math.min(cells, Math.max(0, Math.floor((value - low) / step)));
   const take = (x, y, z) => {
-    const cell = (along(z, box.min.z) * side + along(y, box.min.y)) * side + along(x, box.min.x);
-    if (!taken[cell]) count += (taken[cell] = 1);
+    const cell = ((along(z, box.min.z) * side + along(y, box.min.y)) * side + along(x, box.min.x)) * 4;
+    if (!taken[cell + 3]) count += 1;
+    taken[cell] += x;
+    taken[cell + 1] += y;
+    taken[cell + 2] += z;
+    taken[cell + 3] += 1;
   };
   for (const { at, index } of parts) {
     for (let i = 0; i < at.length; i += 3) take(at[i], at[i + 1], at[i + 2]);
@@ -1144,15 +1272,12 @@ export function surfaceCloud(object, cells = CLOUD_CELLS) {
     }
   }
   const points = new Float32Array(count * 3);
-  for (let cell = 0, p = 0; cell < taken.length; cell++) {
-    if (!taken[cell]) continue;
-    points[p++] = box.min.x + ((cell % side) + 0.5) * step;
-    points[p++] = box.min.y + ((Math.floor(cell / side) % side) + 0.5) * step;
-    points[p++] = box.min.z + (Math.floor(cell / (side * side)) + 0.5) * step;
+  for (let cell = 0, p = 0; cell < taken.length; cell += 4) {
+    const many = taken[cell + 3];
+    if (!many) continue;
+    for (let axis = 0; axis < 3; axis++) points[p++] = taken[cell + axis] / many;
   }
-  // A point of the surface lies within a cell's length of a point taken, and that within half a cell's diagonal
-  // of its cell's middle.
-  return { points, pad: step * (1 + Math.sqrt(3) / 2) };
+  return { points, step };
 }
 
 function makeRenderer(options = {}) {
@@ -1206,37 +1331,37 @@ const ORBIT_AMBIENCE = 0.2;
 // "All" also has a white light from everywhere, so that a side its lights are not on is not dark: a fifth of a
 // surface's own colour (an ambient light's share of it is its strength over pi).
 const ALL_FILL = 0.2 * Math.PI;
+// The lights turned by hand (Viewer.turnLight): this many radians for a pixel the pointer goes (a quarter turn in
+// about 200 pixels).
+const LIGHT_TURN = 0.008;
+const LIGHT_AXIS = new THREE.Vector3();
+const LIGHT_TURNED = new THREE.Quaternion();
 
 /** A job is at work (not only queued): the viewer then draws only what the artist moves. */
 const jobWorks = () => (store.jobs || []).some((j) => j.status === 'running' || j.status === 'starting_tool');
 
 // ---- the lights of "all" ------------------------------------------------------------------------
 
-// Six point lights start on the corners of an octahedron round the model, each a quarter turn from its four
-// neighbours, and go round it in pairs: the two of a pair opposite each other on a great circle of their own, the
-// three circles at right angles. So no two ever come closer than 60 degrees (lights on circles drawn at random soon
-// pass through each other, and a side goes dark), and in a turn a light passes within 35 degrees of every side of
-// the model. One circle goes over the top and under the bottom, the other two lean at 45 degrees (ORBIT_FRAME, the
-// octahedron's axes); the way the circles face and the way each pair goes are drawn from ORBIT_SEED, the same every
-// time.
+// Four lights go round the model in pairs: the two of a pair opposite each other on a great circle of their own,
+// the two circles at right angles and a quarter turn apart in their going. So no two ever come closer than 60
+// degrees (lights on circles drawn at random soon pass through each other, and a side goes dark), and in a turn a
+// light passes within 45 degrees of every side of the model. One circle goes past both sides, leaning at 45
+// degrees, the other over the top and under the bottom, past the front and the back (ORBIT_FRAME: a circle goes
+// from one of its axes to the next); the way the circles face and the way each pair goes are drawn from
+// ORBIT_SEED, the same every time.
 const ORBIT_FRAME = [[1, 0, 0], [0, Math.SQRT1_2, Math.SQRT1_2], [0, -Math.SQRT1_2, Math.SQRT1_2]];
 const ORBIT_SEED = 1;
 const ORBIT_MS = 8700;       // one turn of a light round the model
 const ORBIT_FPS = 30;        // the frames a second their turning asks for (the artist's own moves get every frame)
 const ORBIT_STEP_MS = 100;   // the most one frame moves them: after a hidden tab they go on from where they were
-const ORBIT_RADIUS = 1.25;   // their distance from the model's centre, in model radii (half its box's diagonal)
-// Six lights of one strength that do not fade light a model from every side alike: its shading hardly changes as
-// they go round. So each fades as a lamp does (ORBIT_DECAY) and reaches ORBIT_REACH model radii and no further: it
-// lights the side it passes and leaves the far side to the others. And the two of a pair differ (ORBIT_PAIR, the
-// first of a pair and the one opposite it): what one lights the other does not light as much, so the model has a
-// lit side and a shaded one, which go round with them. ORBIT_INTENSITY is a light's strength at one model radius,
-// the pair's mean - told in model radii, so every prop is lit alike whatever its size: about as bright where it is
-// lit as under far lights of 1.4 + 1.4 + 0.9 (a key, a second key and the rim), half as bright in its shade.
-// A stage may have them reach further (Viewer.setLightReach): Retopo's bare clay, ORBIT_REACH_WIDE.
-const ORBIT_REACH = 1.725;
-export const ORBIT_REACH_WIDE = 1.95;
-const ORBIT_DECAY = 2;
-const ORBIT_INTENSITY = 2.0;
+const ORBIT_RADIUS = 1.25;   // their dots' distance from the model's centre, in model radii (half its box's diagonal)
+// Each is a far light, shining from where its dot flies toward the model's middle: it lights whatever faces it as
+// strongly near as far, so every model is lit alike - a wide one, a thin one, a small one. (Lamps that faded with
+// distance, which these were, lit a model by how near its parts came to them.) The two of a pair differ
+// (ORBIT_PAIR, the first of a pair and the one opposite it): what one lights the other does not light as much, so
+// the model has a lit side and a shaded one, which go round with them. ORBIT_INTENSITY is a light's strength, the
+// pair's mean: with four of them a model is about as bright as it was under the six lamps.
+const ORBIT_INTENSITY = 1.5;
 const ORBIT_PAIR = [4 / 3, 2 / 3];
 // Each light shows as a small glow, PARTICLE_SIZE model radii across, but never more than PARTICLE_ANGLE radians of
 // the view: one passing close by the camera stays a dot.
@@ -1263,9 +1388,9 @@ export function orbitPaths(seed = ORBIT_SEED) {
   const yaw = random() * Math.PI * 2;
   const [cos, sin] = [Math.cos(yaw), Math.sin(yaw)];
   const frame = ORBIT_FRAME.map(([x, y, z]) => [x * cos + z * sin, y, z * cos - x * sin]);
-  return frame.flatMap((start, k) => {
+  return frame.slice(0, 2).flatMap((start, k) => {
     const way = random() < 0.5 ? -1 : 1;
-    const travel = frame[(k + 1) % 3].map((v) => v * way);
+    const travel = frame[k + 1].map((v) => v * way);
     return [{ start, travel }, { start: start.map((v) => -v), travel: travel.map((v) => -v) }];
   });
 }
@@ -1295,9 +1420,9 @@ function glowTexture(size = 64) {
 }
 
 /**
- * The point lights of "all" on their paths (orbitPaths) round the model fitted, each with its glow. Made once with
- * the viewer's scene and kept in it, dark and without glows until lit (Viewer.orbitLight); the glows are never
- * picked by a ray, and the thumbnails' scene has none.
+ * The lights of "all" on their paths (orbitPaths) round the model fitted: each a far light at its glowing dot,
+ * shining toward the model's middle. Made once with the viewer's scene and kept in it, dark and without glows until
+ * lit (Viewer.orbitLight); the glows are never picked by a ray, and the thumbnails' scene has none.
  */
 export class OrbitLights {
   constructor(scene, seed = ORBIT_SEED) {
@@ -1305,12 +1430,12 @@ export class OrbitLights {
     this.angle = 0;                     // how far they have gone round (radians)
     this.centre = new THREE.Vector3();  // the model's, and its radius
     this.radius = 1;
-    this.reach = ORBIT_REACH;           // in model radii
+    this.turned = new THREE.Quaternion();   // the whole ring turned round the model besides (Viewer.turnLight)
     this.lit = false;                   // they shine (light)
     const glow = new THREE.SpriteMaterial({
       map: glowTexture(), color: KEY_LIGHT.color, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
     });
-    this.lights = this.paths.map(() => new THREE.PointLight(KEY_LIGHT.color, 0, 0, ORBIT_DECAY));
+    this.lights = this.paths.map(() => new THREE.DirectionalLight(KEY_LIGHT.color, 0));
     this.glows = this.lights.map((light) => {
       const sprite = new THREE.Sprite(glow);
       sprite.visible = false;
@@ -1318,33 +1443,24 @@ export class OrbitLights {
       light.add(sprite);
       return sprite;
     });
-    scene.add(...this.lights);
+    scene.add(...this.lights, ...this.lights.map((light) => light.target));
     this.place();
   }
 
-  /** Puts the lights round `object`: about the centre of its box, ORBIT_RADIUS times its radius away. */
+  /** Puts the dots round `object`: about the centre of its box, ORBIT_RADIUS times its radius away. */
   fit(object) {
     const box = new THREE.Box3().setFromObject(object);
     if (box.isEmpty()) return;
     box.getCenter(this.centre);
     this.radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 1e-3);
     this.place();
-    this.power();
   }
 
   /** The lights shine and their glows show (`on`), or both go out. */
   light(on) {
     this.lit = !!on;
-    this.power();
+    this.lights.forEach((light, i) => { light.intensity = this.lit ? ORBIT_INTENSITY * ORBIT_PAIR[i % 2] : 0; });
     for (const sprite of this.glows) sprite.visible = this.lit;
-  }
-
-  /** Each light's reach and strength for the model fitted: as strong at one of its radii whatever its size. */
-  power() {
-    this.lights.forEach((light, i) => {
-      light.distance = this.radius * this.reach;
-      light.intensity = this.lit ? ORBIT_INTENSITY * ORBIT_PAIR[i % 2] * this.radius ** ORBIT_DECAY : 0;
-    });
   }
 
   /** Every light goes on along its path by `angle` (radians). */
@@ -1356,7 +1472,8 @@ export class OrbitLights {
   place() {
     const distance = this.radius * ORBIT_RADIUS;
     this.lights.forEach((light, i) => {
-      light.position.fromArray(orbitPlace(this.paths[i], this.angle)).multiplyScalar(distance).add(this.centre);
+      light.position.fromArray(orbitPlace(this.paths[i], this.angle)).applyQuaternion(this.turned).multiplyScalar(distance).add(this.centre);
+      light.target.position.copy(this.centre);
     });
   }
 
@@ -1460,9 +1577,27 @@ async function loadGlb(url, manager, onProgress) {
   gltf.scene.traverse((o) => {
     for (const m of o.isMesh ? [o.material].flat() : []) {
       if (m.userData.spellcast?.tangent_basis === 'mikk' && m.normalMap) patchMikk(m);
+      blendWithDepth(m);
     }
   });
   return gltf.scene;
+}
+
+// Below this alpha a texel changes no 8-bit colour it is blended over (half a step): blendWithDepth leaves it out.
+const CLEAR_ALPHA = 0.5 / 255;
+
+/**
+ * A blended material (glTF BLEND; any other is left as it is) made to write depth, so that the model's near surfaces
+ * hide its far ones: three.js blends without depth writes and draws a mesh's triangles in the file's order, so a far
+ * triangle drawn after a near one covered it and the model looked inside out. A see-through surface still shows what
+ * was drawn before it: the opaque models, other meshes (three.js sorts them back to front) and the back faces of a
+ * double-sided material (drawn in a pass of their own, first); of its own front faces, only those the file lists
+ * earlier. A texel clear enough to show nothing (CLEAR_ALPHA) writes no depth, so a hole stays a hole.
+ */
+export function blendWithDepth(material) {
+  if (!material.transparent) return;
+  material.depthWrite = true;
+  material.alphaTest = Math.max(material.alphaTest, CLEAR_ALPHA);
 }
 
 const WIRE = { color: 0x12151c, opacity: 0.85 };

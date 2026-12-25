@@ -47,8 +47,23 @@ a second until it ends, as the hub polls. --props lists the props, each one of:
   QUALITY:PICTURE[:SEED]                 one picture (a path, or a file name in code\\pixal3d\\assets\\images)
   <file>.json                            props listed in a JSON file: [{"id", "resolution", "seed", "picture": path}
                                          | {..., "views": [[path, azimuth], ...]}], paths relative to the file;
-                                         "geometry": "hi3d" makes the shape with Hi3D
-  mixed4                                 [mv1024, sv1024, mv1024b, sv1536] (design note 10, 4.3.5)
+                                         "geometry": "hi3d" makes the shape with Hi3D; "refine_from": a GLB made
+                                         here and "refine_passes" (the grids: [1024], [1536], [1024, 1536] or
+                                         [1536, 1536]; the last one as "resolution") refine that model instead (the
+                                         hub's 3D-Refine: adapters/pixal3d.py _refining) - with "refine_imported":
+                                         true it is the artist's own, drawn for its picture (no "picture" then),
+                                         from the four sides with "refine_all_round": true;
+                                         "geometry": "direct3d" refines it with Direct3D-V3 instead, in the
+                                         "refine_stages" given (rising grids of 512, 1024, 1536);
+                                         "shape_picture": a picture Hi3D reads the refined shape by (the part
+                                         "shape_rect": [x, y, w, h] of it; with "shape_back": true it shows the
+                                         model's back, and Hi3D gets the model turned to face it);
+                                         "refine_keep_unseen": true keeps what that picture does not show;
+                                         "refine_detail": the model's detail surface (a .detail.npz written
+                                         beside a GLB made here) is refined in the place of its GLB's triangles;
+                                         "textured": false makes the shape alone; "steps": the steps of the
+                                         samplers that make the shape (the hub's Steps setting)
+  mixed4                                [mv1024, sv1024, mv1024b, sv1536] (design note 10, 4.3.5)
   ten                                    sv1024, mv1024 and 8 more pictures of assets\\images at 1024 (two waves of 8)
     code\\venvs\\pixal3d\\Scripts\\python.exe code\\spellcast\\profiling\\pixal3d_membench.py --batch
         --out <folder> --work <an empty folder> --props mixed4 [--batches 1] [--wave-size 8] [--name staged]
@@ -242,7 +257,8 @@ def props_from_file(path: Path) -> list[dict[str, Any]]:
     props = []
     for n, entry in enumerate(listed, 1):
         views = entry.get("views")
-        picture = entry.get("picture")
+        own = entry.get("refine_imported") is True
+        picture = entry.get("refine_from") if own else entry.get("picture")
         if views:
             views = [(folder / str(source), int(azimuth)) for source, azimuth in views]
             picture = None
@@ -252,9 +268,21 @@ def props_from_file(path: Path) -> list[dict[str, Any]]:
             raise ValueError(f"--props: prop {n} of {path} names neither a picture nor views")
         stem = Path(views[0][0] if views else picture).stem
         default_id = "".join(c if c.isalnum() or c in "_-" else "-" for c in f"p{n}-{stem}")[:40]
+        refine_from = entry.get("refine_from")
         props.append({"id": str(entry.get("id") or default_id), "resolution": int(entry.get("resolution", 1024)),
                       "seed": int(entry.get("seed", 0)), "picture": picture, "views": views,
-                      "geometry": str(entry.get("geometry", "pixal3d"))})
+                      "geometry": str(entry.get("geometry", "hi3d" if refine_from else "pixal3d")),
+                      "refine_from": folder / str(refine_from) if refine_from else None,
+                      "refine_detail": folder / str(entry["refine_detail"])
+                      if refine_from and not own and entry.get("refine_detail") else None,
+                      "refine_passes": [int(grid) for grid in entry.get("refine_passes") or [1536]],
+                      "refine_stages": [int(grid) for grid in entry.get("refine_stages") or []],
+                      "refine_imported": own, "refine_all_round": own and entry.get("refine_all_round") is True,
+                      "refine_keep_unseen": bool(refine_from) and entry.get("refine_keep_unseen") is True,
+                      "textured": entry.get("textured") is not False,
+                      "shape_picture": folder / str(entry["shape_picture"]) if entry.get("shape_picture") else None,
+                      "shape_rect": entry.get("shape_rect"), "shape_back": entry.get("shape_back") is True,
+                      "steps": int(entry["steps"]) if entry.get("steps") is not None else None})
     return props
 
 
@@ -263,13 +291,25 @@ def project_dir(work: Path) -> Path:
 
 
 def stage_inputs(props: list[dict[str, Any]], work: Path) -> list[dict[str, Any]]:
-    """The pictures copied into the bench's project (the launcher takes files from its projects root only)."""
+    """The pictures, and a model to refine, copied into the bench's project (the launcher takes files from its
+    projects root only)."""
     staged = []
     for prop in props:
         folder = project_dir(work) / "input" / prop["id"]
         folder.mkdir(parents=True, exist_ok=True)
         copy = dict(prop)
-        if prop.get("views"):
+        if prop.get("refine_from"):
+            copy["refine_from"] = folder / Path(prop["refine_from"]).name
+            shutil.copy2(prop["refine_from"], copy["refine_from"])
+        if prop.get("refine_detail"):
+            copy["refine_detail"] = folder / Path(prop["refine_detail"]).name
+            shutil.copy2(prop["refine_detail"], copy["refine_detail"])
+        if prop.get("shape_picture"):
+            copy["shape_picture"] = folder / Path(prop["shape_picture"]).name
+            shutil.copy2(prop["shape_picture"], copy["shape_picture"])
+        if prop.get("refine_imported"):
+            copy["picture"] = copy["refine_from"]
+        elif prop.get("views"):
             copy["views"] = []
             for source, azimuth in prop["views"]:
                 target = folder / Path(source).name
@@ -325,9 +365,36 @@ def batch_body(props: list[dict[str, Any]], work: Path, batch_id: str, wave_size
                       "decimation_target": int(faces), "texture_size": int(texture),
                       "views": views, "views_dir": str((mesh / "views").resolve()) if views else None,
                       "out_path": str((mesh / f"mesh.{batch_id}.partial.glb").resolve()),
-                      **({"geometry": prop["geometry"]} if prop.get("geometry", "pixal3d") != "pixal3d" else {})})
+                      # (the hub always asks for the model's detail surface beside it: adapters/pixal3d.py _request)
+                      "detail_path": str((mesh / f"mesh.{batch_id}.partial.detail.npz").resolve()),
+                      **({"geometry": prop["geometry"]} if prop.get("geometry", "pixal3d") != "pixal3d" else {}),
+                      **({"refine_from": str(Path(prop["refine_from"]).resolve()), **refined_by(prop)}
+                         if prop.get("refine_from") else {}),
+                      **({"refine_imported": True} if prop.get("refine_imported") else {}),
+                      **({"refine_all_round": True} if prop.get("refine_all_round") else {}),
+                      **({"refine_keep_unseen": True} if prop.get("refine_keep_unseen") else {}),
+                      **({"refine_detail": str(Path(prop["refine_detail"]).resolve())}
+                         if prop.get("refine_detail") else {}),
+                      **(shape_of(prop) if prop.get("shape_picture") else {}),
+                      **({"textured": False} if prop.get("textured") is False else {}),
+                      **({"steps": prop["steps"]} if prop.get("steps") is not None else {})})
     return {"batch_id": batch_id, "work_dir": str((project / "temp" / f"mesh-{batch_id}").resolve()),
             "wave_size": int(wave_size), "resume": bool(resume), "spill": bool(spill), "items": items}
+
+
+def refined_by(prop: dict[str, Any]) -> dict[str, Any]:
+    """How a refining item says who refines it: Hi3D's passes, or Direct3D-V3's stages (the hub's _refining)."""
+    if prop.get("geometry") == "direct3d":
+        return {"refine_stages": list(prop.get("refine_stages") or [])}
+    return {"refine_passes": list(prop["refine_passes"])}
+
+
+def shape_of(prop: dict[str, Any]) -> dict[str, Any]:
+    """What a refining item says of the picture its shape is read by (the launcher's shape_picture, shape_rect,
+    shape_back)."""
+    return {"shape_picture": str(Path(prop["shape_picture"]).resolve()),
+            **({"shape_rect": [int(n) for n in prop["shape_rect"]]} if prop.get("shape_rect") else {}),
+            **({"shape_back": True} if prop.get("shape_back") else {})}
 
 
 # ---- the card, HTTP, processes ---------------------------------------------------------------------------------------
@@ -488,6 +555,7 @@ def run_batch(base: str, body: dict[str, Any], summary: dict[str, Any], proc: su
     last_seq, last_change = None, time.monotonic()
     slowest = 0.0
     record: dict[str, Any] = {}
+    said: dict[str, str] = {}
     while True:
         time.sleep(POLL_INTERVAL)
         asked = time.monotonic()
@@ -509,6 +577,10 @@ def run_batch(base: str, body: dict[str, Any], summary: dict[str, Any], proc: su
                 say(f"  {part.get('label')} ({part.get('key')}): prop {part.get('position')} of {part.get('of')}"
                     + (f", {record.get('current')}" if record.get("current") else "")
                     + (f", loading the {record['loading']}" if record.get("loading") else ""))
+        for prop_id, item in (record.get("items") or {}).items():      # what the hub shows on each prop's tile
+            if item.get("message") and item["message"] != said.get(prop_id):
+                said[prop_id] = item["message"]
+                say(f"    {prop_id}: {item['message']}")
         if record.get("seq") != last_seq:
             last_seq, last_change = record.get("seq"), time.monotonic()
         if record.get("state") != "running":

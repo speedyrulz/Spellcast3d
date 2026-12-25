@@ -41,13 +41,14 @@ the start or end of the name, after a `_`, `-`, space or `.`, gives the side. Th
 | `knight/front.png` | **Knight**: a file named only after a side takes its folder's name |
 | `barrel.png` | **Barrel**, a single picture |
 
-Subfolders are read too. Two files with the same prop and side become separate props (`Knight (2)`). You can also
-drop many pictures onto the card, and the same rules apply.
+Subfolders are read too. When two files claim the same prop and side, the second becomes a prop of its own. One
+folder import makes at most 60 props. You can also drop many pictures onto the cards, and the same naming rules
+apply.
 
 ## Render Images
 
-Type what you want in the words field and press **Render**. While Qwen-Image draws, a rough preview replaces the
-picture after every step.
+Type what you want in the words field and press **Render From Scratch** (it uses your words and any example
+pictures). While Qwen-Image draws, a rough preview replaces the picture after every step.
 
 ### Models
 
@@ -64,14 +65,16 @@ progress shows until you can pick the model.
 
 ### Settings
 
+**Shape**, **Variations**, **Steps**, **Seed**, **Transparent** and **Tileable** are under **More**.
+
 | Setting | What it does |
 |---|---|
 | **Shape** | Square (1024 × 1024), Portrait (832 × 1216) or Landscape (1216 × 832) |
 | **Resolution** | 0.7K, 1K, 1.5K or 2K: the shape's sides times 0.75, 1, 1.5 or 2 |
-| **Variations** | how many pictures one Render makes |
-| **Seed** | -1 for random. A picture's seed is kept, so you can make it again. |
-| **Transparent** | the picture gets its own alpha channel, so the 3D stage needs no background removal (off by default; the 3D stage removes an opaque background itself) |
-| **Tileable** | for 2D textures: the picture repeats without a seam, side by side and above/below (see below) |
+| **Variations** | how many pictures one press makes: 1 to 4 |
+| **Seed** | empty for random. A picture's seed is kept, so you can make it again. |
+| **Transparent** | the picture gets its own alpha channel, so the 3D stage needs no background removal (off by default; the 3D stage removes an opaque background itself). Not with FLUX.3. |
+| **Tileable** | for 2D textures: the picture repeats without a seam, side by side and above/below (see below). Not with FLUX.3. |
 | **Steps** | Full model only. 25 suits most pictures. Qwen's own reference is 40. |
 | **Faster drawing** | Full model only: First-Block Cache, about 35% faster with slightly less fine detail. On by default for GTX 10xx cards. |
 | **Faster image generation** | int8 matrix maths for Qwen-Image's pictures: about 20–40% less time, but small details can come out differently and some instructions (a four-view sheet) may be ignored. This setting applies to every project, and the tool restarts to apply it. |
@@ -87,17 +90,18 @@ follow their look: the object, its shapes, colours and style. Forge Neo uses the
 
 In the viewport's bottom-right corner are three markers: white, black and any colour. Paint over the current
 picture, or over the empty black canvas, and press **Re-Render Viewport**. The picture is drawn again following your
-marks. *Shift + moving sideways* resizes the marker. Ctrl+Z / Ctrl+Y undo and redo strokes.
+marks. One button says *no examples*; the other, *with examples*, also sends your example pictures (not with Forge
+Neo). *Shift + moving sideways* resizes the marker. Ctrl+Z / Ctrl+Y undo and redo strokes.
 
-Two more tools sit to the left of the markers:
+Two more tools sit to the left of the markers (neither is there with Forge Neo):
 
-- **Select Object** (the wand): circle one object in a busy picture. A small box asks what it is. A new picture is
+- **Select Object** (the wand, not with Forge Neo): circle one object in a busy picture. A small box asks what it is. A new picture is
   then rendered with just that object, centred, large, on a grey background, and in its original style and
   orientation. This is handy for pulling several props out of one scene: drag each result onto the props column to
   make it a prop of its own, named after the object.
 - **Smart Mask** (the brush): paint over a part of the picture. Your words and **Re-Render Viewport** then say what
-  becomes of that part. On a large or tileable picture, a dashed frame shows the part that will be redrawn. Escape
-  or the wipe button clears the mask.
+  becomes of that part. On a large or tileable picture, a dashed frame shows the part that will be redrawn. While a
+  mask is on the picture, **Render From Scratch** waits. Escape or the wipe button clears the mask.
 
 ### Tileable textures
 
@@ -111,7 +115,8 @@ Tileable pictures are 2D textures, so they aren't sent on to the 3D stage.
 
 Under the words field, chips hold short, named prompts you reuse. Click a chip to insert its text at the text
 cursor. **+prompt** opens the *Prompt Library* panel, where you add, name (10 characters at most), write and show or
-hide prompts. The library is shared by every project. It's stored in `prompt-library.json` in the Spellcast3D folder.
+hide prompts. A new library starts with **4 views** (asks for a sheet of front, back, left and right), **T 4 views**
+(the same sheet of a character in a T-pose) and **toon**. The library is shared by every project. It's stored in `prompt-library.json` in the Spellcast3D folder.
 
 ## The pictures row
 
@@ -132,24 +137,35 @@ into 3D as **one** picture gives a poor model. After a render, a hint reminds yo
 
 The slicer's buttons sit above the picture:
 
-- **4 quadrants** or **4 in a row**: cut the whole picture at once
-- **Slice into views**: drag a box for each view (Front, Back, ← Left, Right →). Shift draws a square.
-- **Save** saves the picture. **Copy** copies it to the clipboard.
+- **4 quadrants** or **4 in a row**: cut the whole picture at once, a little inside its edges. The quadrants are
+  Front and Back on top, ← Left and Right → under them. The row is Front, Back, ← Left, Right →.
+- **Slice into views**: pick a view, then drag a box for it. The next view without a slice is picked for you. Shift
+  draws a square.
+- The **bin** removes this picture's slices.
+- **Save** saves the picture into the project's export folder. **Copy** copies it to the clipboard.
 
-Each slice has a chip with its view's name. Click the chip to change the view or remove the slice. Escape stops
-slicing, and Ctrl+Z undoes.
+Each slice has a chip with its view's name. Click the chip to change the view or remove the slice. While slicing you
+can also:
 
-The views are used while the chosen picture is the one they were sliced from. Choose another picture and it's
-made into 3D on its own, until it gets slices too.
+- **Move** a slice: press and drag the square button above its chip.
+- **Resize** a slice: press and drag the dot on one of its four corners. The opposite corner stays where it is.
+- **Remove** a slice with the button next to its chip.
+
+Escape stops slicing, and Ctrl+Z undoes.
+
+Mark one slice as **Front**: the 3D model is built facing it. The views are used while the chosen picture is the one
+they were sliced from. Choose another picture and it's made into 3D on its own, until it gets slices too.
 
 ## Forge Neo
 
 If `spellcast3d-config.ini` picks Forge Neo (see [Configuration](Configuration#image-generator)), the Images stage
 uses your own Stable Diffusion models instead. It adds:
 
-- **Checkpoint** (with a refresh button and *Add models…*), **Sampler**, **Scheduler**, **Steps**, **CFG**
+- **Model** (your checkpoints, with a refresh button and *Add models…*), **Sampler**, **Scheduler**, **Steps**, **CFG**
 - **Avoid**: the negative prompt
-- **Denoising strength**: for pictures made from a sketch or an example
+- **How closely to follow the example**: a slider, shown once you've added an example picture
+
+Forge Neo has no **Resolution**, **Transparent**, **Tileable** or **Faster image generation**.
 
 Put your checkpoints in `models/checkpoints` (LoRAs, VAEs and text encoders in their own folders). You can also add
 folders you already have under *Settings → Advanced → Extra model folders*. See

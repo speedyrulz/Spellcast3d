@@ -24,7 +24,7 @@ import { field, progressBar, rowField, segmented, seedInput, sliderField, spinne
 import { ShellRefusal, attempt, dialogOpen, modal, toast } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
 import { licenseChip, licenseLine } from '../licenses.js';
-import { fullMotion, ring, ripple, settle } from '../shell/anim.js';
+import { fullMotion, ring, ripple, scrollOn, settle } from '../shell/anim.js';
 import {
   INPUTS_KEY, boxFile, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn, findBox, gateLine,
   gateOpen, jobState, lessonsCorner,
@@ -1535,6 +1535,10 @@ function buildBench(prop) {
       samplers,
       rowField('Seed', seed, 'Empty: a new surprise each time. A number repeats a result.'),
       transparent, tileBox));
+  // Opened, it is the last thing in the list and mostly under its edge: the list scrolls on to show what it holds.
+  more.addEventListener('toggle', () => {
+    if (more.open) showInSide(more);
+  });
 
   const modelRow = h('div', { class: 'sv-inline-field' }, h('span', { class: 'field-label' }, 'Model'),
     h('div', { class: 'sv-with-btn' }, modelSelect, refreshBtn));
@@ -1622,7 +1626,7 @@ function buildBench(prop) {
   /** The side list scrolls on, as far as it takes, until `shown` stands whole above the list's fading bottom edge. */
   function showInSide(shown) {
     const under = shown.getBoundingClientRect().bottom + SIDE_FADE - sideList.getBoundingClientRect().bottom;
-    if (under > 0) sideList.scrollBy?.({ top: under, behavior: fullMotion() ? 'smooth' : 'auto' });
+    if (under > 0) scrollOn(sideList, under);
   }
 
   const el = h('div', { class: 'sv sv-images' }, head, media, side);
@@ -2065,8 +2069,6 @@ function render() {
 export default {
   id: 'images',
   title: 'Images',
-  ctaLabel: 'Generate 3D',
-  ctaHover: 'Loads 3D-generation neural nets, so you can create 3D models for all the images in one pass.',
   plus: 'new',
   warmWish: () => warmWish(),
 
@@ -2111,12 +2113,6 @@ export default {
     const making = [draftOf(), ...boxesOf()].some((p) => p && jobFor('images', p.id));
     return { enabled: false, hint: making ? ON_ITS_WAY : NO_IMAGE };
   },
-
-  /**
-   * Queues nothing: the shell goes down to 3D, which loads the 3D generator, and the artist starts the models there
-   * - with their texture or without (the stage's own buttons).
-   */
-  async onCta() {},
 
   /**
    * "+ New prop": the draft, the next prop (an empty one offers the three ways again). Already on screen:

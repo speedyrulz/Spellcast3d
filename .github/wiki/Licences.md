@@ -12,7 +12,8 @@ with every copy.
 | Images | **Qwen-Image 2.1** (default) | **Yes.** The pictures are yours, also for commercial work ([Qwen's statement](https://x.com/QwenDevs/status/2101917379785838660)). |
 | Images | **FLUX.3 Klein** (optional) | Only for creators and companies under **US$5 million** yearly revenue. A *Kommunity licence* chip shows while it's picked. |
 | Images | **Forge Neo** (optional) | Depends on the image model you load. |
-| 3D | **Pixal3D**, Hi3D shapes | Fine for commercial work itself. Some dependencies are non-commercial. |
+| 3D | **Pixal3D**, Hi3D shapes | Fine for commercial work itself. Some dependencies are non-commercial: among them **MoGe-2**'s weights, which work out the camera of a single picture. |
+| 3D-Refine | **Direct3D-V3** or **Hi3D** | Fine for commercial work itself. Some dependencies are non-commercial. |
 | Omni-Texture | Qwen-Image 2.1 + Spellcast3D Albedo LoRA, 4xNomos2, SeedVR2-3B | Yes: Qwen research licence (renders can be used commercially), CC BY 4.0, Apache-2.0. |
 | Retopo | **Instant Meshes** or **LATO.2** | **Yes.** |
 | Retopo | **TriFlow** | **No: non-commercial only.** A *Non-commercial* chip shows wherever TriFlow is picked. |
@@ -34,7 +35,8 @@ TriFlow is the default retopology method until you pick another one. For commerc
 | SeedVR2-3B | [Apache-2.0](https://huggingface.co/ByteDance-Seed/SeedVR2-3B), by ByteDance Seed; run by [numz's SeedVR2 runner](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler) (Apache-2.0) |
 | FLUX.3 Klein (optional) | [FLUX Kommunity License](https://huggingface.co/unsloth/flux-3-image-klein-GGUF/blob/12ef13ce920d53f45fe805093910c899668b9e76/LICENSE.md) |
 | Forge Neo (optional) | [AGPL-3.0](https://github.com/IgorAherne/stable-diffusion-webui-forge/blob/neo/LICENSE), plus each image model's own licence |
-| Pixal3D | [MIT](https://github.com/IgorAherne/Pixal3D/blob/master/LICENSE); parts it downloads: [RMBG-2.0](https://huggingface.co/briaai/RMBG-2.0), [nvdiffrast](https://github.com/NVlabs/nvdiffrast/blob/main/LICENSE.txt), [nvdiffrec](https://github.com/NVlabs/nvdiffrec/blob/main/LICENSE.txt), [DINOv3](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) |
+| Pixal3D | [MIT](https://github.com/IgorAherne/Pixal3D/blob/master/LICENSE); parts it downloads: [RMBG-2.0](https://huggingface.co/briaai/RMBG-2.0), [nvdiffrast](https://github.com/NVlabs/nvdiffrast/blob/main/LICENSE.txt), [nvdiffrec](https://github.com/NVlabs/nvdiffrec/blob/main/LICENSE.txt), [DINOv3](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md), [MoGe-2](https://huggingface.co/microsoft/moge-2-vitl) (its weights: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), **non-commercial use only**; its code: MIT, its DINOv2 modules Apache-2.0) |
+| Direct3D-V3 (optional) | MIT ([DreamTech](https://github.com/DreamTechAI/Direct3D-V3); its int8 weights by [MostAadTech](https://huggingface.co/MostAadTech/Direct3D-V3-int8), MIT); its picture encoder: [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) (the text lies beside the encoder in `models/direct3d`) |
 | Hi3D (optional) | [Hi3D Open License Agreement](https://huggingface.co/hi3d-official/Hi3Dv1.0/blob/d502e938cbedc6e87aba8884614c5ca6d177a4b6/LICENSE) with its Acceptable Use Policy; DINOv2 Apache-2.0, CLIP and TRELLIS.2's encoder MIT |
 | TriFlow | [ADPNCL 1.0](https://github.com/IgorAherne/triflow/blob/main/LICENSE) (non-commercial); part it downloads: [MeshLib](https://github.com/MeshInspector/MeshLib/blob/master/LICENSE) |
 | LATO.2 | [MIT](https://github.com/IgorAherne/LATO2-stableprojectorz/blob/master/LICENSE) (DINOv2: Apache-2.0) |
@@ -52,10 +54,15 @@ TriFlow is the default retopology method until you pick another one. For commerc
 
 The page shows "Powered by Hi3D 1.0" while Hi3D is used, as Hi3D's licence asks.
 
-## TriFlow's code stays untouched
+> TriFlow: Copyright (c) 2026 Haoxuan Li. Licensed under the Automotive Development Public Non-Commercial License v1.0.
+
+Spellcast3D runs a modified TriFlow, derived from the TriFlow provided by Haoxuan Li. Its
+[repository](https://github.com/IgorAherne/triflow) holds that license and lists every change (CHANGES.md).
+
+## How TriFlow is changed
 
 TriFlow's licence (ADPNCL 1.0, section 3.4) asks that every change to its source is documented and sent to its
-contributor. So Spellcast3D never edits or adds files in `code/triflow`. It's checked out byte-for-byte
-(`core.autocrlf=false`, one submodule level at a time), and `prepare_release.py check` verifies it. Changes to TriFlow
-are made only in its own repository, with a dated entry in its `CHANGES.md`. See the
+contributor. So changes to TriFlow are made only in its own repository, with a dated entry in its `CHANGES.md`.
+Spellcast3D itself never edits or adds files in `code/triflow`. It's checked out byte-for-byte
+(`core.autocrlf=false`, one submodule level at a time), and `prepare_release.py check` verifies it. See the
 [Developer Guide](Developer-Guide#triflow-must-stay-byte-identical).

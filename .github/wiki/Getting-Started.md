@@ -24,7 +24,7 @@ Spellcast3D reopens the last project you had open.
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
-│ Logo  [Project ▾]              install progress          ⚙ Settings  │  header
+│ Logo [Project ▾]  Images ─ 3D ─ … ─ Export   install progress  ⚙     │  header
 ├────────────────┬───────────────────────────────────────────────────────┤
 │ ↑ previous     │                                                       │
 │ stage heading  │                                                       │
@@ -46,33 +46,45 @@ Spellcast3D reopens the last project you had open.
   - orange bar with a pulse: being made
   - bar standing still: waiting for its next step
   - red **!**: failed (hover it to see why)
+  - amber ✓: skipped (no clean mesh sizes given, so Retopo and Projection leave it out)
   - amber dot: made from older input, so it's out of date
   - hollow dot: ready to review
   - dimmed: not reachable yet
 
   Click a tile to select the prop. Click the pencil, or double-click the name, to rename it. The bin deletes it,
-  and Ctrl+Z brings it back. A prop made from several views shows a small fanned deck; hover it to see the views.
+  and Ctrl+Z, in the same stage, brings it back. A prop made from several views shows a small fanned deck; hover it
+  to see the views.
 - **Workbench (right).** The selected prop in the current stage.
 - **Call to action (bottom left).** The big warm button, for example **Generate 3D ↓**, goes down to the next
-  stage and queues that stage's work for every prop. If it can't act yet, pressing it shakes it and a popover
-  explains why.
+  stage. **Project textures ↓** and **Export all** also do that stage's work for every prop, and **Retopo ↓** first
+  makes any missing 3D models. If a stage holds the props back (3D, until every prop
+  that can have a 3D model has one; 3D-Refine, while models are being made; Retopo, until every prop has its clean
+  mesh picked), pressing it shakes it and a popover explains why. A click on a later stage in the header stops at
+  such a stage too.
+- **Stage's own button.** It does the stage's work for every prop at once: in the viewport's lower-left corner
+  (**Generate All 3D**, **Retopo All**, …) or, in Projection, above the call to action (**Bake 3 props**). Once it
+  has done its work, the buttons for just one prop show too.
 - **↑ previous stage (top left).** Goes back up a stage.
 - **Status line.** Above the call to action. It says what Spellcast3D is doing right now (loading a tool,
   installing, working) and for how long.
+- **Stages (header).** Click a stage to go there. Under a hovered 3D-Refine, Omni-Texture, Retopo, Projection or
+  All Pivots is a **Skip** button: the call to action and **↑** then pass over that stage, in every project.
 
 Moving between stages swipes the whole page up or down. You can switch to cross-fades in
 *Settings → Advanced → Animations*.
 
-## The six stages
+## The stages
 
 | # | Stage | Required? | Result per prop |
 |---|---|---|---|
 | 1 | [Images](Stage-1-Images) | yes | a chosen picture, optionally sliced into front / back / left / right views |
 | 2 | [3D](Stage-2-3D) | yes | a textured high-poly GLB |
-| 3 | [Omni-Texture](Stage-3-Omni-Texture) | optional | a repainted, sharper colour texture on a copy of the 3D model |
-| 4 | [Retopo](Stage-4-Retopo) | yes | up to three clean low-poly meshes with UVs, one of them picked |
-| 5 | [Projection](Stage-5-Projection-and-Export) | yes | the baked low poly: GLB + FBX + OBJ with PBR maps |
-| 6 | [Export All](Stage-5-Projection-and-Export#export-all) | — | every prop's best result saved into `exports/`, placed on the floor |
+| 3 | [3D-Refine](3D-Refine) | optional | a cleaner, crisper 3D model; the original is kept |
+| 4 | [Omni-Texture](Stage-3-Omni-Texture) | optional | a repainted, sharper colour texture on a copy of the 3D model |
+| 5 | [Retopo](Stage-4-Retopo) | optional | up to three clean low-poly meshes with UVs, one of them picked |
+| 6 | [Projection](Stage-5-Projection-and-Export) | optional | the baked low poly: GLB + FBX + OBJ with PBR maps |
+| 7 | [All Pivots](All-Pivots) | optional | where the model stands in its saved files |
+| 8 | [Export](Stage-5-Projection-and-Export#export-all) | — | every prop's low poly and high poly saved into `exports/` |
 
 Each stage's result remembers what it was made from. If you change an earlier stage (pick another picture, make the
 3D model again), the later results are marked **out of date** (the amber dot), and the next run of that stage
@@ -88,19 +100,25 @@ redoes only those props.
    Make or import a picture. The draft becomes a real prop as soon as it has its first picture. Press
    **+ New prop** for the next one. Repeat for every asset you want in this batch.
 2. Press **Generate 3D ↓** to go to the 3D stage. Its tool starts loading as you arrive. There, press
-   **Generate 3D** in the viewport's lower-left corner. Every prop's picture goes to Pixal3D in one batch.
-3. Press **Omni-Texture ↓**. *Optional:* tick the box beside each prop whose texture should be repainted, then
-   press **Omni-Texture the chosen**. Props you don't tick keep the texture Pixal3D gave them.
-4. Press **Retopo ↓**, then **Retopo All** in the viewport's lower-left corner. Each prop gets its clean meshes.
+   **Generate All 3D** in the viewport's lower-left corner. Every prop's picture goes to Pixal3D in one batch.
+3. Press **3D-Refine ↓**. *Optional:* on the tile of each model you want cleaner and crisper, pick **1024** or
+   **1536** instead of **Skip**, then press **3D-Refine the chosen**. The first time, Spellcast3D asks before it
+   downloads the refiner's models.
+4. Press **Omni-Texture ↓**. *Optional:* pick **Include** on the tile of each prop whose texture should be repainted,
+   then press **Omni-Texture the chosen**. The others keep their own texture.
+5. Press **Retopo ↓**, then **Retopo All** in the viewport's lower-left corner. Each prop gets its clean meshes.
    Pick one per prop if you asked for several sizes.
-5. Press **Project textures ↓**. The textures are baked onto the picked clean meshes.
-6. Press **Export all**. Every prop's best result goes into `exports/<project>/<prop>/`, and your file manager opens
-   there.
+6. Press **Project textures ↓**. The textures are baked onto the picked clean meshes.
+7. Press **All Pivots ↓**. *Optional:* stand each model on the floor, or move and turn it, as its saved files will
+   have it.
+8. Press **Export all**. Every prop's low poly (`L_` files) and high poly (`H_` files) go into
+   `exports/<project>/<prop>/`, and your file manager opens there.
 
 Then drag the files into your game engine.
 
-> The big button only does the work named on it. Arriving at **3D**, **Omni-Texture** or **Retopo** starts
-> nothing: each has its own button for that (**Generate 3D**, **Omni-Texture the chosen**, **Retopo All**).
+> The big button only does the work named on it. Arriving at **3D**, **3D-Refine**, **Omni-Texture** or **Retopo**
+> starts nothing: each has its own button for that (**Generate All 3D**, **3D-Refine the chosen**,
+> **Omni-Texture the chosen**, **Retopo All**).
 > Going down to Retopo does make any 3D models that are still missing, and **Project textures** bakes every prop
 > that lacks a fresh bake.
 
@@ -109,9 +127,10 @@ Then drag the files into your game engine.
 - **One job queue.** Jobs run one at a time, first in, first out. A job runs one stage for a list of props with one
   tool, so each tool loads once per job.
 - **Tools start and stop by themselves.** By default only one AI tool holds the graphics card at a time. Starting
-  one stops the one before it and frees its video memory. While one stage finishes, the next stage's tool is
-  started early, so it's ready when you get there.
-- **Cancelling.** A running job can be cancelled. The prop being worked on may take a moment to stop.
+  one stops the one before it and frees its video memory. A stage's tool usually starts loading as you arrive
+  there, so it's ready sooner.
+- **Cancelling.** Press **Stop** by the progress of a running job. Stopping a batch of several props asks first;
+  finished props keep their results.
 - **Deleting a prop while it's being worked on** cancels it for that prop. Ctrl+Z still brings the prop back.
 
 If something seems stuck, open *Settings → Debugging*. It shows each tool's state, a Start / Stop button, its live

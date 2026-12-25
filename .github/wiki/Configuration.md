@@ -9,7 +9,8 @@ Spellcast3D has three places for settings:
 | `code/settings.json` | advanced overrides of `code/spellcast/defaults.json` (ports, tool options) | at the next start |
 
 Per-prop settings (prompt, quality, retopo sizes, bake options…) live in the project and are covered on each
-[stage's page](Getting-Started#the-six-stages).
+[stage's page](Getting-Started). So are the settings that hold for a whole project, such as those of
+[3D-Refine](3D-Refine).
 
 ## spellcast3d-config.ini
 
@@ -104,13 +105,22 @@ The gear icon in the header.
 Each tool's state with **Start** / **Stop**, its live log, and the video memory in use. Tools start and stop by
 themselves. This is where to look when something seems stuck.
 
+**Measure the graphics card again** (below the tools) repeats the measurement the installer made for the 3D
+generator. It takes a few minutes, and 3D jobs wait meanwhile. Close heavy programs first.
+
 ### Omni-Texture test
 
 See [Omni-Texture](Stage-3-Omni-Texture#the-omni-texture-test-for-development).
 
+## Skipped stages
+
+The header's **Skip** button on 3D-Refine, Omni-Texture, Retopo, Projection or All Pivots makes the buttons that lead
+from stage to stage pass over that stage, in every project. A click on the stage still opens it. **Don't skip** takes
+it back. It's stored as `skip_stages`, with the ids `refine`, `omnitexture`, `retopo`, `projection` and `pivots`.
+
 ## The "faster" switches
 
-Each stage's panel has one. They apply to **every** project, and the tool restarts to use them:
+The Images, 3D and Omni-Texture panels have one each. They apply to **every** project, and the tool restarts to use them:
 
 | Switch | Where | Effect |
 |---|---|---|
@@ -132,6 +142,7 @@ changed, and is deep-merged over them. The Settings dialog writes it for you. A 
             "qwen": 7776},
   "open_browser": true,
   "gpu_exclusive": true,
+  "skip_stages": [],
   "forge":   {"ckpt_dirs": [], "extra_args": []},
   "pixal3d": {"low_vram": "auto", "attn_backend": "auto", "sage": "auto", "int8": "auto", "coarse_exact": true,
               "wave_size": 0, "allow_spill": false},
@@ -189,6 +200,7 @@ another host name, or sent by other websites, are refused.
 | `--yes` | never wait for a key press |
 | `--verbose` | show every line of the tools' installers |
 | `--busy-check` | only report whether Spellcast3D or an installer is running |
+| `--clone-new-submodules` | clone the tools' submodules that aren't cloned yet, from their pinned line only (the update scripts run it) |
 
 Components: `hub`, `imesh`, `qwen`, `forge`, `pixal3d`, `lato2`, `triflow`.
 Exit codes: `0` ok, `1` something failed, `2` (`--check`) something needs installing, `3` another installer or
@@ -200,7 +212,9 @@ Spellcast3D is running.
 |---|---|
 | `SPELLCAST_NO_PAUSE=1` | the scripts never wait for a key press (automation, tests) |
 | `SPELLCAST_NO_BROWSER=1` | never open a browser tab when the hub starts |
+| `SPELLCAST_NO_EXPLORER=1` | never open File Explorer (tests, automation) |
 | `SPELLCAST_CONFIG` | use another config file instead of `spellcast3d-config.ini` |
 | `SPELLCAST_MODELS_FROM` | like `--models-from`, several folders separated by `;` |
+| `SPELLCAST_HI3D_CODE`, `SPELLCAST_DIRECT3D_CODE` | developers: use this checkout of Hi3D's or Direct3D-V3's code instead of `code/hi3d` or `code/direct3d` |
 | `SPELLCAST_VERBOSE_INSTALL=1` | like `--verbose`, for the background installer |
 | `SPELLCAST_BASE_PYTHON` | Linux: use this 64-bit CPython 3.11 instead of downloading `tools/python` |

@@ -10,8 +10,8 @@ too, and every worker reads it in place: a crew holds one copy of the high poly,
 has. A band is the same samples, summed in the same order, wherever it is shaded, so the files are the same
 as from one process.
 
-The workers are started as the bake begins - their interpreters and imports are up by the time the high
-poly is loaded - and take one line of JSON at a time on stdin. They end when it closes: none outlives the
+The workers are started once the bake holds the job, so that their number fits the RAM then free (bake._start_crew),
+and take one line of JSON at a time on stdin. They end when it closes: none outlives the
 bake that started it.
 """
 
@@ -32,6 +32,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+_CODE = str(Path(__file__).resolve().parents[3])        # spellcast/ram.py is stdlib only: it imports here too
+if _CODE not in sys.path:
+    sys.path.append(_CODE)
+from spellcast.ram import free_mb as free_ram_mb  # noqa: E402, F401  (bake.py, the tests)
 
 _BOOT = "import sys; sys.path.insert(0, {root!r}); from spellbake import crew; crew.main()"
 # A worker that has not answered a job within this long is taken for lost (it reads the job from shared
@@ -294,30 +299,3 @@ def release(block: shared_memory.SharedMemory | None) -> None:
         block.unlink()
     except (OSError, FileNotFoundError):
         pass
-
-
-def free_ram_mb() -> int | None:
-    """The RAM the system has free for new processes, or None when it cannot tell."""
-    try:
-        if os.name == "nt":
-            import ctypes
-
-            class Status(ctypes.Structure):
-                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
-                            ("available", ctypes.c_ulonglong), ("page_total", ctypes.c_ulonglong),
-                            ("page_available", ctypes.c_ulonglong), ("virtual_total", ctypes.c_ulonglong),
-                            ("virtual_available", ctypes.c_ulonglong), ("extended", ctypes.c_ulonglong)]
-
-            status = Status()
-            status.length = ctypes.sizeof(Status)
-            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return None
-            return int(status.available // 2 ** 20)
-        with open("/proc/meminfo", encoding="ascii") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024
-    except (OSError, ValueError, AttributeError):
-        return None
-    return None
-

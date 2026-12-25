@@ -30,7 +30,7 @@ from .. import gpu, paths, projects
 from . import variants
 from .base import LaunchSpec, StageContext, StageError, ToolAdapter, ToolNeedsRestart
 
-LICENSE_URL = "https://github.com/IgorAherne/triflow/blob/5cf7f00e4f5d5745a1cafbb21ff5d7d28bb4f878/LICENSE"
+LICENSE_URL = "https://github.com/IgorAherne/triflow/blob/7cc7c49644ac1c591ad93c91c197af3946d30008/LICENSE"
 # TriFlow runs on MeshLib, whose licence is a non-commercial trial: its terms at the version the venv installs
 # (install/requirements-triflow.txt pins meshlib==MESHLIB_VERSION; a test keeps the two together).
 MESHLIB_VERSION = "3.1.1.211"
@@ -106,6 +106,7 @@ class TriflowAdapter(ToolAdapter):
     role = "retopology tool"
     stage = "retopo"
     uses_gpu = True
+    stopped_when_silent = False      # its silences are noted, never stopped (ToolAdapter.stopped_when_silent)
     ui_path = "/spellcast/health"      # no page of its own
     license = {"name": "ADPNCL 1.0 (non-commercial)", "url": LICENSE_URL, "noncommercial": True,
                "links": [{"label": "MeshLib terms", "url": MESHLIB_LICENSE_URL}]}
@@ -265,7 +266,8 @@ class TriflowAdapter(ToolAdapter):
             # "restart": the graphics card stopped answering TriFlow after an error (the process exits); "busy": it
             # still works on a mesh the hub gave up on. Either way the next prop needs a fresh TriFlow.
             raise ToolNeedsRestart(detail if isinstance(detail, str) and detail else
-                                   "TriFlow has to start again after an error. Make this clean mesh again.")
+                                   "TriFlow has to start again after an error. Make this clean mesh again.",
+                                   crash=data.get("kind") == "restart")
         if isinstance(detail, str) and detail:
             raise StageError(detail)
         raise StageError(f"TriFlow failed (HTTP {response.status_code}). Check the TriFlow log (Settings > "

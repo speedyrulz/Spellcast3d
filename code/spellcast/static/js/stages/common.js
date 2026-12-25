@@ -1,23 +1,25 @@
 // Pieces the stage views share: going down to the next stage with every prop (the calls to
-// action), a prop's job state (the props list's overlays), the tool gates (installing, can't run here),
-// which prop a later stage shows, and small building blocks (busy layer, error line, empty states, the
-// numbers of a result, Donate in the viewport's corner, the pictures of the window of what Qwen-Image was
-// given). ("box" in the code is a prop: the props were drawn as boxes once.)
+// action), a stage's own button for every prop (made, found and popped in one way) and when the panel's button for
+// one prop shows beside it (forOneShows), a prop's job state (the
+// props list's overlays), the tool gates (installing, can't run here), which prop a later stage shows, and small
+// building blocks (busy layer, error line, empty states, the numbers of a result, Donate in the viewport's corner,
+// the pictures of the window of what Qwen-Image was given). ("box" in the code is a prop: the props were drawn as boxes once.)
 
 import { api, fileUrl } from '../api.js';
 import { formatBytes, h, plural } from '../dom.js';
 import { icon } from '../icons.js';
 import {
-  ACTIVE_JOB, FIRST_START, PROP_ENDED, STAGE_TOOL, boxesOf, bustFor, capital, configChanged, configProblems, downloading, imageTool,
-  jobFor,
+  ACTIVE_JOB, FIRST_START, PROP_ENDED, STAGE_TOOL, boxesOf, bustFor, capital, configChanged, configProblems, downloading, emit,
+  imageTool, jobFor,
   jobLoading, jobStopping, projectId, stageNoun, stepTime, store, thumbOf, toolName, toolStatus,
 } from '../store.js';
 import { croppedPicture, propPicture } from '../cropped.js';
-import { cancelJob, startJob } from '../actions.js';
+import { cancelJob, startForAll, startJob, updateUi } from '../actions.js';
 import { attempt } from '../ui.js';
-import { progressBar, spinner } from '../controls.js';
+import { progressBar, segmented, spinner } from '../controls.js';
 import { FASTER, fasterOn } from './faster.js';
-import { carryPlan, planCount, planSummary, reaches, rowPlan } from './rules.js';
+import { carryPlan, finishedStage, planCount, planSummary, reaches, rowPlan } from './rules.js';
+import { scalePop } from '../shell/anim.js';
 
 // A view that replaced another one fades in (the shell's motion, quicker with reduced motion).
 export { fadeIn } from '../shell/anim.js';
@@ -33,6 +35,14 @@ export const boxFile = (box, rel, stage) => fileUrl(projectId(), box.id, rel, bu
 export function thumbUrl(box, stage) {
   const t = thumbOf(box, stage);
   return t ? fileUrl(projectId(), box.id, t.path, t.v) : null;
+}
+
+/** The prop's finished model (rules.finishedStage) as a model pane shows it: {url, kind, snapshot}, or null. */
+export function finishedModel(box) {
+  const stage = finishedStage(box);
+  if (!stage) return null;
+  const obj = stage === 'retopo';
+  return { url: boxFile(box, obj ? box.retopo.obj : box[stage].glb, stage), kind: obj ? 'obj' : 'glb', snapshot: thumbUrl(box, stage) };
 }
 
 export const findBox = (id) => (id ? boxesOf().find((b) => b.id === id) || null : null);
@@ -59,26 +69,118 @@ export async function carryDown(upTo) {
 /** Some prop has a result of `upTo`, or carryDown(upTo) would give it one. */
 export const canCarry = (upTo) => reaches(upTo, boxesOf(), liveDeps());
 
+// ---- the button for every prop first, then the one for the prop shown -------------------------
+
+/** `stage`'s own button is pressed with nothing left to make there: its work is complete (store.completed). */
+export function completeStage(stage) {
+  store.completed[stage] = true;
+}
+
+/**
+ * The panel's button for the one prop on the workbench ("Make 3D model", "Refine this model", "Make clean mesh",
+ * "Bake textures"...) shows: once the stage's own button - the one for every prop - did its work to the end since the
+ * project was opened in this page (store.completed; a job that was stopped does not count), so that each time the work
+ * is done for the props together first. `forAll`: that button could do this prop too. Where it could not, the panel's
+ * button does not wait: nothing else there could make this prop.
+ */
+export const forOneShows = (stage, forAll = true) => store.completed[stage] === true || !forAll;
+
+/** Some prop's work in `stage` is still to do, or being done, by its button over the call to action (rowAction). */
+export function rowUnfinished(stage) {
+  const deps = liveDeps();
+  const pendingBefore = (s, box) => s !== stage && deps.pending(s, box);
+  return planCount(rowPlan(stage, boxesOf(), { ...deps, pending: pendingBefore }), stage) > 0;
+}
+
 /**
  * The stage's own button over its call to action (view.rowAction), which works on the props right in
  * this stage, without going on: every prop ready for `stage` that lacks a fresh result there
  * (rules.rowPlan). null when there is none, or when it is only the prop on the workbench, whose own
- * button does it. words: the start of its label ("Bake" -> "Bake 3 props"); icon: its icon.
+ * button does it - once it shows (forOneShows). words: the start of its label ("Bake" -> "Bake 3 props"); icon: its icon.
  */
 export function rowAction(stage, shownId, words, iconName) {
   const work = () => rowPlan(stage, boxesOf(), liveDeps());
   const plan = work();
   const count = planCount(plan, stage);
-  if (!count || (count === 1 && plan[0][1][0] === shownId)) return null;
+  if (!count || (count === 1 && plan[0][1][0] === shownId && forOneShows(stage))) return null;
   return {
     label: `${words} ${plural(count, 'prop')}`,
     icon: iconName,
     hint: planSummary(plan, toolName),
-    async run() {
-      for (const [s, now, tool] of work()) await startJob(s, now, { tool });   // what is still missing when pressed
-    },
+    run: () => startForAll(stage, work()),   // what is still missing when pressed
   };
 }
+
+// ---- a stage's own button: made, found and popped in one way ----------------------------------
+
+const STAGE_BUTTON = 'stage-go';     // the class every stage's own button carries, and how it is found
+// On arriving at a stage the button pops once the other cues (the tiles' ring) are this far through: as they fade.
+const POP_AS_CUES_FADE = 0.75;
+
+/** Shown: neither it nor a box round it is hidden. */
+const shown = (el) => {
+  for (let at = el; at; at = at.parentNode) if (at.hidden) return false;
+  return true;
+};
+
+/**
+ * A stage's own button, the one for every prop at once: "Generate All 3D", "3D-Refine the chosen", "Omni-Texture the
+ * chosen", "Retopo All" in the viewport's lower-left corner (`corner`: the violet look), "Bake 3 props" over the call
+ * to action (ghost). `className`: its own place in the page. Made here it pops on arriving at its stage, after the cues
+ * on the tiles (popAfterCues), and a stage pops it with popStageButton: a stage added later gets both by making its
+ * button here. show({words, icon, count, busy}): its words, its icon (a spinner while busy: its job is starting or
+ * runs) and how many props it works on (none at 0); `busy` left out, its working state stays as it is. Whether it can
+ * be pressed and its tooltip stay the stage's.
+ * waitsForTiles(): the stage's answer to one question - it cannot act, and a pick on the tiles would let it (nothing
+ * it can work on is chosen there, no size given); not for a job at work, a tool that cannot run, or nothing to work
+ * on. While so, the pointer coming onto it rings those controls on the tiles (the shell's 'beckon-tiles': the
+ * arrival's ring, in view), once each time it comes; the button itself never rings. (A disabled button still hears the
+ * pointer come in Chromium-based browsers; it takes no keyboard focus, so there is none to hear.)
+ * offered(): it is on offer - it shows, and can be pressed, is at work, or waits for the tiles. Not while it is hidden
+ * or has nothing it could do (forOneShows).
+ */
+export function stageButton(className, onclick, { corner = true, waitsForTiles = null } = {}) {
+  const glyph = h('span', { class: 'go-glyph' });
+  const words = h('span', { class: 'go-words' });
+  const count = h('span', { class: 'go-count', hidden: true });
+  const el = h('button', {
+    type: 'button', class: `btn ${corner ? 'primary go-corner' : 'ghost'} ${className} ${STAGE_BUTTON}`, onclick,
+  }, glyph, words, count);
+  el.addEventListener('pointerenter', () => {
+    if (el.disabled && waitsForTiles?.()) emit('beckon-tiles');
+  });
+  el.show = ({ words: text, icon: name = '', count: n = 0, busy }) => {
+    words.textContent = text;
+    count.textContent = n && !busy ? String(n) : '';
+    count.hidden = !count.textContent;
+    if (busy !== undefined) el.classList.toggle('working', busy);
+    const drawn = busy ? 'working' : name;
+    if (glyph.dataset.icon !== drawn) {
+      glyph.dataset.icon = drawn;
+      glyph.replaceChildren(busy ? spinner() : name ? icon(name) : '');
+    }
+  };
+  el.offered = () => shown(el) && (!el.disabled || el.classList.contains('working') || !!waitsForTiles?.());
+  return el;
+}
+
+/**
+ * "Then press here": the stage's own button in `root` pops once (anim.scalePop), `after` ms from now - looked up then,
+ * so one its stage shows a moment later pops too; pressable or not (its stage may wait for a pick first), never one
+ * hidden. Never a ring on it: the pop is its one cue.
+ */
+export function popStageButton(root, after = 0) {
+  setTimeout(() => {
+    const button = [...(root?.querySelectorAll(`.${STAGE_BUTTON}`) || [])].find(shown);
+    scalePop(button);
+  }, after);
+}
+
+/**
+ * Arriving at a stage: `cues` played first, each as long as it lasts (ms; 0: it did not play) - the ring out of the
+ * tiles, the stage's own - and the stage's own button in `root` pops as the longest fades, or at once.
+ */
+export const popAfterCues = (cues, root) => popStageButton(root, Math.round(Math.max(0, ...cues) * POP_AS_CUES_FADE));
 
 // ---- per-prop state for the props list's overlays ----------------------------------------------
 
@@ -121,6 +223,13 @@ export function jobState(stage, box) {
  */
 /** The job of `stage` that waits or runs (one at a time per stage), else null. */
 export const stageJob = (stage) => (store.jobs || []).find((j) => j.stage === stage && ACTIVE_JOB.has(j.status)) || null;
+
+/**
+ * A job of the prop waits or runs that replaces its 3D model or reads it - 3D (3D-Refine's too), Omni-Texture,
+ * retopology, the bake: the model's file must not change under it, and the hub refuses what would change it
+ * (server.py MODEL_STAGES, check_model_stays).
+ */
+export const modelHeld = (propId) => ['mesh', 'omnitexture', 'retopo', 'projection'].some((stage) => !!jobFor(stage, propId));
 
 export function onCard(job) {
   const id = job?.status === 'running' ? job.current_prop : null;
@@ -309,6 +418,27 @@ export const lessonsCorner = () => h('a', {
   title: 'Short videos that show how to use Spellcast3D (opens in a new tab)',
 }, icon('video'), 'Video Lessons');
 
+const TEXTURES_HINT = 'YES: each 3D model gets its texture now. NO: its shape alone, with plain grey maps in place of '
+  + 'a texture - quicker, for props that a later stage (Omni-Texture) paints anyway.';
+
+/** The 3D models the button in `stage`'s corner makes get their texture (the project's ui.textures; YES at first). */
+export const texturesOn = (stage) => store.project?.ui?.textures?.[stage] !== false;
+
+/**
+ * "Textures now: YES | NO", beside the button in the viewport's corner that makes 3D models (3D, 3D-Refine): what
+ * texturesOn says, the project's choice for `stage`. onChange() follows a click; sync() shows the choice.
+ */
+export function texturesBox(stage, onChange = () => {}) {
+  const seg = segmented([{ value: 'on', label: 'YES' }, { value: 'off', label: 'NO' }], texturesOn(stage) ? 'on' : 'off',
+    (picked) => {
+      updateUi({ textures: { ...store.project?.ui?.textures, [stage]: picked === 'on' } });
+      onChange();
+    });
+  const el = h('div', { class: 'ms-textures', title: TEXTURES_HINT }, h('span', null, 'Textures now:'), seg);
+  el.sync = () => seg.set(texturesOn(stage) ? 'on' : 'off');
+  return el;
+}
+
 /** "Show the file": File Explorer on Spellcast3D's folder with spellcast3d-config.ini selected. */
 export const showConfigFile = () => attempt(() => api('POST', '/api/open-folder', { which: 'config' }));
 
@@ -422,13 +552,21 @@ export const figure = (src, caption) => h('figure', { class: 'ot-input' },
     h('img', { src, alt: caption, loading: 'lazy', draggable: 'false' })),
   h('figcaption', null, caption));
 
-/** A list of a result's numbers ([label, value] pairs, empty values left out) and its warnings. */
-export function statsBlock(rows, warnings = []) {
-  const shown = rows.filter(([, v]) => v != null && v !== '');
+/**
+ * A list of a result's numbers ([label, value] pairs, empty values left out) and its warnings. `beside`: more pairs, in
+ * a second column at the right of `rows` in the same box - under them, as one list, where the panel is too narrow for
+ * two (stages.css .sv-stats-pair).
+ */
+export function statsBlock(rows, warnings = [], beside = []) {
+  const filled = ([, v]) => v != null && v !== '';
+  const left = rows.filter(filled);
+  const right = beside.filter(filled);
   const notes = warnings.filter((w) => typeof w === 'string' && w);
-  if (!shown.length && !notes.length) return '';
-  return h('div', { class: 'sv-stats-wrap' },
-    shown.length ? h('dl', { class: 'sv-stats' }, shown.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])) : null,
+  const list = (pairs) => h('dl', { class: 'sv-stats' }, pairs.map(([k, v]) => [h('dt', null, k), h('dd', null, v)]));
+  const lists = left.length && right.length ? h('div', { class: 'sv-stats-pair' }, list(left), list(right))
+    : left.length || right.length ? list([...left, ...right]) : null;
+  if (!lists && !notes.length) return '';
+  return h('div', { class: 'sv-stats-wrap' }, lists,
     notes.map((w) => h('div', { class: 'sv-warning' }, icon('alert'), h('span', null, w))));
 }
 

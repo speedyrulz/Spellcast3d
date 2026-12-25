@@ -7,19 +7,22 @@ a job's "views" asks for another count.
 
 The views are painted together, so that they agree with each other: the worker lays them out by their outlines in
 one square picture, a sheet, all at one scale, and Qwen-Image paints that picture once. A sheet is up to SHEET_MOST
-a side and holds the views that each keep most of the size they have alone in a SIZE picture (the worker's FLOOR):
-usually four or five, so a prop's eight views take two pictures. A job's "sheet_side" asks for another largest
+a side and holds the views that each keep the size they have alone in a SIZE picture, or nearly (the worker's
+layout): usually four to six, so a prop's eight views take two pictures. A job's "sheet_side" asks for another largest
 side and its "together": false has every view painted alone (both the settings' test's).
 
 For each picture - a view, or a sheet of several - Qwen-Image is given:
 
-- picture 1, the model's depth map from there (white near) on black, also the picture a view alone starts from
-  (strength STRENGTH over all of it);
+- picture 1, the model's depth map from there (white near) on black, its creases shaded by the model's ambient
+  occlusion (the worker's): by the depth alone Qwen-Image placed a chest's lines by eye. Also the picture a view
+  alone starts from (strength STRENGTH over all of it);
 - picture 2, the example: the prop's own picture of its front, one of those its 3D model was made from, and as
   picture 3 its pictures of its back, left and right, as far as it has them (examples_of: EXAMPLES_MOST in all; a
-  job's "examples" - the settings' test - shows fewer) - together in one picture (EXAMPLES_SHARED) when there are
-  several: every picture more makes Qwen-Image's steps longer, and on a sheet of 2048 px a fourth and a fifth
-  nearly doubled them on a 12 GB card. Not the model with the texture the 3D stage gave it: shown
+  job's "examples" - the settings' test - shows fewer) - together in one picture (EXAMPLES_SHARED): every picture
+  more makes Qwen-Image's steps longer, and on a sheet of 2048 px a fourth and a fifth nearly doubled them on a
+  12 GB card. Both are the worker's ("together"): each figure cut out and as large as the picture lets it (the
+  example: EXAMPLE_LARGE) - Qwen-Image sees them at EXAMPLE_COPY px, and the empty room round a figure shows it
+  nothing. Not the model with the texture the 3D stage gave it: shown
   that, Qwen-Image copies it instead of painting a better one. A prop without pictures of its own, and a job's "example":
   "model" (the settings' test), still get that one;
 - no mask: its job is a good render of the model. The mask is the worker's, which picks what of the painting
@@ -36,15 +39,16 @@ the depth map is large enough to place a sheet's figures by (copy_sides).
 
 Each answer goes onto the model as albedo: the albedo add-on takes its lighting and shading off first (Qwen-Image's
 server, POST /spellcast/albedo), so the next views are painted next to flat colour, not next to an earlier view's
-shadows. What is projected is ALBEDO_COLOUR. Without the add-on, and from the first view it fails on (stats
-"warning", which the page shows), the answers go on as they are; a Qwen-Image that has to start again fails the
-prop, as for a painting.
+shadows. The add-on's picture goes on as it is (ALBEDO_AS_IS), each picture after the first in the tone of those
+before it (the worker's tone match). Without the add-on, and from the first view it fails on (stats "warning", which
+the page shows), the answers go on as they are; a Qwen-Image that has to start again fails the prop, as for a
+painting.
 
 The worker projects that onto the surfaces each camera sees facing it, unless another of the job's cameras faces
 them better; the seams are blended in 3D on the model's surface. Surfaces no camera saw squarely keep the 3D
 model's own texture, retinted at the end to the paintings' tone. A view a better camera leaves next to nothing of
-reports a "paint" under MIN_PAINT and is skipped. The result is a copy of the 3D model with the new texture,
-omnitexture/ot_NNN/omnitexture.glb, and beside it:
+reports a "paint" under MIN_PAINT and is skipped. The result is the 3D model with the new texture as its base
+colour (its other maps: below), omnitexture/ot_NNN/omnitexture.glb, and beside it:
 
 - sheets/<n>/ for a sheet of several views: 1-render.png (picture 1), model.png (the model with its own texture
   from there: the start of a textured model's sheet, picture 2 of a prop without pictures, a "from_model" job's
@@ -65,9 +69,10 @@ order they are asked in (_Line), so the result is the same as one after the othe
 the model stops the one being drawn behind it, and the prop fails with the worker's words.
 
 Between two props of a job the card does not wait for the CPU: while the last view is painted, a second worker reads
-the job's next prop's 3D model (a Spare, when the PC has the RAM free), and once the last answer is in the prop lets
-go of Qwen-Image (StageContext.release) so the next prop's first view is drawn while this one's last projection and
-its GLB are written.
+the job's next prop's 3D model (a Spare, when the PC has the RAM free) and makes its views' depth maps - the
+occlusion that shades them is most of the work for a first picture, so the load says they will be shown (_load) -,
+and once the last answer is in the prop lets go of Qwen-Image (StageContext.release) so the next prop's first view
+is drawn while this one's last projection and its GLB are written.
 
 A repaint of what the artist masked (retouch) runs on the worker kept for the prop's repaints (FadeSession), which
 has the model's surface loaded already - from the repaint before, or since the page showed the model or the artist
@@ -91,18 +96,25 @@ without views (projects.omnitexture_own), for a prop the artist only wants to to
 painted or had repainted stays on top when a job paints the prop (again): run lays the hand paint over its new
 views and puts the repaints on again over that (_own_work, _carry_repaints) - or fails, leaving the prop as it
 was, when they cannot be put on: a new result saved without them would have their folders tidied away.
+
+Omni-Texture paints the base colour alone. Every model it makes - a job's result and the steps it carries, a
+repaint, a fade, a picture hidden or taken off, the detail pass - holds the other maps of the model the prop shows
+as they are (maps_model; the worker writes each model as that one with a new base colour): roughness, metallic,
+occlusion, normal and emissive, painted by hand or not. A job onto a 3D model the result shown was not made from
+takes the 3D model's own.
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
-import ctypes
 import dataclasses
 import json
 import logging
 import math
 import os
+import queue
 import random
 import re
 import shutil
@@ -114,7 +126,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, Mapping
 
-from .. import paths, procman, projects
+from .. import paths, procman, projects, toolwatch
+from ..ram import free_mb as free_ram_mb
 from .base import StageContext, StageError, ToolNeedsRestart
 
 log = logging.getLogger(__name__)
@@ -135,15 +148,17 @@ SHEET_STRENGTH = 0.85
 MIN_PAINT = 0.01                # a view whose mask covers less of the model than this is skipped
 MAX_PICTURES = 8                # the prop's own pictures the test may send along (Qwen-Image takes 10 with pictures 1-2)
 CALL_TIMEOUT = 10 * 60.0        # one worker command: loading a big model takes the longest
-# what goes onto the model with the albedo add-on: "painting" = Qwen-Image's colour at the albedo's brightness,
-# "albedo" = the add-on's answer as it is
-ALBEDO_COLOUR = "painting"
+# What a result's stats "albedo" say went onto the model with the albedo add-on: its picture as it is. Results
+# made earlier say "painting": Qwen-Image's colour at the albedo's brightness - a painting's highlights are paler
+# than what they lie on, so its lighting came back as pale patches, and the views agreed less in colour than their
+# albedos do. Those are still composed again the way they were made (_painted_with).
+ALBEDO_AS_IS, ALBEDO_IN_PAINTING_COLOUR = "albedo", "painting"
 # The stage's words. They name the view: without it Qwen-Image paints the back as a front (the depth map cannot
 # tell them apart). "Masked", never "the white mask": told that, it draws a white face mask on a character.
 PROMPT = ("Make a 4K high-resolution and highly-detailed final render of the object ({view}). "
-          "Use the {map} for placement reference{masked}.")
+          "Strictly follow the {map} for the exact placement reference{masked} do not make any shape deviations.")
 # {masked}: said only while the mask is one of the pictures Qwen-Image sees, which the stage never sends: the
-# words end "Use the depthmap for placement reference."
+# words end "... for the exact placement reference do not make any shape deviations."
 MASKED = " and generate only where masked"
 # {map}: what picture 1 is, by what it shows (SHOWN): the words name the picture Qwen-Image really gets. Told of a
 # normal map, it tends to paint a normal map back.
@@ -161,16 +176,17 @@ ALONE = ("front", "back")       # the views painted first, with nothing painted 
 # them at most; a picture of any other side (from above, from below) only when it has none of these.
 EXAMPLE_SIDES = ("front", "back", "left", "right")
 EXAMPLES_MOST = 4
-EXAMPLES_SHARED = "3-examples.png"      # the examples after the first, together in one picture (the worker's "together")
+EXAMPLE_LARGE = "2-example.png"         # the example, cut to its figure and as large as the picture lets it
+EXAMPLES_SHARED = "3-examples.png"      # the examples after it, together in one picture (the worker's "together")
 # How large Qwen-Image's own copies of a sheet's pictures are (the launcher's ref_sides). Left to the launcher they
 # are alike, 427 px for a 2048 sheet: a figure of 200 px in the depth map's, too small to paint detail from, while
 # the example can be small.
-# So the depth map's copy shows every view at VIEW_COPY or more (a figure fills 0.95 of its view: ~547 px) and
-# every other picture's is EXAMPLE_COPY. The robot's four-view 2048 sheet sat on the model's outline 0.935 with
-# the launcher's copies and 0.957 with a 1152 px depth map (painted outside it 2.4 -> 1.6 %). The price: on an
-# 8 GB card's budget the prefix cache no longer fits and the sheet takes 118 s instead of 85, in the same video
-# memory.
-VIEW_COPY = 576
+# So the depth map's copy is DEPTH_COPY of its sheet's side - 1280 px of a 2048 sheet; a view as large in the sheet
+# as alone in a SIZE picture shows in it at 640 px, and the worker's layout lets none be much smaller - and every
+# other picture's is EXAMPLE_COPY. The robot's four-view 2048 sheet sat on the model's outline 0.935 with the
+# launcher's copies and 0.957 with a 1152 px depth map (painted outside it 2.4 -> 1.6 %). The price: on an 8 GB
+# card's budget the prefix cache no longer fits and the sheet takes 118 s instead of 85, in the same video memory.
+DEPTH_COPY = 5 / 8
 EXAMPLE_COPY = 512
 COPY_STEP = 32                  # a copy's sides are multiples of this (the launcher's REFERENCE_STEP), and so are
                                 # the sides the lighting pass takes of an example
@@ -182,6 +198,9 @@ COPY_STEP = 32                  # a copy's sides are multiples of this (the laun
 # less closely than in a picture of one view.
 SHEET_STEP = 128
 SHEET_MOST = 2048
+# How a result's views lie in their sheets is the worker's word (its "layout", kept in the result's stats): the
+# result is composed again with the same. One that names none was painted on the worker's grid, before results did.
+LAID_OUT_BEFORE = "grid"
 NOT_THERE = "The 3D model of this prop is missing. Make it again in the 3D stage, then Omni-Texture it."
 # A job's "from_model": true has no view painted by Qwen-Image: the 3D model's own texture, as each camera sees it,
 # is the painting, for the detail pass after the job to draw finer (omnitexture_detail.py) - the 3D stage's
@@ -225,6 +244,8 @@ EXAMPLE_MIRRORED = "3-example-mirrored.png"     # the example as given when the 
 # The example is the prop's own picture, lit as it was drawn, while the view it helps to restore is flat. So its
 # lighting is taken off first, once per picture: kept in the prop's omnitexture/EXAMPLES for the repaints to come.
 EXAMPLES = f"{FOLDER}/examples"
+# The prop's views Images slices out of a sheet, each cut out once into a picture of its own (slice_file).
+SLICES = f"{FOLDER}/slices"
 # A retouch's camera, as the page sends it and the worker takes it ("wide": a bent lens alone has it).
 CAMERA = ("eye", "forward", "up", "tan", "wide")
 # Where the camera of each of the Images stage's views looks, in the 3D model's own space: the model faces +z, and
@@ -286,53 +307,120 @@ SPARE_HOLDS_MB = 850            # texels (ram_needed: a worker's peak while it p
 
 
 class Worker:
-    """omnitexture_worker.py in the imesh venv, one command at a time (blocking: call it in a thread)."""
+    """omnitexture_worker.py in the imesh venv, one command at a time (blocking: call it in a thread). A thread of its
+    own reads its console (_read): its log lines go to the hub's log as they come, its answers to the command that
+    waits for them, which watches the worker meanwhile (_call)."""
     venv = paths.IMESH                  # the launchers' program `script`, run in this venv
     script = "omnitexture_worker.py"
     does = "paints the texture"         # "the program that ...", in the words an error gives the artist
+    uses_gpu = False                    # (the watch's proof of its work on the card: toolwatch.Silence)
 
     def __init__(self) -> None:
-        argv = [str(paths.venv_python(self.venv)), str(paths.LAUNCHERS / self.script)]
         try:
-            self.proc = procman.spawn_in_job(argv, paths.LAUNCHERS, paths.clean_env(self.venv),
+            env = {**paths.clean_env(self.venv), "PYTHONFAULTHANDLER": "1"}     # (its last words when it dies)
+            self.proc = procman.spawn_in_job(self.argv(), paths.LAUNCHERS, env,
                                              getattr(subprocess, "CREATE_NO_WINDOW", 0), stdin=subprocess.PIPE)
         except OSError as e:
             raise StageError(f"Spellcast3D could not start the program that {self.does} ({e}). Run "
                              f"tools/{paths.UPDATER}, or download Spellcast3D again.") from e
         self._one = threading.Lock()            # a command and its answer: never two threads' at once
+        self.interpreter = procman.Interpreter(self.proc)
+        # Its silence watch, for its life: looked at by the command that waits (_call), one at a time
+        self.clock = toolwatch.Silence(needs_card=self.uses_gpu)
+        self._answers: queue.Queue[dict[str, Any] | None] = queue.Queue()      # None: its console ended
+        self._lines: collections.deque[str] = collections.deque(maxlen=200)    # its last log lines (_read)
+        self._fatal: toolwatch.FatalLines | None = None                         # the last fatal line among them
+        threading.Thread(target=self._read, name=f"{self.script}-output", daemon=True).start()
+
+    def argv(self) -> list[str]:
+        return [str(paths.venv_python(self.venv)), str(paths.LAUNCHERS / self.script)]
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         with self._one:
             return self._call(request)
 
-    def _call(self, request: dict[str, Any]) -> dict[str, Any]:
-        assert self.proc.stdin is not None and self.proc.stdout is not None
-        timer = threading.Timer(CALL_TIMEOUT, self.stop)
-        timer.start()
+    def _read(self) -> None:
+        assert self.proc.stdout is not None
         try:
-            self.proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
-            self.proc.stdin.flush()
-            for raw in self.proc.stdout:                 # its answer, and its log (stderr) before it
-                line = raw.decode("utf-8", "replace").strip()
+            for raw in self.proc.stdout:                 # its answers, and its log (stderr) between them
+                line = raw.decode("utf-8", "replace").rstrip()
                 try:
                     answer = json.loads(line) if line.startswith("{") else None
                 except ValueError:
                     answer = None
-                if not isinstance(answer, dict) or not ({"ok", "error"} & answer.keys()):
-                    if line:
-                        log.info("%s: %s", self.script, line)
-                    continue
-                if "error" in answer:
-                    log.log(logging.INFO if answer.get("kind") == "user" else logging.ERROR,
-                            "%s: %s", self.script, answer["error"])
-                    raise StageError(str(answer["error"]))
-                return answer
-        except OSError:
+                if isinstance(answer, dict) and {"ok", "error"} & answer.keys():
+                    self._answers.put(answer)
+                elif line:
+                    log.info("%s: %s", self.script, line)
+                    self._lines.append(line)
+                    self._fatal = toolwatch.FatalLines.seen(self._fatal, line)
+        except (OSError, ValueError):
             pass
         finally:
-            timer.cancel()
-        raise StageError(f"The program that {self.does} stopped unexpectedly. Try again; the details are in "
+            self._answers.put(None)
+
+    def _call(self, request: dict[str, Any]) -> dict[str, Any]:
+        """The command's answer. The worker is stopped, and StageError raised, when it takes longer than CALL_TIMEOUT,
+        when it dies (procman.Interpreter: once faulthandler's stacks are in the log, its own words for it) or ends,
+        or when it shows no sign of life for toolwatch.SILENCE_LIMIT seconds."""
+        assert self.proc.stdin is not None
+        began = time.monotonic()
+        self.clock.look(False, None, began)              # (its silence counts from this command)
+        self._lines.clear()                              # (its words for an end are this command's)
+        self._fatal = None
+        quoted = True                                    # an end is said in its own words (not after a timeout)
+        card_idle_noted = False
+        next_look = began + toolwatch.SAMPLE_INTERVAL
+        try:
+            self.proc.stdin.write((json.dumps(request) + "\n").encode("utf-8"))
+            self.proc.stdin.flush()
+        except OSError:
+            pass                                         # (it ended: its console says so)
+        while True:
+            try:
+                answer = self._answers.get(timeout=procman.EXIT_POLL_INTERVAL)
+            except queue.Empty:
+                answer = {}
+            if answer is None:                           # its console ended
+                self._answers.put(None)                  # (for any command after this one)
+                break
+            if "error" in answer:
+                log.log(logging.INFO if answer.get("kind") == "user" else logging.ERROR,
+                        "%s: %s", self.script, answer["error"])
+                raise StageError(str(answer["error"]))
+            if answer:
+                return answer
+            now = time.monotonic()
+            if self.interpreter.dying(self._fatal):
+                time.sleep(procman.STACKS_WAIT)          # (its stacks into the log)
+                break
+            if now - began > CALL_TIMEOUT:
+                quoted = False
+                break
+            if toolwatch.SUPPORTED and now >= next_look:
+                next_look = now + toolwatch.SAMPLE_INTERVAL
+                pid = self.proc.pid
+                silent = self.clock.look(True, toolwatch.signs([pid, *procman.descendants(pid)]), now)
+                toolwatch.trace(self.script, silent, self.clock)
+                idle, cpu = self.clock.card_idle(now)
+                if idle >= toolwatch.SILENCE_LIMIT and silent < toolwatch.SILENCE_LIMIT and not card_idle_noted:
+                    card_idle_noted = True          # (procman._look: the same for the tools)
+                    self._evidence(f"used no time on the graphics card for {idle:.0f} s while Spellcast3D waited for "
+                                   f"it, its processor {cpu:.0f} s; it was NOT stopped")
+                if silent >= toolwatch.SILENCE_LIMIT:
+                    self._evidence(f"showed no sign of life for {silent:.0f} s while Spellcast3D waited for it")
+                    self.stop()
+                    raise StageError(f"{toolwatch.silent_words(f'The program that {self.does}', silent)}. Try again; "
+                                     "the details are in code/logs/hub.log.")
+        self.stop()
+        block = procman.error_block(list(self._lines)) if quoted else []
+        how = f"with an error ({block[0]})" if block else "unexpectedly"
+        raise StageError(f"The program that {self.does} stopped {how}. Try again; the details are in "
                          "code/logs/hub.log.")
+
+    def _evidence(self, why: str) -> None:
+        toolwatch.keep_evidence(self.script, why, self.clock, self.interpreter.found(), paths.LOGS,
+                                Path(self.script).stem)
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -458,31 +546,6 @@ def _quiet(future: asyncio.Future[Any]) -> None:
         future.exception()                  # read: an error shows to the run that takes the spare
 
 
-def free_ram_mb() -> int | None:
-    """The RAM the system has free for a new process (Windows' available physical memory, Linux's MemAvailable),
-    or None when it cannot tell."""
-    try:
-        if os.name == "nt":
-            class Status(ctypes.Structure):
-                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong), ("total", ctypes.c_ulonglong),
-                            ("available", ctypes.c_ulonglong), ("page_total", ctypes.c_ulonglong),
-                            ("page_available", ctypes.c_ulonglong), ("virtual_total", ctypes.c_ulonglong),
-                            ("virtual_available", ctypes.c_ulonglong), ("extended", ctypes.c_ulonglong)]
-
-            status = Status()
-            status.length = ctypes.sizeof(Status)
-            if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-                return None
-            return int(status.available // 2 ** 20)
-        with open("/proc/meminfo", encoding="ascii") as f:
-            for line in f:
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) // 1024
-    except (OSError, ValueError, AttributeError):
-        return None
-    return None
-
-
 def _picture_width(start: bytes) -> int | None:
     """The width of a PNG or WebP picture, from its first 32 bytes."""
     if start[:8] == b"\x89PNG\r\n\x1a\n":
@@ -570,17 +633,26 @@ def sheet_sides(params: Mapping[str, Any] | None, most: int | None) -> list[int]
     return list(range(SIZE, max(SIZE, top) + 1, SHEET_STEP))
 
 
-def _load(src: Path, work: Path, views: int, together: list[int] | None = None) -> dict[str, Any]:
+def _load(src: Path, work: Path, views: int, together: list[int] | None = None,
+          layout: str | None = None, show: str | None = None) -> dict[str, Any]:
+    """The worker's "load". layout: how the views lie in their sheets (None: the worker's own, for a new painting);
+    show: what picture 1 of the pictures asked for after it shows (a job's; None: none are asked for) - depth maps
+    are made from the load on, so the first picture does not wait for them."""
     load = {"cmd": "load", "glb": str(src), "work": str(work / "views"), "size": SIZE, "views": views}
     if together:
         load["together"] = together
+    if layout:
+        load["layout"] = layout
+    if show == SHOWN[0]:
+        load["depth"] = True
     return load
 
 
-async def _start_spare(ctx: StageContext, views: int, together: list[int] | None = None,
+async def _start_spare(ctx: StageContext, views: int, together: list[int] | None, show: str,
                        after: asyncio.Future[Any] | None = None) -> None:
-    """A worker for the job's next prop (ctx.upcoming), loading its 3D model while this prop's last view is painted:
-    its run takes it (_take_spare). Not without the RAM free for two workers at once; never raises.
+    """A worker for the job's next prop (ctx.upcoming), loading its 3D model while this prop's last view is painted
+    (views, together, show: as this prop's, _load): its run takes it (_take_spare). Not without the RAM free for
+    two workers at once; never raises.
     after: what this prop's own worker answers once its plan is made (a mask): the next one starts then - two
     workers planning at once are both at their peak of memory, which the RAM asked for does not count on."""
     global _spare
@@ -617,7 +689,7 @@ async def _start_spare(ctx: StageContext, views: int, together: list[int] | None
     except Exception as exc:                # (the next prop's run reads its 3D model itself)
         log.info("Omni-Texture: the next prop's 3D model is read at its turn (%s)", exc)
         return
-    request = _load(src, work, views, together)     # (one job: its props are painted from as many views)
+    request = _load(src, work, views, together, show=show)      # (one job: its props are painted alike)
     log.info("Omni-Texture: the next prop's 3D model is read now, while this prop's last view is painted (%s MB of "
              "RAM free)", free)
     loading = asyncio.ensure_future(asyncio.to_thread(worker.call, request))
@@ -631,14 +703,46 @@ async def _start_spare(ctx: StageContext, views: int, together: list[int] | None
 
 
 def own_views(ctx: StageContext, prop: Mapping[str, Any]) -> list[tuple[str, Path]]:
-    """The prop's own pictures, each with the side it shows: the one picture its 3D model was made from, its
-    front; else the views it was made from (mesh/views/<n>_<side>.png - never those an earlier model left there);
+    """The pictures Omni-Texture goes by for the prop, each with the side it shows (pictures_of)."""
+    return pictures_of(ctx.prop_dir, prop)
+
+
+def pictures_of(prop_dir: Path, prop: Mapping[str, Any]) -> list[tuple[str, Path]]:
+    """The pictures Omni-Texture is shown of the prop, each with the side it shows (sided_pictures): a slice as its
+    cut-out copy (slice_file, made by the job: cut_slices)."""
+    return [(side, slice_file(prop_dir, path, rect) if rect else path)
+            for side, path, rect in sided_pictures(prop_dir, prop)]
+
+
+def sided_pictures(prop_dir: Path, prop: Mapping[str, Any]) -> list[tuple[str, Path, list[int] | None]]:
+    """The prop's own pictures, each with the side it shows and the part of it that shows that side (made_from),
+    with a picture the artist gave Omni-Texture of a side (projects.give_omnitexture_example) in the place of the
+    prop's own of that side, or after them when it has none of it: a model of the artist's own has pictures to go by
+    this way, and a prop's own can be swapped for a better one."""
+    given = {side: prop_dir / path for side, path in projects.omnitexture_given(prop).items()
+             if (prop_dir / path).is_file()}
+    own = [(side, given.pop(side), None) if side in given else (side, path, rect)
+           for side, path, rect in made_from(prop_dir, prop)]
+    return [*own, *((side, path, None) for side, path in given.items())]
+
+
+def made_from(prop_dir: Path, prop: Mapping[str, Any]) -> list[tuple[str, Path, list[int] | None]]:
+    """The prop's own pictures, each with the side it shows and the part of the picture that shows it ([x, y, w, h]
+    in its pixels; None: all of it): the one picture its 3D model was made from, its front; else the views it was
+    made from (mesh/views/<n>_<side>.png - never those an earlier model left there), and where it was made from the
+    front view alone of the views the prop has now (projects.front_only) the prop's other views, as Images has them;
     else the pictures of its views (a model of the artist's own has no mesh/views), else its chosen picture."""
     images = prop.get("images") or {}
     alone = projects.made_from_one_picture(dict(prop))
-    views = [] if alone else sorted((ctx.prop_dir / "mesh" / "views").glob("*.png"))
-    if views:
-        return [(path.stem.partition("_")[2], path) for path in views]
+    saw = [] if alone else [(path.stem.partition("_")[2], path, None)
+                            for path in sorted((prop_dir / "mesh" / "views").glob("*.png"))]
+    if projects.front_only(dict(prop)):     # (it saw the front alone)
+        front = [view for view in saw if view[0] == "front"][:1]
+        rest = [(str(v["view"]), prop_dir / v["src"], v.get("rect")) for v in projects.effective_views(images)
+                if not (front and v.get("view") == "front") and isinstance(v.get("src"), str)]
+        return [*front, *(view for view in rest if view[1].is_file())]
+    if saw:
+        return saw
     chosen = alone or images.get("chosen")
     listed = [] if alone else [(str(v.get("view") or ""), v.get("src")) for v in images.get("views") or []
                                if isinstance(v, dict)]
@@ -648,7 +752,35 @@ def own_views(ctx: StageContext, prop: Mapping[str, Any]) -> list[tuple[str, Pat
     for side, src in listed:
         if isinstance(src, str) and src:
             first.setdefault(src, side)
-    return [(side, path) for src, side in first.items() if (path := ctx.abs(src)).is_file()]
+    return [(side, path, None) for src, side in first.items() if (path := prop_dir / src).is_file()]
+
+
+def slice_file(prop_dir: Path, picture: Path, rect: list[int]) -> Path:
+    """Where the part `rect` of the prop's picture is kept cut out (SLICES): one file per picture and part."""
+    return prop_dir / SLICES / f"{picture.stem}-{'_'.join(str(int(n)) for n in rect)}.png"
+
+
+async def cut_slices(line: _Line, prop_dir: Path, prop: Mapping[str, Any]) -> None:
+    """The cut-out copies pictures_of names for the prop's slices, made by the worker where there is none yet or the
+    picture was written since."""
+    for _side, path, rect in sided_pictures(prop_dir, prop):
+        out = slice_file(prop_dir, path, rect) if rect else None
+        if out is not None and not (out.is_file() and out.stat().st_mtime_ns >= path.stat().st_mtime_ns):
+            await line.call({"cmd": "cut", "picture": str(path.resolve()), "rect": list(rect), "out": str(out)})
+
+
+def examples_shown(prop_dir: Path, prop: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What the page's four slots show: the pictures the next painting goes by, one a side at most, each
+    {"side", "path": in the prop's folder, "given": the artist gave it (else it is the prop's own)}, and "rect":
+    the part of it that shows the side, where that is a slice of it."""
+    given = projects.omnitexture_given(prop)
+    shown: dict[str, dict[str, Any]] = {}
+    for side, path, rect in sided_pictures(prop_dir, prop):
+        rel = path.relative_to(prop_dir).as_posix()
+        if side in projects.OMNITEXTURE_SIDES:
+            shown.setdefault(side, {"side": side, "path": rel, "given": given.get(side) == rel,
+                                    **({"rect": list(rect)} if rect else {})})
+    return [shown[side] for side in projects.OMNITEXTURE_SIDES if side in shown]
 
 
 def references(ctx: StageContext, prop: Mapping[str, Any]) -> list[Path]:
@@ -784,13 +916,12 @@ def own_pictures(params: Mapping[str, Any] | None) -> tuple[bool, int | None]:
 
 
 def copy_sides(view: Mapping[str, Any], pictures: int) -> list[int] | None:
-    """The side of Qwen-Image's own copy of each of a sheet's `pictures`: the depth map's so that every view shows
-    at VIEW_COPY or more, the others' EXAMPLE_COPY. None for a view alone: the launcher's own copies are larger."""
+    """The side of Qwen-Image's own copy of each of a sheet's `pictures`: the depth map's DEPTH_COPY of the sheet's
+    side, the others' EXAMPLE_COPY. None for a view alone: the launcher's own copies are larger."""
     if len(view.get("views") or []) < 2:
         return None
-    size = int(view["size"])
-    depth = math.ceil(size * VIEW_COPY / (SIZE * float(view.get("scale") or 1.0)) / COPY_STEP) * COPY_STEP
-    return [min(depth, size), *[EXAMPLE_COPY] * (pictures - 1)]
+    depth = math.ceil(int(view["size"]) * DEPTH_COPY / COPY_STEP) * COPY_STEP
+    return [depth, *[EXAMPLE_COPY] * (pictures - 1)]
 
 
 def _body(prompt: str, pictures: list[str], start: str, size: int, out_dir: Path, model: str, seed: int,
@@ -845,7 +976,8 @@ class _Asked:
     preview: bool
     from_model: bool = False            # the pictures are the model's own texture as the cameras see it (FROM_MODEL)
     own_texture: bool = True            # the 3D model has a texture of its own: its sheets start from it (_request)
-    shared: asyncio.Future[dict[str, Any]] | None = None    # `more` in one picture, asked of the worker (several)
+    large: asyncio.Future[dict[str, Any]] | None = None     # `example` as large as its picture lets it, asked of the worker
+    shared: asyncio.Future[dict[str, Any]] | None = None    # `more` in one picture, likewise
 
 
 @dataclasses.dataclass
@@ -903,8 +1035,7 @@ async def _lighting_off(ctx: StageContext, keep: Path, inputs: Path, folders: di
             ctx.warn(painted.warning)
         painted.albedo = False
         return
-    project.update(picture=str(light_off), keep=str(inputs / "projected.png"),
-                   colour=str(keep) if ALBEDO_COLOUR == "painting" else None)
+    project.update(picture=str(light_off), keep=str(inputs / "projected.png"))
     for part, own in zip(project.get("views") or [], folders.values()):
         part["keep"] = str(own / "projected.png")
     painted.projected += [own / "projected.png" for own in folders.values()]
@@ -946,7 +1077,10 @@ async def _draw(ctx: StageContext, line: _Line, work: Path, j: int, total: int, 
             (j + 0.9 * max(0.0, min(1.0, f))) / total, f"{start}{turn}: {m}"))
         example = asked.example or (None, None)
         more = [path for _side, path in asked.more]
-        if asked.shared is not None:        # (kept with this picture's other inputs, as the page shows them)
+        if asked.large is not None:         # (kept with this picture's other inputs, as the page shows them)
+            shutil.copyfile((await asked.large)["picture"], inputs / EXAMPLE_LARGE)
+            example = (example[0], inputs / EXAMPLE_LARGE)
+        if asked.shared is not None:
             shutil.copyfile((await asked.shared)["picture"], inputs / EXAMPLES_SHARED)
             more = [inputs / EXAMPLES_SHARED]
         body = _request(made, [*more, *given], out_dir, asked.model, asked.seed + k,
@@ -1022,7 +1156,7 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
         work = folder.with_name(folder.name + ".tmp")
         count = view_count(params)
         together = sheet_sides(params, await sheet_side(ctx))
-        load = _load(src, work, count, together)
+        load = _load(src, work, count, together, show=asked.show)
         if spare is not None and (spare.request != load or spare.signature != before):
             _stop_spare(spare)              # made for another model, or this one was made again since
             spare = None
@@ -1056,9 +1190,14 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
         # The pictures Qwen-Image paints: a view each, or several views together in a sheet (the worker's layout).
         sheets = loaded.get("sheets") or [{"size": SIZE, "views": [k]} for k in range(len(loaded["views"]))]
         total = len(sheets)
-        if len(asked.more) > 1 and not asked.from_model:        # (ahead: the first picture's request finds it made)
-            asked.shared = line.ask({"cmd": "together", "pictures": [str(path) for _side, path in asked.more],
-                                     "out": str(work / EXAMPLES_SHARED)})
+        if not asked.from_model:        # (ahead: the first picture's request finds them made)
+            await cut_slices(line, ctx.prop_dir, prop)
+            if asked.example is not None:
+                asked.large = line.ask({"cmd": "together", "pictures": [str(asked.example[1])],
+                                        "out": str(work / EXAMPLE_LARGE)})
+            if asked.more:
+                asked.shared = line.ask({"cmd": "together", "pictures": [str(path) for _side, path in asked.more],
+                                         "out": str(work / EXAMPLES_SHARED)})
         if detail_here(params):         # (apart: without it the pass's worker makes the plan itself)
             line.ask({"cmd": "keep_plan", "out": str(work / PLAN)}, apart=True)     # (beside the model: kept_plan)
         # The worker beside Qwen-Image (the module doc): while a picture is drawn it makes that picture's mask
@@ -1076,7 +1215,7 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
             made = await given
             ahead = None if last else _pictures_for(line, j + 1, sheets[j + 1], asked.show)
             if last:                    # the next prop's 3D model is read while this is painted
-                reading = _start_spare(ctx, count, together, after=mask)
+                reading = _start_spare(ctx, count, together, asked.show, after=mask)
                 if j:                   # (this prop's plan was made a whole drawing ago)
                     await reading
                 else:                   # its only picture: the plan is made behind the drawing
@@ -1095,15 +1234,17 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
             line.ask(project)           # onto the model, while the next picture is drawn
         if next_prop is not None:
             await next_prop             # (before release arms the spare's timer)
-        if asked.shared is not None:    # (every picture's folder holds its own copy)
-            await asyncio.wait({asked.shared})
-            (work / EXAMPLES_SHARED).unlink(missing_ok=True)
+        for made, name in ((asked.large, EXAMPLE_LARGE), (asked.shared, EXAMPLES_SHARED)):
+            if made is not None:        # (every picture's folder holds its own copy)
+                await asyncio.wait({made})
+                (work / name).unlink(missing_ok=True)
         ctx.report(0.98, FINISHING)
         release()
         for mask, kept_as in masks:
             os.replace((await mask)["mask"], kept_as)
-        finish = {"cmd": "finish", "out": str(work / "omnitexture.glb"), "debug": bool((params or {}).get("debug"))}
-        hand, repaints, left_behind = _own_work(ctx.prop_dir, prop)
+        maps, hand, repaints, left_behind = _own_work(ctx.prop_dir, prop)
+        finish = {"cmd": "finish", "out": str(work / "omnitexture.glb"), "maps": str(maps),
+                  "debug": bool((params or {}).get("debug"))}
         if hand is not None:            # what the artist painted by hand before goes over the new views
             _link(hand, work / projects.HAND_PAINT)
             finish.update(hand_paint=str(hand), unpainted=str(work / projects.UNPAINTED_MODEL))
@@ -1127,7 +1268,7 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
     carried: dict[str, Any] = {"glb": result, "steps": [], "repaints": []}
     if repaints:                        # ... and the repaints go on again over that, each a step after the result
         try:
-            carried = await asyncio.to_thread(_carry_repaints, ctx.prop_dir, result, repaints)
+            carried = await asyncio.to_thread(_carry_repaints, ctx.prop_dir, result, repaints, maps)
         except BaseException as exc:
             # Saved without them, the new result would be the prop's only one, and the repaints' folders - the
             # artist's work - tidied away with the old one: the prop keeps what it had instead.
@@ -1160,7 +1301,7 @@ async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, A
         "stats": {**finished.get("stats", {}),
                   **({FROM_MODEL: True} if asked.from_model else {"model": asked.model, "seed": asked.seed}),
                   "sheet_side": together[-1] if together else None,      # the largest side the layout could take
-                  "albedo": ALBEDO_COLOUR if painted.projected else None,
+                  "albedo": ALBEDO_AS_IS if painted.projected else None,
                   "warning": " ".join(words for words in (painted.warning, lost) if words) or None,
                   "seconds": round(time.monotonic() - started, 1)},
         # The 3D model may have been made again while it was painted: then this is already out of date.
@@ -1193,34 +1334,46 @@ def begin_own(prop_dir: Path, prop: Mapping[str, Any]) -> dict[str, Any]:
             "steps": [], "repaints": [], "bases": []}
 
 
-def _own_work(prop_dir: Path, prop: Mapping[str, Any]) -> tuple[Path | None, list[dict[str, Any]], int]:
+def maps_model(prop_dir: Path, block: Mapping[str, Any]) -> Path:
+    """The model whose maps other than the base colour - roughness, metallic, occlusion, normal, emissive, painted
+    by hand or not - every model Omni-Texture makes of the prop holds as they are: it paints the base colour
+    alone. That is the model the prop shows (a job's: _own_work)."""
+    return prop_dir / block["glb"]
+
+
+def _own_work(prop_dir: Path, prop: Mapping[str, Any]) -> tuple[Path, Path | None, list[dict[str, Any]], int]:
     """What the artist did on the prop's result before a job paints the prop anew, to stay on top of the job's
-    views: the hand paint on the result the repaints lie on (its layer's file, or None), those repaints'
-    records, oldest first, as far as their pictures are kept, and how many repaints that leaves behind. Nothing
-    when that result was made from another 3D model than the prop has now (another shape, another texture
-    layout), or is no longer known."""
+    views: the model whose other maps the job's models hold (maps_model), the hand paint on the result the
+    repaints lie on (its layer's file, or None), those repaints' records, oldest first, as far as their pictures
+    are kept, and how many repaints that leaves behind. Nothing of the result - the maps the 3D model's own - when
+    it was made from another 3D model than the prop has now (another shape, another texture layout) or there is
+    none; nothing but its maps when the result its repaints lie on is no longer known."""
     block = prop.get("omnitexture") or {}
-    root, chain = parts_of(block, block.get("glb"))
-    if root is None or not projects.omnitexture_fresh(dict(prop)):
-        return None, [], 0
+    if not projects.omnitexture_fresh(dict(prop)):
+        return prop_dir / prop["mesh"]["glb"], None, [], 0
+    maps = maps_model(prop_dir, block)
+    root, chain = parts_of(block, block["glb"])
+    if root is None:
+        return maps, None, [], 0
     kept: list[dict[str, Any]] = []
     for record in chain:
         if not _kept_pictures(prop_dir, record["glb"]):
             break                       # (the ones after it went onto a model with it)
         kept.append(record)
     hand = (prop_dir / root).with_name(projects.HAND_PAINT)
-    return (hand if hand.is_file() else None), kept, len(chain) - len(kept)
+    return maps, (hand if hand.is_file() else None), kept, len(chain) - len(kept)
 
 
-def _carry_repaints(prop_dir: Path, result: str, repaints: list[dict[str, Any]]) -> dict[str, Any]:
+def _carry_repaints(prop_dir: Path, result: str, repaints: list[dict[str, Any]], maps: Path) -> dict[str, Any]:
     """The repaints a prop had before a job (_own_work) put on again over the job's new `result`, each with its
-    fade and its step's hand paint (_put_on_again: the worker alone) -> the patch's "glb", "steps" and
-    "repaints": the prop shows the last of them, and Ctrl+Z steps back through them to the result as the job
-    made it. The worker is let go at once: a job's next prop needs the memory."""
+    fade and its step's hand paint (_put_on_again: the worker alone; the other maps those of `maps`, as the
+    result's) -> the patch's "glb", "steps" and "repaints": the prop shows the last of them, and Ctrl+Z steps
+    back through them to the result as the job made it. The worker is let go at once: a job's next prop needs the
+    memory."""
     line = [result, *(record["glb"] for record in repaints)]
     how = {record["glb"]: _laid(record) for record in repaints}
     try:
-        renamed = _put_on_again(prop_dir, line, 0, 1, how, None, every=True)
+        renamed = _put_on_again(prop_dir, line, 0, 1, how, None, maps, every=True)
     finally:
         with _fade_lock:
             _drop_session()
@@ -1484,6 +1637,13 @@ def _drop_session() -> None:
         session.close()
 
 
+def _let_go_of(prop_dir: Path, glb: str) -> None:
+    """The kept session stopped when the model it holds is the prop's `glb` (a hand painting rewrites that file)."""
+    with _fade_lock:
+        if _fading is not None and _fading.prop_dir == prop_dir and _fading.model == glb:
+            _drop_session()
+
+
 def _expire_session(session: FadeSession) -> None:
     """A session's idle time is over: stopped, unless a refade is at work (it leaves the session idle again)."""
     if _fading is session and _fade_lock.acquire(blocking=False):
@@ -1625,12 +1785,13 @@ def _ask_fades(prop_dir: Path, line: list[str], base: int, first: int, how: Mapp
 
 
 def _put_on_again(prop_dir: Path, line: list[str], base: int, first: int, how: Mapping[str, Mapping[str, Any]],
-                  picked: str | None, was: str | None = None, every: bool = False) -> dict[str, str]:
+                  picked: str | None, maps: Path, was: str | None = None, every: bool = False) -> dict[str, str]:
     """The repaints of `line` - the model they lie on, then the model each made (line_of) - put on again from
     line[first] on, onto the kept model line[base] (_base_in), each as it lies (`how`: _laid - its fade; nothing
     of a hidden one) with its step's hand paint over it: by the worker alone, in a session kept for the next
-    change (FadeSession) -> {model as it was: model as it is now}. Qwen-Image is not asked: what went onto the
-    model is kept with each repaint (in the texture's tone, with its mask and camera).
+    change (FadeSession) -> {model as it was: model as it is now}. Each model written holds the other maps of
+    `maps` (maps_model). Qwen-Image is not asked: what went onto the model is kept with each repaint (in the
+    texture's tone, with its mask and camera).
     Every repaint from line[first] on gets a new folder and name (a model's file is never written twice: the page
     keeps the ones it has shown), its pictures hard links; a model is written for the last alone - the one the
     prop shows next, whatever the number of repaints before it - or for `every` one of them (each a step Ctrl+Z
@@ -1642,7 +1803,7 @@ def _put_on_again(prop_dir: Path, line: list[str], base: int, first: int, how: M
         try:
             with _session_at(prop_dir, line, base, was) as session:
                 asked, outs = _ask_fades(prop_dir, line, base, first, how, picked, made, every)
-                session.worker.call({"cmd": "fades", "repaints": asked, "outs": outs,
+                session.worker.call({"cmd": "fades", "repaints": asked, "outs": outs, "maps": str(maps),
                                      "earlier": _earlier(prop_dir, line, base, how),
                                      "ahead": None if picked is None else first - base - 1})
                 for old, new in made.items():
@@ -1756,38 +1917,49 @@ def refade(prop_dir: Path, block: Mapping[str, Any], glb: Any, fade: float | Non
         how[glb]["fade"] = _fade_of(fade)
     if hidden is not None:
         how[glb]["hidden"] = hidden
-    renamed = _put_on_again(prop_dir, line, base, first, how, glb if fade is not None else None)
+    renamed = _put_on_again(prop_dir, line, base, first, how, glb if fade is not None else None,
+                            maps_model(prop_dir, block))
     shown = {line[-1]: renamed[line[-1]]}
     return _made_again(block, shown, _remade(line, renamed, how), []), shown
 
 
-def _base_from(prop_dir: Path, made: Path, hand: Path | None, link: bool) -> str:
-    """A result in a folder of its own: the model `made` - linked, or copied when its file may be written anew
-    in place - with the paint layer `hand` over its texture (the worker's "hand_paint" without a patch; `made`
-    is then kept beside it as the model as made) -> its path."""
+def _base_from(prop_dir: Path, made: Path, hand: Path | None, maps: Path) -> str:
+    """A result in a folder of its own: the model `made` with the other maps of `maps` (maps_model: linked when
+    it is that model, else the worker's "with_maps") and the paint layer `hand` over its texture (the worker's
+    "hand_paint" without a patch; the model before it is then kept beside it as the model as made) -> its path."""
     folder = _next_folder(prop_dir / FOLDER)
     work = folder.with_name(folder.name + ".tmp")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     try:
         model = work / (projects.UNPAINTED_MODEL if hand else "omnitexture.glb")
-        if link:
+        asked = []
+        if made == maps:
             _link(made, model)
         else:
-            shutil.copyfile(made, model)
+            asked.append({"cmd": "with_maps", "model": str(made), "maps": str(maps), "out": str(model)})
         if hand:
             _link(hand, work / projects.HAND_PAINT)
-            worker = Worker()
-            try:
-                worker.call({"cmd": "hand_paint", "model": str(model), "layer": str(hand),
-                             "out": str(work / "omnitexture.glb")})
-            finally:
-                worker.stop()
+            asked.append({"cmd": "hand_paint", "model": str(model), "layer": str(hand),
+                          "out": str(work / "omnitexture.glb")})
+        _ask_alone(asked)
         os.replace(work, folder)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
         raise
     return (folder / "omnitexture.glb").relative_to(prop_dir).as_posix()
+
+
+def _ask_alone(requests: list[dict[str, Any]]) -> None:
+    """Commands that need no loaded model asked of a worker of their own, one after the other (none: no worker)."""
+    if not requests:
+        return
+    worker = Worker()
+    try:
+        for request in requests:
+            worker.call(request)
+    finally:
+        worker.stop()
 
 
 def show_views(prop_dir: Path, prop: Mapping[str, Any],
@@ -1823,14 +1995,14 @@ def show_views(prop_dir: Path, prop: Mapping[str, Any],
         source = prop_dir / str(base.get("shown"))
     if not source.is_file():
         raise StageError(NO_VIEWS.format(why="the model that takes their place is no longer kept"))
-    # (the 3D stage writes its model anew in place: copied; a result's is never written twice: linked)
-    record["glb"] = _base_from(prop_dir, source, hand if hand.is_file() else None, link=not hidden)
+    maps = maps_model(prop_dir, block)
+    record["glb"] = _base_from(prop_dir, source, hand if hand.is_file() else None, maps)
     how = {old: _laid(records[old]) for old in line[1:]}
     over = [record["glb"], *line[1:]]
     renamed: dict[str, str] = {}
     try:
         if len(over) > 1:
-            renamed = _put_on_again(prop_dir, over, 0, 1, how, None, was=root)
+            renamed = _put_on_again(prop_dir, over, 0, 1, how, None, maps, was=root)
     except BaseException:
         shutil.rmtree((prop_dir / record["glb"]).parent, ignore_errors=True)
         raise
@@ -1863,8 +2035,8 @@ def kept_plan(prop_dir: Path, result: str) -> Path:
 
 
 def _painted_with(folder: Path, albedo: Any, detail: str | None = None, from_model: bool = False) -> dict[str, Any]:
-    """What the job put onto the model of the picture kept in `folder`: the albedo add-on's answer, in the
-    painting's colour when the job's ALBEDO_COLOUR was "painting" (stats "albedo"), else the painting itself.
+    """What the job put onto the model of the picture kept in `folder`: the albedo add-on's answer - in the
+    painting's colour for a job that still put it on so (its stats "albedo") -, else the painting itself.
     With `detail` and that kind's larger picture kept there: that one, with all its pixels - made from the
     picture as it went on (went_on), so only a painting's is still brought to the tone of those before it."""
     larger = folder / f"{detail}.png" if detail else None
@@ -1873,7 +2045,7 @@ def _painted_with(folder: Path, albedo: Any, detail: str | None = None, from_mod
                 "agree": not from_model and went_on(folder).name != "projected.png"}
     if albedo and (folder / "albedo.png").is_file():
         return {"picture": str(folder / "albedo.png"),
-                **({"colour": str(folder / "answer.png")} if albedo == "painting" else {})}
+                **({"colour": str(folder / "answer.png")} if albedo == ALBEDO_IN_PAINTING_COLOUR else {})}
     return {"picture": str(folder / "answer.png"), **({"agree": False} if from_model else {})}
 
 
@@ -1906,7 +2078,8 @@ def _recompose(prop_dir: Path, prop: Mapping[str, Any], views: list[dict[str, An
     worker loads the 3D model as the job did - the job's cameras and sheets - and puts each of their pictures on
     as the job did, in the tone of the pictures before it; the views taken off paint nothing, as if their cameras
     were not there, so what only they painted goes to the next best camera, else keeps the model's own texture,
-    retinted. What was painted by hand on `base` goes on over that. Qwen-Image is not asked -> the new result's
+    retinted. What was painted by hand on `base` goes on over that; the other maps are the model shown's
+    (maps_model), not the 3D model's. Qwen-Image is not asked -> the new result's
     record (omnitexture.bases): its model, and per view its folder, what of it went on now and its share of the
     texture now (layer).
     `detail`: from the larger pictures of that kind (_painted_with), as far as they are kept; a result that was
@@ -1939,7 +2112,8 @@ def _recompose(prop_dir: Path, prop: Mapping[str, Any], views: list[dict[str, An
         return (folder / path.relative_to(work)).relative_to(prop_dir).as_posix()
 
     load = _load(prop_dir / str((prop.get("mesh") or {}).get("glb")), work,
-                 sum(len(sheet.get("views") or []) for sheet in sheets), together)
+                 sum(len(sheet.get("views") or []) for sheet in sheets), together,
+                 stats.get("layout") or LAID_OUT_BEFORE)
     paintings = {source: _painted_with(source, stats.get("albedo"), detail, stats.get(FROM_MODEL) is True)
                  for source in painted_folders(prop_dir, block, views)}
     # Every view of the job, each from a larger picture that goes on as it comes: the job's own plan serves.
@@ -1973,7 +2147,7 @@ def _recompose(prop_dir: Path, prop: Mapping[str, Any], views: list[dict[str, An
                 worker.call({"cmd": "paint", "index": j, **painting, "views": parts})
             else:
                 worker.call({"cmd": "project", **parts[0], **painting})
-        finish = {"cmd": "finish", "out": str(work / "omnitexture.glb")}
+        finish = {"cmd": "finish", "out": str(work / "omnitexture.glb"), "maps": str(maps_model(prop_dir, block))}
         hand = (prop_dir / base).with_name(projects.HAND_PAINT)
         if hand.is_file():
             _link(hand, work / projects.HAND_PAINT)
@@ -1993,20 +2167,28 @@ def _recompose(prop_dir: Path, prop: Mapping[str, Any], views: list[dict[str, An
 
 def _copy(prop_dir: Path, block: Mapping[str, Any],
           model: str) -> tuple[str, dict[str, Any] | None, dict[str, Any] | None]:
-    """The model `model` once more, in a folder of its own (its file, what was painted by hand on it and a
-    repaint's pictures, linked) -> its path and its record: a repaint's like the one it copies, or a result's
-    with the views of that one, held or hidden as there."""
+    """The model `model` once more, in a folder of its own (its model and its model as made with the other maps of
+    the model shown - maps_model -, what was painted by hand on it and a repaint's pictures, linked) -> its path
+    and its record: a repaint's like the one it copies, or a result's with the views of that one, held or hidden
+    as there."""
     folder = _next_folder(prop_dir / FOLDER)
     work = folder.with_name(folder.name + ".tmp")
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    for name in ("omnitexture.glb", projects.UNPAINTED_MODEL, projects.HAND_PAINT):
-        if (prop_dir / model).with_name(name).is_file():
-            _link((prop_dir / model).with_name(name), work / name)
-    record = _repaints(block).get(model)
-    if record is not None:
-        _link_folder(prop_dir / projects.retouch_folder(model), work / projects.RETOUCH_FOLDER, ())
-    os.replace(work, folder)
+    try:
+        if (prop_dir / model).with_name(projects.HAND_PAINT).is_file():
+            _link((prop_dir / model).with_name(projects.HAND_PAINT), work / projects.HAND_PAINT)
+        _ask_alone([{"cmd": "with_maps", "model": str((prop_dir / model).with_name(name)),
+                     "maps": str(maps_model(prop_dir, block)), "out": str(work / name)}
+                    for name in ("omnitexture.glb", projects.UNPAINTED_MODEL)
+                    if (prop_dir / model).with_name(name).is_file()])
+        record = _repaints(block).get(model)
+        if record is not None:
+            _link_folder(prop_dir / projects.retouch_folder(model), work / projects.RETOUCH_FOLDER, ())
+        os.replace(work, folder)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
     glb = (folder / "omnitexture.glb").relative_to(prop_dir).as_posix()
     if record is None:
         return glb, None, {**(_base_of(block, model) or {}), "glb": glb, "views": views_of(block, model)}
@@ -2064,7 +2246,7 @@ def take_off(prop_dir: Path, prop: Mapping[str, Any], view: Any = None, repaint:
     bases: list[dict[str, Any]] = []
     if len(line) > first:
         how = {old: _laid(records[old]) for old in line[1:]}
-        renamed = _put_on_again(prop_dir, line, base, first, how, None, was=repaint)
+        renamed = _put_on_again(prop_dir, line, base, first, how, None, maps_model(prop_dir, block), was=repaint)
         new, glb = _remade(line, renamed, how), renamed[line[-1]]
     else:
         glb, record, copied = _copy(prop_dir, block, line[-1])
@@ -2094,7 +2276,7 @@ def _composed_again(prop_dir: Path, prop: Mapping[str, Any], views: list[dict[st
     if len(line) > 1:
         try:
             how = {old: _laid(records[old]) for old in line[1:]}
-            renamed = _put_on_again(prop_dir, line, 0, 1, how, None, was=root)
+            renamed = _put_on_again(prop_dir, line, 0, 1, how, None, maps_model(prop_dir, block), was=root)
         except BaseException:                   # (a result composed again for nothing: no step names it)
             shutil.rmtree((prop_dir / glb).parent, ignore_errors=True)
             raise
@@ -2126,13 +2308,7 @@ def hand_paint(prop_dir: Path, glb: str, patch: Path, width: int, height: int) -
     (the page shows it); the kept worker (FadeSession) is let go when that is the model it loaded."""
     model = prop_dir / glb
     unpainted = model.with_name(projects.UNPAINTED_MODEL)
-
-    def let_go() -> None:
-        with _fade_lock:
-            if _fading is not None and _fading.prop_dir == prop_dir and _fading.model == glb:
-                _drop_session()
-
-    let_go()
+    _let_go_of(prop_dir, glb)
     if not unpainted.is_file():
         _link(model, unpainted)                 # (the painted model is written under a new name, then moved)
     worker = Worker()
@@ -2141,7 +2317,21 @@ def hand_paint(prop_dir: Path, glb: str, patch: Path, width: int, height: int) -
                      "height": height, "layer": str(model.with_name(projects.HAND_PAINT)), "out": str(model)})
     finally:
         worker.stop()
-        let_go()                                # (one that read the model meanwhile: a repaint's, kept again)
+        _let_go_of(prop_dir, glb)               # (one that read the model meanwhile: a repaint's, kept again)
+
+
+def hand_paint_map(prop_dir: Path, glb: str, painting: Path, width: int, height: int, kind: str) -> None:
+    """A hand painting of another map than the base colour (`kind`: "orm", "normal", "emissive"; `painting` raw RGBA
+    of the whole texture) saved into the step `glb`: into its model and into the model as it was made beside it
+    (projects.UNPAINTED_MODEL, where the base colour's paint layer goes over again): every model Omni-Texture makes
+    while the step is shown holds it (maps_model), a new job's too."""
+    from .. import exports
+
+    model = prop_dir / glb
+    unpainted = model.with_name(projects.UNPAINTED_MODEL)
+    _let_go_of(prop_dir, glb)
+    exports.run_model_repaint_worker([model, *([unpainted] if unpainted.is_file() else [])], painting, width, height,
+                                     kind)
 
 
 def steps_after(block: Mapping[str, Any], glb: str) -> list[str]:
@@ -2273,6 +2463,7 @@ async def retouch(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[st
     try:
         shutil.copyfile(mask, inputs / projects.REPAINT_MASK)
         # (a prop without pictures of its own: no example)
+        await cut_slices(line, ctx.prop_dir, prop)
         example = example_from(ctx, prop, camera["forward"]) or (None, None)
         # The example's lighting comes off on the card - once per picture - while the worker looks. A look that
         # fails is told at once: the pass ends behind it, and what it made is kept for the next try.
@@ -2317,7 +2508,8 @@ async def retouch(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[st
             ctx.release(FINISHING)          # the last answer is in: the next job may draw meanwhile
         laid = True
         painting = line.ask(project)
-        finishing = line.ask({"cmd": "finish", "out": str(work / "omnitexture.glb"), "tone": False})
+        finishing = line.ask({"cmd": "finish", "out": str(work / "omnitexture.glb"),
+                              "maps": str(maps_model(ctx.prop_dir, block)), "tone": False})
         painted = await painting
         ctx.report(0.98, FINISHING)
         await finishing

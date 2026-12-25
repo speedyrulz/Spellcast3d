@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import config, model_downloads, paths
+from spellcast import config, locks, model_downloads, paths
 from spellcast.adapters import qwen
 from spellcast.adapters.base import StageError
 from spellcast.install import models
@@ -101,7 +101,7 @@ def test_the_pins_follow_the_hubs_sizes_and_name_their_sources(tmp_path: Path) -
         "flux-3-image-klein-Q6_K.gguf", "flux-3-image-klein-Q8_0.gguf"]
     assert models.flux3_manifest(QUALITY, tmp_path) == PINS == models.optional_manifest("flux3", QUALITY, tmp_path)
     assert models.optional_manifest("full", QUALITY, tmp_path) == models.qwen_full_manifest(QUALITY, tmp_path)
-    assert models.OPTIONAL_MODELS == ("full", "flux3", "hi3d") and model_downloads.MODELS["flux3"].folder == paths.MODELS_FLUX3
+    assert models.OPTIONAL_MODELS == ("full", "flux3", "hi3d", "direct3d", "direct3d_bold") and model_downloads.MODELS["flux3"].folder == paths.MODELS_FLUX3
     assert paths.MODELS_FLUX3 == paths.MODELS / "flux3-klein"
     assert models.FLUX3_SOURCES[VAE] == ("Comfy-Org/Flux-2-Klein-4B", "533c4cbc3d3b89af1743d9466c434e89810391c0",
                                          "split_files/vae/flux2-vae.safetensors")
@@ -144,9 +144,9 @@ def test_on_disk_only_with_all_three_whole(tmp_path: Path, monkeypatch: pytest.M
 
 def test_the_one_engine_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     """install/sdcpp.py ENGINE_HAS_FLUX3 is the one switch: the hub's engine_ready and the launcher's auto follow it,
-    and it is on with the pinned engine of today (spellcast-perf-25d4127; 52bc254 was the first built with FLUX.3,
+    and it is on with the pinned engine of today (spellcast-perf-15c897b; 52bc254 was the first built with FLUX.3,
     458dccb had none). The same file's ENGINE_KEEPS_PARAMS is on with it too (the first engine that reads the variable)."""
-    assert REAL_GATE is True and engine_pin.ENGINE.tag == "spellcast-perf-25d4127"      # the file's own value
+    assert REAL_GATE is True and engine_pin.ENGINE.tag == "spellcast-perf-15c897b"      # the file's own value
     assert engine_pin.ENGINE_KEEPS_PARAMS is True
     monkeypatch.setattr(engine_pin, "ENGINE_HAS_FLUX3", False)
     assert not engine_pin.engine_draws("flux3") and engine_pin.engine_draws("full") and engine_pin.engine_draws("turbo")
@@ -202,15 +202,13 @@ def test_the_download_counts_what_is_missing_and_never_waits_for_an_installer(tm
     """total_bytes: the files missing when it started (the VAE was there already), done_bytes what is on disk of
     them; once all are there, the whole model. It runs while another installer holds the lock (FLUX.3's folder is no
     installer's), as `--model flux3`, into its own folder, its output in flux3-download.log."""
-    import msvcrt
-
     dl = Download(tmp_path, wait_for=str(tmp_path / "go"), wait_before=DENOISER)
     _put(dl.folder, VAE)
     (dl.folder / (TEXT_ENCODER + ".part")).write_bytes(CONTENT[TEXT_ENCODER][:7])
     left = PINS[DENOISER][0] + PINS[TEXT_ENCODER][0]
     assert dl.bg.spec.status == "flux3" and dl.bg.spec.waits_for is None
     with open(dl.lock, "a+b") as lock:                                  # an installer in another window
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        assert locks.take(lock)
 
         async def main() -> None:
             assert dl.bg.snapshot() == {"available": False, "downloading": False, "waiting": False, "done_bytes": 7,
@@ -230,8 +228,7 @@ def test_the_download_counts_what_is_missing_and_never_waits_for_an_installer(tm
             await dl.bg.close()
 
         asyncio.run(main())
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        locks.release(lock)
 
 
 def test_a_failed_download_names_flux3(tmp_path: Path) -> None:

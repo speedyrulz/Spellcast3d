@@ -52,8 +52,8 @@ const lastShown = new Map();       // "project/prop" -> the model last shown of 
 // "Inverse perspective" as the artist set it, kept from prop to prop while the page is open: on or off, and how far
 // along its slider (0 to 1). The slider's whole way takes the view's perspective (viewer3d.js LensCamera) from a
 // camera's own, 1, down by LENS_SPAN: a quarter of the way there is none left, from there on it is inverse. It
-// starts half way, as inverse as a camera is perspective. The view itself bends no further than leaves all it
-// shows of the model whole (LensCamera.held): there the rest of the slider's way changes nothing.
+// starts half way, as inverse as a camera is perspective. The view bends as far as asked: the further, the less
+// deep it shows the model (LensCamera.lens's `far`), so its far parts may be cut off.
 const lens = { on: false, amount: 0.5 };
 const LENS_SPAN = 4;
 const BEND = {
@@ -137,14 +137,15 @@ export function tookOff(project, propId) {
 }
 
 /**
- * Saves the hand paint on the step `glb` of the prop's Omni-Texture: the texels painted alone (readAll's patch, alpha
- * 255 where painted, 0 elsewhere) -> the prop. Nothing is sent when no texel differs from the files (a stroke taken
- * back before it was saved).
+ * Saves the hand paint on the step `glb` of the prop's Omni-Texture -> the prop: of the base colour the texels painted
+ * alone (readAll's patch, alpha 255 where painted, 0 elsewhere; nothing is sent when no texel differs from the files,
+ * as after a stroke taken back before it was saved), of another map its whole texture.
  */
 export function saveHandPaint({ project, propId, glb }, image) {
-  if (!image.patch) return null;
-  const query = `glb=${encodeURIComponent(glb)}&width=${image.width}&height=${image.height}`;
-  return putBytes(`${propApi(project, propId)}/omnitexture/paint?${query}`, image.patch);
+  const url = `${propApi(project, propId)}/omnitexture/paint?glb=${encodeURIComponent(glb)}&width=${image.width}`
+    + `&height=${image.height}`;
+  if (image.map !== 'basecolor') return putBytes(`${url}&map=${image.map}`, image.data);
+  return image.patch ? putBytes(url, image.patch) : null;
 }
 
 /** A mask (a byte per texel) as a PNG's bytes. */

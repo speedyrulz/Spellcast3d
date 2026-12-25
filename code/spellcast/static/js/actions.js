@@ -1,6 +1,7 @@
 // Everything that talks to the hub and updates the store: projects, props (and the draft),
 // settings autosave, jobs (with polling), tools and the status poll.
 
+import { pending as savesOnTheirWay } from './pending.js';
 import { api, projectApi, propApi, uploadFiles } from './api.js';
 import { ACTIVE_JOB, PROP_ENDED, RUNNING, bump, emit, getProp, projectId, store, toolName, toolStatus } from './store.js';
 import { confirmDialog, toast } from './ui.js';
@@ -15,6 +16,8 @@ function setProject(project) {
   store.project = project;
   store.jobs = [];
   store.jobErrors = {};
+  store.completed = {};
+  runsForAll = [];
   // New file URLs after every open: a result replaced while another project was open is never shown
   // from the 3D viewer's cache or an old snapshot (the cache drops old entries by itself).
   store.bust = {};
@@ -291,8 +294,11 @@ export function queueSettings(propId, stage, patch) {
 const placingNow = {};   // propId -> the placement just set here, until the hub has answered (applyPending)
 let placing = Promise.resolve();   // the placements on their way to the hub, one after the other
 
+/** Resolves once every placement asked for so far is with the hub (before the props are saved with it). */
+export const placementsSaved = () => placing;
+
 /**
- * Where the prop's model stands in its saved files (the Move / Rotate handles of Retopo and Export; null: as it was
+ * Where the prop's model stands in its saved files (the Move / Rotate handles of Retopo and All Pivots; null: as it was
  * made): kept on the prop at once and sent to the hub, which saves every file with it from then on.
  */
 export function savePlacement(propId, placement) {
@@ -498,6 +504,7 @@ function handleJobs(project, jobs) {
     seen.set(job.id, { status: job.status, states, shown, polled: true });
   }
   store.jobs = jobs;
+  completeStages();
   emit('jobs');
   if (reload) reloadProject().catch((e) => console.warn(e));
 }
@@ -590,6 +597,7 @@ function finishJob(job, shown = new Set(), taken = new Set()) {
  */
 export async function startJob(stage, propIds, { tool = null, params = null } = {}) {
   await flushSettings();
+  await savesOnTheirWay.flushAll();     // a shape sculpted a moment ago is in its file before the job reads it
   if (hasUnsaved()) throw new Error(`${UNSAVED} Nothing was started.`);
   const body = { stage, project: projectId(), prop_ids: propIds };
   if (tool) body.tool = tool;
@@ -602,6 +610,33 @@ export async function startJob(stage, propIds, { tool = null, params = null } = 
   emit('jobs');
   pollJobsNow();
   return job;
+}
+
+let runsForAll = [];   // [{stage, ids}]: the jobs of each press of a stage's own button, until they have ended
+
+/**
+ * The work of `stage`'s own button, the one for every prop: queues `plan` ([[the hub's stage, prop ids, tool], ...])
+ * and remembers its jobs, which complete the stage once they have run to their end (completeStages).
+ */
+export async function startForAll(stage, plan, params = null) {
+  const ids = [];
+  for (const [work, propIds, tool] of plan) ids.push((await startJob(work, propIds, { tool, params })).id);
+  if (ids.length) runsForAll.push({ stage, ids });
+}
+
+/**
+ * Completes the stages whose own button's jobs have all ended (store.completed): none of them stopped, and something
+ * made. A prop that failed does not hold its stage back: it is the one to make again by itself.
+ */
+export function completeStages() {
+  runsForAll = runsForAll.filter(({ stage, ids }) => {
+    const jobs = ids.map((id) => store.jobs.find((j) => j.id === id));
+    if (jobs.some((j) => !j || ACTIVE_JOB.has(j.status))) return true;
+    if (jobs.every((j) => j.status !== 'cancelled') && jobs.some((j) => Object.values(statesOf(j)).includes('done'))) {
+      store.completed[stage] = true;
+    }
+    return false;
+  });
 }
 
 export async function cancelJob(job) {
@@ -779,7 +814,8 @@ async function pollStatus() {
   }
   const starting = Object.values(store.status?.tools || {}).some((t) => t.state === 'starting' || t.state === 'stopping')
     || !!store.status?.multiview?.downloading || !!store.status?.qwen_full?.downloading
-    || !!store.status?.flux3?.downloading || !!store.status?.hi3d?.downloading || !!store.status?.hi3d?.finishing;
+    || !!store.status?.flux3?.downloading || !!store.status?.hi3d?.downloading || !!store.status?.hi3d?.finishing
+    || !!store.status?.direct3d?.downloading || !!store.status?.direct3d_bold?.downloading;
   const next = document.hidden ? HIDDEN_POLL : starting || !store.connected ? 1500 : 2500;
   // A poll asked for sooner while this one was on its way (a tool started: in 700 ms) is kept, never put off.
   if (statusTimer === null || statusDue > Date.now() + next) pollStatusSoon(next);
@@ -813,6 +849,47 @@ export async function downloadHi3d() {
     emit('status');
   }
   pollStatusSoon(1500);
+}
+
+/**
+ * Starts the one-time download of Direct3D-V3's AI models (bold false) or of the stage its Bold way starts from (true),
+ * into models\direct3d; the status poll follows it (status.direct3d / status.direct3d_bold: {available, code,
+ * downloading, waiting, done_bytes, total_bytes, error}).
+ */
+export async function downloadDirect3d(bold) {
+  const [route, key] = bold ? ['/api/direct3d/bold/download', 'direct3d_bold'] : ['/api/direct3d/download', 'direct3d'];
+  const state = await api('POST', route);
+  if (store.status && state) {
+    store.status[key] = state;
+    statusPatched();
+    emit('status');
+  }
+  pollStatusSoon(1500);
+}
+
+/**
+ * Changes what holds for the open project's whole 3D-Refine stage (project.refine: {refiner, way}; projects.py
+ * refine_settings), saved in the project at once: every refine job of the project sends it.
+ */
+export async function setRefine(patch) {
+  const id = projectId();
+  Object.assign(store.project.refine, patch);
+  emit('project', { hard: false });
+  const saved = await api('PATCH', projectApi(id), { refine: patch });
+  if (projectId() === id) store.project.refine = saved.refine;
+}
+
+/**
+ * The project's samplers' steps for `model` in `stage` ('mesh' or 'refine'): `count`, or null for the model's own;
+ * used by the jobs started from now on (projects.steps_settings).
+ */
+export async function setSteps(stage, model, count) {
+  const id = projectId();
+  const steps = store.project.steps ?? {};
+  store.project.steps = { ...steps, [stage]: { ...steps[stage], [model]: count ?? undefined } };
+  emit('project', { hard: false });
+  const saved = await api('PATCH', projectApi(id), { steps: { [stage]: { [model]: count } } });
+  if (projectId() === id) store.project.steps = saved.steps;
 }
 
 // The Images stage's models that are a download of their own: its route and its key in /api/status.

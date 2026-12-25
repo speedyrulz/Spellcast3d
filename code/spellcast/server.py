@@ -21,14 +21,15 @@ from typing import IO, Any, AsyncIterator, Callable, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi import Body, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, promptlib, propfiles
+from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, promptlib, propfiles,
+               toolwatch)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
 from .install import sdcpp as engine_pin
@@ -36,7 +37,8 @@ from .installer_bg import IDLE, BackgroundInstall, tail_lines
 from .jobs import JobError, JobQueue
 from .procman import INSTALLING, NOT_INSTALLED, READY, UNSUPPORTED, ProcessManager, ToolError, ToolProcess
 from .projects import (MAX_IMAGE_UPLOADS, MAX_IMPORT_FILES, MAX_MODEL_UPLOAD_BYTES, MAX_PAINT_BYTES, MAX_PAINT_SIZE,
-                       MAX_REFERENCES, MAX_THUMB_BYTES, MAX_UPLOAD_BYTES, MAX_VIEWPORT_BYTES, ProjectError,
+                       MAX_REFERENCES, MAX_SHAPE_VERTICES, MAX_THUMB_BYTES, MAX_UPLOAD_BYTES, MAX_VIEWPORT_BYTES,
+                       REFINE_SIDES, ProjectError,
                        ProjectStore, box_name_from_file, save_model_files, omnitexture_fresh, omnitexture_own,
                        retopo_size_of, too_many_references)
 from .settings import SettingsError, SettingsStore
@@ -78,6 +80,8 @@ BEING_BAKED = ("This prop is being baked again, so the painting was not saved: t
                "Paint once the bake is done.")
 # The painting's raw pixels wait in the prop's folder under this name while the worker reads them.
 PAINT_TEMP = ".paint-"
+# The stages whose jobs replace a prop's 3D model or read it: 3D (3D-Refine's too), Omni-Texture, retopology, the bake.
+MODEL_STAGES = ("mesh", "omnitexture", "retopo", "projection")
 
 
 def config_changed(started: config.Config, now: config.Config) -> str:
@@ -165,7 +169,10 @@ class Hub:
     multiview_download: multiview.BackgroundDownload | None = None     # Pixal3D's multi-view models, on request
     qwen_full_download: model_downloads.BackgroundDownload | None = None    # the full Qwen-Image 2.1, on request
     flux3_download: model_downloads.BackgroundDownload | None = None        # FLUX.3 Image Klein, on request
-    hi3d_download: model_downloads.BackgroundDownload | None = None         # Hi3D's AI models, on request
+    hi3d_download: model_downloads.BackgroundDownload | None = None         # Hi3D's AI models, with the installation
+    hi3d_fetch: "asyncio.Task[None] | None" = None    # ... its start by the hub itself, waiting for the installer
+    direct3d_download: model_downloads.BackgroundDownload | None = None     # Direct3D-V3's AI models, at its first pick
+    direct3d_bold_download: model_downloads.BackgroundDownload | None = None    # ... Bold's stage, at Bold's first pick
     config: dict[str, Any] = field(default_factory=dict)              # config_status() when the hub started
     config_watch: ConfigWatch | None = None
     # stage -> the registered tools that run it (paths.STAGE_TOOLS order): the Images stage has the one image
@@ -231,6 +238,13 @@ class Hub:
         if prop_id in self.jobs.active_props(project, "omnitexture"):
             raise ProjectError("This prop is being OmniTextured. Wait until it is done.", 409)
         self.check_not_fading(project, [prop_id])
+
+    def check_shape_pictures_stay(self, project: str, prop_id: str, side: Any) -> None:
+        """409 while a 3D job of the prop waits or runs, for its Front and Back pictures: a refinement reads its shape
+        by one of them."""
+        if side in REFINE_SIDES and prop_id in self.jobs.active_props(project, "mesh"):
+            raise ProjectError("This prop's 3D model is being made or refined, by its Front or Back picture. Wait until "
+                               "it is done.", 409)
 
     def check_not_fading(self, project: Any, prop_ids: Any) -> None:
         """409 while the Omni-Texture of one of the props is being made again without the image generator (a
@@ -363,9 +377,10 @@ class Hub:
             self.fading.discard((project, prop_id))
 
     async def paint_omnitexture(self, project: str, prop_id: str, glb: str, width: int, height: int,
-                                 data: bytes) -> dict[str, Any]:
-        """A hand painting of the prop's Omni-Texture step `glb` (`data`: the page's patch, raw RGBA) saved into its
-        model (adapters/omnitexture.py hand_paint: the worker alone, no image generator) -> the prop, whose
+                                 data: bytes, kind: str = "basecolor") -> dict[str, Any]:
+        """A hand painting of the prop's Omni-Texture step `glb` (`data`: the page's patch, raw RGBA; of another map
+        `kind` than the base colour, its whole texture) saved into its model (adapters/omnitexture.py hand_paint: the
+        worker alone, no image generator; hand_paint_map) -> the prop, whose
         thumbnail and bake follow it as they follow a repaint (ProjectStore.omnitexture_painted). Meanwhile no
         job, fade or picture taken off of the prop starts (check_not_painting)."""
         from .adapters import omnitexture
@@ -383,7 +398,10 @@ class Hub:
                     try:
                         await asyncio.to_thread(_write_paint, prop_dir, raw, data)
                         del data
-                        await asyncio.to_thread(omnitexture.hand_paint, prop_dir, glb, raw, width, height)
+                        if kind == "basecolor":
+                            await asyncio.to_thread(omnitexture.hand_paint, prop_dir, glb, raw, width, height)
+                        else:
+                            await asyncio.to_thread(omnitexture.hand_paint_map, prop_dir, glb, raw, width, height, kind)
                     except StageError as e:
                         raise ProjectError(str(e), 409) from e
                     finally:
@@ -391,6 +409,18 @@ class Hub:
                     return await asyncio.to_thread(self.store.omnitexture_painted, project, prop_id, glb)
         finally:
             self.painting[(project, prop_id)] -= 1
+
+    def check_model_stays(self, project: str, prop_id: str, status: int = 409,
+                          then: str = "Wait until that is done.") -> None:
+        """`status` while a job of the prop waits or runs that replaces its 3D model or reads it (MODEL_STAGES): the
+        model's file must not change under it - by a brush, another of its kept models picked, another import."""
+        if any(prop_id in self.jobs.active_props(project, stage) for stage in MODEL_STAGES):
+            raise ProjectError(f"This prop is being worked on, so its 3D model cannot change now. {then}", status)
+
+    def check_sculpt(self, project: str, prop_id: str) -> None:
+        """check_model_stays for a shape the brushes gave: 423, not 409 - the page keeps the shape and sends it again
+        once the job is over."""
+        self.check_model_stays(project, prop_id, 423, "The shape is saved once that is done.")
 
     def check_paint(self, project: str, prop_id: str) -> None:
         """409 while a projection job of the prop waits or runs (its bake replaces the textures), or while the
@@ -558,6 +588,9 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                qwen_full_download: model_downloads.BackgroundDownload | None = None,
                flux3_download: model_downloads.BackgroundDownload | None = None,
                hi3d_download: model_downloads.BackgroundDownload | None = None,
+               fetch_hi3d: bool = False,
+               direct3d_download: model_downloads.BackgroundDownload | None = None,
+               direct3d_bold_download: model_downloads.BackgroundDownload | None = None,
                show_in_explorer: Callable[[Path, bool], bool] = exports.show_in_explorer,
                converter: exports.Converter = exports.run_export_worker,
                repainter: exports.Repainter = exports.run_repaint_worker,
@@ -575,6 +608,10 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     qwen_full_download: the same for the full Qwen-Image 2.1 of the size the config file picks (default: into
     models/qwen-image, waiting for `installer` to finish with Qwen-Image; tests pass one of their own).
     flux3_download: the same for FLUX.3 Image Klein of that size (default: into models/flux3-klein; tests pass one).
+    hi3d_download: the same for Hi3D's AI models (into models/hi3d). fetch_hi3d: the hub starts that download by itself
+    once `installer` is through (model_downloads.hi3d_with_the_installation): the real hub's choice, never a test's
+    by default. direct3d_download, direct3d_bold_download: the same for Direct3D-V3's AI models and its Bold stage
+    (into models/direct3d), which the page asks for at the artist's first pick.
     show_in_explorer(path, select) opens File Explorer after a save; converter makes the FBX and OBJ
     files, repainter saves a painting into a bake (exports.py). Tests pass stand-ins. prompt_library: the prompt
     library's file (paths.PROMPT_LIBRARY).
@@ -608,14 +645,24 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         qwen_full_download = optional_download("full", "models_dir")
     if flux3_download is None:
         flux3_download = optional_download("flux3", "flux3_dir")
-    if hi3d_download is None:       # the 3D stage's: into models/hi3d, then Hi3D's convolutions measured
+    if hi3d_download is None:       # into models/hi3d, then Hi3D's convolutions measured
         hi3d_download = model_downloads.BackgroundDownload(
             "hi3d", quality, paths.MODELS_HI3D, install=installer,
-            log_file=logs_dir / model_downloads.MODELS["hi3d"].log_name, then=model_downloads.hi3d_calibration)
+            log_file=logs_dir / model_downloads.MODELS["hi3d"].log_name,
+            then=lambda log_file: model_downloads.hi3d_measured(log_file, installer))
+    if direct3d_download is None:   # (Hi3D's shape encoder too, where Hi3D's download has not brought it)
+        direct3d_download = model_downloads.BackgroundDownload(
+            "direct3d", quality, paths.MODELS_DIRECT3D, shares=hi3d_download,
+            log_file=logs_dir / model_downloads.MODELS["direct3d"].log_name)
+    if direct3d_bold_download is None:
+        direct3d_bold_download = model_downloads.BackgroundDownload(
+            "direct3d_bold", quality, paths.MODELS_DIRECT3D,
+            log_file=logs_dir / model_downloads.MODELS["direct3d_bold"].log_name)
     hub = Hub(adapters=adapters, settings=settings, store=store or ProjectStore(),
               logs_dir=logs_dir, gpu_probe=gpu_probe, hub_port=hub_port, show_in_explorer=show_in_explorer,
               repaint=repainter, install=installer, multiview_download=multiview_download,
               qwen_full_download=qwen_full_download, flux3_download=flux3_download, hi3d_download=hi3d_download,
+              direct3d_download=direct3d_download, direct3d_bold_download=direct3d_bold_download,
               config=config_status(started_with),
               config_watch=ConfigWatch(started_with),
               stage_tools={stage: [t for t in tools if t in adapters and stage in adapters[t].stages]
@@ -629,8 +676,10 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         hub.export_lock = asyncio.Lock()
         if hub.install is not None:
             hub.install.start()
-        # trust_env=False: every call goes to 127.0.0.1, a system proxy must never see it.
-        hub.client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0), trust_env=False)
+        # trust_env=False: every call goes to 127.0.0.1, a system proxy must never see it. The transport notes what
+        # the tools owe the hub, for the watch of their processes (toolwatch.py).
+        hub.client = httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=10.0), trust_env=False,
+                                       transport=toolwatch.AskedTransport())
         hub.procman = ProcessManager(hub.adapters, hub.settings, hub.client, hub_port=hub_port, logs_dir=logs_dir,
                                      install=hub.install)
         await hub.procman.startup()
@@ -638,6 +687,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         hub.jobs.start()
         if hub.install is not None:     # the card is the calibration's alone while the installer measures it
             hub.install.on_tick = lambda: hub.procman.free_card_for_calibration(hub.jobs.tools_at_work())
+        fetch_hi3d_after_the_installer()
         hub.exporter = exports.Exporter(hub.store, converter, hub.can_convert)
         await asyncio.to_thread(hub.store.tidy_untitled)     # empty untitled projects of earlier sessions
         await asyncio.to_thread(hub.store.clear_work_dirs)   # what the tools' jobs left in projects/*/temp/
@@ -655,9 +705,13 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                 *[(what, download.close) for what, download in (
                     ("the installation", hub.install), ("the multi-view models' download", hub.multiview_download),
                     ("the full Qwen-Image's download", hub.qwen_full_download),
-                    ("FLUX.3 Klein's download", hub.flux3_download), ("Hi3D's download", hub.hi3d_download))
+                    ("FLUX.3 Klein's download", hub.flux3_download), ("Hi3D's download", hub.hi3d_download),
+                    ("Direct3D-V3's download", hub.direct3d_download),
+                    ("the download of Direct3D-V3's Bold stage", hub.direct3d_bold_download))
                   if download is not None],
                 ("the connections to the tools", hub.client.aclose)]
+            if hub.hi3d_fetch is not None:
+                hub.hi3d_fetch.cancel()         # first: it would start Hi3D's download once the installer ends
             for what, step in steps:
                 try:
                     await step()
@@ -743,6 +797,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     async def status() -> dict[str, Any]:
         """{"version", "gpu", "settings_warnings", "tools", "stage_tools": {stage: [the registered tools that run
         it]}, "config": config_status() as the hub started, "install", "multiview", "qwen_full", "flux3", "hi3d",
+        "direct3d", "direct3d_bold",
         "omnitexture_details": [{"kind", "ready"}], the detail a prop's Omni-Texture may have and whether its network
         is here (adapters/omnitexture_detail.py kinds)}."""
         config_warnings = hub.config_watch.warnings() if hub.config_watch is not None else []
@@ -759,7 +814,9 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         from .adapters import omnitexture_detail
 
         return {"multiview": multiview_status(), "qwen_full": qwen_full_status(), "flux3": flux3_status(),
-                "hi3d": hi3d_status(), "omnitexture_details": omnitexture_detail.kinds()}
+                "hi3d": hi3d_status(), "direct3d": direct3d_status(hub.direct3d_download),
+                "direct3d_bold": direct3d_status(hub.direct3d_bold_download),
+                "omnitexture_details": omnitexture_detail.kinds()}
 
     def multiview_status() -> dict[str, Any]:
         """{"available", "downloading", "done_bytes", "total_bytes", "error"} of Pixal3D's multi-view models."""
@@ -771,14 +828,42 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         assert hub.qwen_full_download is not None
         return hub.qwen_full_download.snapshot()
 
+    def fetch_hi3d_after_the_installer() -> None:
+        """create_app's fetch_hi3d: Hi3D's download starts by itself once the installer's run is through - asked for
+        again with every run the artist starts, since one that failed may have left Pixal3D uninstalled."""
+        waiting = hub.hi3d_fetch is not None and not hub.hi3d_fetch.done()
+        if fetch_hi3d and hub.install is not None and not waiting:
+            hub.hi3d_fetch = asyncio.create_task(model_downloads.hi3d_with_the_installation(
+                hub.hi3d_download, hub.install, hi3d_usable), name="hi3d-with-the-installation")
+
+    def hi3d_usable() -> bool:
+        """Pixal3D is installed and can run here, and Hi3D's code is part of this Spellcast3D."""
+        try:
+            hub.procman.check_available(paths.PIXAL3D, installing_ok=False)
+        except ToolError:
+            return False
+        return paths.hi3d_code_here()
+
     def hi3d_status() -> dict[str, Any]:
-        """Hi3D's AI models, the 3D stage's own download (model_downloads "hi3d"): its snapshot ({"available",
+        """Hi3D's AI models, a download of their own (model_downloads "hi3d"): its snapshot ({"available",
         "downloading", "waiting", "done_bytes", "total_bytes", "error", "finishing": the files are there and Hi3D's
         convolutions are being measured}), "available" only with Hi3D's code here as well, and "code": whether it is
-        (without it no download makes Hi3D work: the page then says Hi3D is not part of this Spellcast3D)."""
+        (without it no download makes Hi3D work: the page then says Hi3D is not part of this Spellcast3D). While the
+        hub's own start of the download still waits for the installer, it is "downloading" and "waiting"."""
         assert hub.hi3d_download is not None
         code = paths.hi3d_code_here()
         state = hub.hi3d_download.snapshot()
+        awaited = hub.hi3d_fetch is not None and not hub.hi3d_fetch.done()
+        if awaited and not state["available"] and not state["downloading"]:
+            state = {**state, "downloading": True, "waiting": True}
+        return {**state, "available": state["available"] and code, "code": code}
+
+    def direct3d_status(download: model_downloads.BackgroundDownload | None) -> dict[str, Any]:
+        """Direct3D-V3's AI models or its Bold stage, a download of their own: its snapshot, "available" only with
+        Direct3D-V3's code here as well, and "code": whether it is (without it no download makes Direct3D-V3 work)."""
+        assert download is not None
+        code = (paths.direct3d_code() / paths.DIRECT3D_CODE_LANDMARK).is_file()
+        state = download.snapshot()
         return {**state, "available": state["available"] and code, "code": code}
 
     def flux3_status() -> dict[str, Any]:
@@ -825,8 +910,9 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.post("/api/hi3d/download")
     async def hi3d_download_start() -> dict[str, Any]:
-        """Start the one-time download of Hi3D's AI models (11.4 GB, into models/hi3d) in the background, which the
-        3D stage asks for when a prop is set to Hi3D; once they are there Hi3D's convolutions are measured. Nothing
+        """Start the one-time download of Hi3D's AI models (11.4 GB, into models/hi3d) in the background - the page
+        asks for it where the one the hub starts with the installation stopped, or never began; once they are there
+        Hi3D's convolutions are measured. Nothing
         happens while it runs or once they are there -> /api/status "hi3d". 409 when Pixal3D cannot run here or is
         not installed, or when Hi3D's code is not part of this Spellcast3D."""
         hub.procman.check_available(paths.PIXAL3D)     # 409 when Pixal3D cannot run here, or is not installed
@@ -836,6 +922,29 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         assert hub.hi3d_download is not None
         hub.hi3d_download.start()
         return await asyncio.to_thread(hi3d_status)
+
+    async def start_direct3d_download(download: model_downloads.BackgroundDownload | None) -> dict[str, Any]:
+        """Start a download of Direct3D-V3's (its AI models, or its Bold stage) in the background, asked for when the
+        artist first picks it; nothing happens while it runs or once the files are there -> its /api/status object.
+        409 when Pixal3D cannot run here or is not installed, when Direct3D-V3's code is not part of this
+        Spellcast3D, or when the drive lacks the space."""
+        assert download is not None
+        hub.procman.check_available(paths.PIXAL3D)
+        if not (paths.direct3d_code() / paths.DIRECT3D_CODE_LANDMARK).is_file():
+            raise ToolError("Direct3D-V3 is not part of this Spellcast3D yet, so its AI models are not needed. Refine "
+                            "with Hi3D.", 409)
+        download.start()
+        return await asyncio.to_thread(direct3d_status, download)
+
+    @app.post("/api/direct3d/download")
+    async def direct3d_download_start() -> dict[str, Any]:
+        """Direct3D-V3's AI models (models/direct3d): start_direct3d_download -> /api/status "direct3d"."""
+        return await start_direct3d_download(hub.direct3d_download)
+
+    @app.post("/api/direct3d/bold/download")
+    async def direct3d_bold_download_start() -> dict[str, Any]:
+        """The stage Direct3D-V3's Bold way starts from: start_direct3d_download -> /api/status "direct3d_bold"."""
+        return await start_direct3d_download(hub.direct3d_bold_download)
 
     @app.post("/api/pixal3d/multiview/download")
     async def multiview_download_start() -> dict[str, Any]:
@@ -854,6 +963,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             raise ToolError("Spellcast3D was started without its installer. Close it and start it with "
                             f"{paths.LAUNCHER} to install what is missing.")
         hub.install.restart()
+        fetch_hi3d_after_the_installer()
         return hub.install.snapshot()
 
     @app.post("/api/install/calibrate")
@@ -884,10 +994,11 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         """Have the tool ready, as the artist arrives at its stage, so its start is over by the time they ask for
         its work (procman.warm). The body, when there is one, is the wish: {"model"} names the image generator's
         model the artist has picked (the start loads it first; a start that loads another is dropped for it), and
-        {"displace": true} lets the start take the card from a tool that idles on it (Images asks so; else only
-        when that displaces nothing). A tool that takes the graphics card at start is left alone while jobs wait or
-        run: their own tools come first. Never refuses a tool that cannot start now (404 only for one that does not
-        exist) and does not wait for it: the tool's status, with "warmed" (whether a start began)."""
+        {"displace": true} lets the start take the card from a tool that idles on it (an arrival through the call to
+        action asks so, and Images and Retopo at every arrival; else only when that displaces nothing). A tool that
+        takes the graphics card at start is left alone while jobs wait or run: their own tools come first. Never
+        refuses a tool that cannot start now (404 only for one that does not exist) and does not wait for it: the
+        tool's status, with "warmed" (whether a start began)."""
         adapter = hub.procman.get(tool).adapter
         wish = body or {}
         jobs_first = adapter.uses_gpu and adapter.gpu_at_start and bool(hub.jobs.active_projects())
@@ -936,7 +1047,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.patch("/api/projects/{project}")
     def patch_project(project: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        return hub.store.patch_ui(project, body)
+        return hub.store.patch_project(project, body)
 
     @app.post("/api/projects/{project}/rename")
     async def rename_project(project: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -955,9 +1066,10 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     @app.post("/api/projects/{project}/props/{prop_id}/export")
     async def export_prop(project: str, prop_id: str, request: Request,
                           body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        """{"stage": "mesh" | "projection", "format": "glb" | "fbx" | "obj"}: save that file of the prop into
-        its own folder in the project's export folder, then show it in File Explorer (for a page on this
-        computer) -> {"folder", "folder_path", "files", "shown", "opened"}; the folder is the prop's."""
+        """{"stage": "mesh" | "high" | "projection", "format": "glb" | "fbx" | "obj"}: save that file of the prop
+        (its 3D model or its high poly as H_<prop>, its bake as L_<prop>) into its own folder in the project's
+        export folder, then show it in File Explorer (for a page on this computer) -> {"folder", "folder_path",
+        "files", "shown", "opened"}; the folder is the prop's."""
         saved = await saving(project, lambda: hub.exporter.save_prop(project, prop_id, body.get("stage"),
                                                                      body.get("format")))
         opened = await asyncio.to_thread(hub.explorer, request, saved.folder / str(saved.shown), True)
@@ -983,12 +1095,16 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         return saved.answer(opened)
 
     @app.post("/api/projects/{project}/export-all")
-    async def export_all(project: str, request: Request) -> dict[str, Any]:
-        """Every prop's best result (the bake, else the retopo, else the 3D model) into the project's export
-        folder, each prop in its own folder there -> {"folder", "folder_path", "files", "props", "opened": false,
-        "warnings"}. The folder is not opened: the artist goes on to the Export stage to place the props, and its
-        panel has the button that opens it."""
-        saved = await saving(project, lambda: hub.exporter.save_all(project))
+    async def export_all(project: str, body: dict[str, Any] | None = Body(None)) -> dict[str, Any]:
+        """Both versions of every prop - its low poly (the bake, else the retopo) as L_ files and its high poly as
+        H_ files - into the project's export folder, each prop in its own folder there - or {"props": [prop ids]}
+        those alone (the Export page saves them one by one, to say how far it is) -> {"folder", "folder_path",
+        "files", "props", "opened": false, "warnings"}. The folder is not opened: the Export page has the button
+        that opens it."""
+        only = (body or {}).get("props")
+        if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
+            raise ProjectError("Name the props to save by their ids.")
+        saved = await saving(project, lambda: hub.exporter.save_all(project, only))
         return {**saved.answer(False), "props": saved.props, "warnings": saved.warnings}
 
     @app.post("/api/pick-folder")
@@ -1051,31 +1167,72 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.put("/api/projects/{project}/props/{prop_id}/projection/paint")
     async def put_paint(project: str, prop_id: str, request: Request, width: int, height: int,
-                        glb: str) -> dict[str, Any]:
-        """Body: the bake's base colour map as the artist painted it, raw RGBA8 (width x height x 4 bytes, row 0 =
-        the first row of maps/basecolor.png); its alpha is the map's own (painting never changes it). ?glb=: the bake
-        it was painted on (the prop's projection.glb). The colour goes into the bake's basecolor.png, GLB and FBX
-        (exports.run_repaint_worker; the first painting of a bake keeps the bake's own map beside it,
-        projects.UNPAINTED_BASECOLOR) -> the prop, with projection.painted a new stamp and no projection thumbnail.
-        404 not baked, 409 baked again meanwhile or a bake of the prop waiting or running, 413 too big, 422 not the
-        map's size, or an alpha that is not the map's (not painted on this bake's colours: the page lost them)."""
-        await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height)
+                        glb: str, kind: str = Query("basecolor", alias="map")) -> dict[str, Any]:
+        """Body: the bake's map ?map= (projects.PAINTED_MAPS; "orm": AO in R, roughness in G, metallic in B) as
+        the artist painted it, raw RGBA8 (width x height x 4 bytes, row 0 = the first row of maps/<map>.png);
+        its alpha is the map's own (painting never changes it). ?glb=: the bake it was painted on (the prop's
+        projection.glb). It goes into the bake's map files, GLB and FBX (exports.run_repaint_worker; the first
+        painting of a map keeps the bake's own beside it, maps/<map>.unpainted.png) -> the prop, with the map
+        among projection.painted_maps, projection.painted a new stamp and no projection thumbnail. 404 not baked, 409 baked again meanwhile or a
+        bake of the prop waiting or running, 413 too big, 422 no map to paint, not the map's size, or an alpha that
+        is not the map's (not painted on this bake's maps: the page lost them)."""
+        await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
         hub.check_paint(project, prop_id)           # both before the body is read
         data = await _read_painting(request, width, height)
         async with hub.export_lock:                 # an export never copies half-written bake files
             with hub.importing_into(project):       # nor is the project renamed meanwhile
-                folder = await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height)
+                folder = await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
                 hub.check_paint(project, prop_id)
-                unpainted = await asyncio.to_thread(hub.store.unpainted_copy, project, prop_id)
+                unpainted = await asyncio.to_thread(hub.store.unpainted_copy, project, prop_id, kind)
                 prop_dir = hub.store.prop_dir(project, prop_id)
                 raw = prop_dir / f"{PAINT_TEMP}{secrets.token_hex(6)}.rgba"
                 try:
                     await asyncio.to_thread(_write_paint, prop_dir, raw, data)
                     del data
-                    await asyncio.to_thread(hub.repaint, folder, raw, width, height, unpainted)
+                    await asyncio.to_thread(hub.repaint, folder, raw, width, height, unpainted, kind)
                 finally:
                     await asyncio.to_thread(raw.unlink, missing_ok=True)
-                return await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb)
+                return await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb, kind)
+
+    @app.put("/api/projects/{project}/props/{prop_id}/mesh/shape")
+    async def put_shape(project: str, prop_id: str, request: Request, glb: str, vertices: int) -> dict[str, Any]:
+        """Body: the shape the Smooth and Sharpen brushes gave the prop's 3D model (?glb=: the one on the page) -
+        its `vertices` positions, then as many normals, each three little-endian float32 -> the prop, with
+        mesh.sculpted a new stamp, no 3D thumbnail, and what was made from the model out of date
+        (ProjectStore.sculpt). 404 no model, 409 made again meanwhile, 413 too big, 422 the shape does not fit the
+        model's file, 423 a job of the prop waiting or running, or the file held by another program (try again)."""
+        if not 0 < vertices <= MAX_SHAPE_VERTICES:
+            raise ProjectError("The model is too large to sculpt.", 413)
+        hub.check_sculpt(project, prop_id)          # before the body is read
+        data = await _read_body(request, vertices * 24, "The shape sent is larger than the model.")
+        if len(data) != vertices * 24:
+            raise ProjectError("The shape sent is not the model's size. Reload the page and sculpt again.", 422)
+        async with hub.export_lock:                 # an export never copies a half-written model
+            with hub.importing_into(project):
+                hub.check_sculpt(project, prop_id)
+                return await asyncio.to_thread(hub.store.sculpt, project, prop_id, glb, data[:vertices * 12],
+                                               data[vertices * 12:])
+
+    @app.delete("/api/projects/{project}/props/{prop_id}/mesh/shape")
+    async def delete_shape(project: str, prop_id: str, glb: str) -> dict[str, Any]:
+        """The prop's 3D model (?glb=) gets back the shape it was made with -> the prop, without mesh.sculpted
+        (ProjectStore.unsculpt). 404 never sculpted, 409 and 423 as PUT."""
+        async with hub.export_lock:
+            with hub.importing_into(project):
+                hub.check_sculpt(project, prop_id)
+                return await asyncio.to_thread(hub.store.unsculpt, project, prop_id, glb)
+
+    @app.post("/api/projects/{project}/props/{prop_id}/mesh/refinement")
+    async def use_refinement(project: str, prop_id: str, glb: str, use: int) -> dict[str, Any]:
+        """One of the models kept of the prop becomes its 3D model, in the place of ?glb= (the one on the page):
+        ?use=0 the model as it was made, n the one the n-th pass of its refinements made -> the prop
+        (ProjectStore.use_refinement); the model that was the prop's is kept in its turn. 404 not kept, 409 made
+        again meanwhile or a job of the prop waiting or running (check_model_stays), 423 a file held by another
+        program."""
+        async with hub.export_lock:
+            with hub.importing_into(project):
+                hub.check_model_stays(project, prop_id)
+                return await asyncio.to_thread(hub.store.use_refinement, project, prop_id, glb, use)
 
     @app.put("/api/projects/{project}/props/{prop_id}/omnitexture/mask")
     async def put_omnitexture_mask(project: str, prop_id: str, request: Request, glb: str) -> dict[str, Any]:
@@ -1089,17 +1246,18 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.put("/api/projects/{project}/props/{prop_id}/omnitexture/paint")
     async def put_omnitexture_paint(project: str, prop_id: str, request: Request, width: int, height: int,
-                                     glb: str) -> dict[str, Any]:
+                                     glb: str, kind: str = Query("basecolor", alias="map")) -> dict[str, Any]:
         """Body: what was painted by hand on a step of the prop's Omni-Texture (?glb=: one of its kept steps, the
         one shown or one the page stepped away from since) since the page last saved it, raw RGBA8 (width x height
         x 4 bytes, row 0 = the texture's first row): the colour of each texel changed, alpha 255 there, alpha 0
-        everywhere else. It goes into the step's model (Hub.paint_omnitexture) -> the prop. 404 no Omni-Texture,
+        everywhere else; of another map ?map= (projects.PAINTED_MAPS) its whole texture as painted, alpha as the
+        model's. It goes into the step's model (Hub.paint_omnitexture) -> the prop. 404 no Omni-Texture,
         409 `glb` no kept step or an Omni-Texture job of the prop waiting or running or a fade or a picture taken
         off under way, 413 too big, 422 not the texture's size or incomplete."""
-        await asyncio.to_thread(hub.store.omnitexture_paint_target, project, prop_id, glb, width, height)
+        await asyncio.to_thread(hub.store.omnitexture_paint_target, project, prop_id, glb, width, height, kind)
         hub.check_steps_stay(project, prop_id)      # both before the body is read
         return await hub.paint_omnitexture(project, prop_id, glb, width, height,
-                                            await _read_painting(request, width, height))
+                                            await _read_painting(request, width, height), kind)
 
     @app.post("/api/projects/{project}/props/{prop_id}/omnitexture/step")
     async def step_omnitexture(project: str, prop_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
@@ -1138,6 +1296,43 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             raise ProjectError("A picture is either hidden or shown. Reload the page and try again.", 422)
         return await hub.hide_in_omnitexture(project, prop_id, body.get("glb"), body.get("repaint"),
                                              body.get("views") is True, body["hidden"])
+
+    def omnitexture_examples(project: str, prop_id: str, prop: dict[str, Any] | None = None) -> dict[str, Any]:
+        """{"examples": the pictures the prop's next painting goes by (adapters/omnitexture.py examples_shown)},
+        with the prop when a change made it."""
+        from .adapters import omnitexture
+
+        shown = omnitexture.examples_shown(hub.store.prop_dir(project, prop_id), prop or hub.store.get_prop(project, prop_id))
+        return {"examples": shown, **({"prop": prop} if prop else {})}
+
+    @app.get("/api/projects/{project}/props/{prop_id}/omnitexture/examples")
+    def get_omnitexture_examples(project: str, prop_id: str) -> dict[str, Any]:
+        """The pictures Omni-Texture goes by for the prop, one a side at most -> {"examples": [{"side", "path": in
+        the prop's folder, "given": the artist gave it here (else it is one of the prop's own)}]}."""
+        return omnitexture_examples(project, prop_id)
+
+    @app.put("/api/projects/{project}/props/{prop_id}/omnitexture/examples/{side}")
+    async def put_omnitexture_example(project: str, prop_id: str, side: str, request: Request) -> dict[str, Any]:
+        """Body: a picture (PNG, JPG or WebP) of the prop's `side` ("front" | "back" | "left" | "right") for
+        Omni-Texture to go by (and of its front or back, for 3D-Refine too), in the place of the prop's own of that
+        side -> {"prop", "examples"}. 409 while an Omni-Texture job of the prop waits or runs (it is reading them), or
+        for the front and the back a 3D job; 413 too big, 415 no picture."""
+        await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the picture is read
+        hub.check_steps_stay(project, prop_id)
+        hub.check_shape_pictures_stay(project, prop_id, side)
+        data = await _read_body(request, MAX_UPLOAD_BYTES, f"This picture is too big. It can be "
+                                f"{MAX_UPLOAD_BYTES // (1024 * 1024)} MB at most.")
+        prop = await asyncio.to_thread(hub.store.give_omnitexture_example, project, prop_id, side, data)
+        return omnitexture_examples(project, prop_id, prop)
+
+    @app.delete("/api/projects/{project}/props/{prop_id}/omnitexture/examples/{side}")
+    def delete_omnitexture_example(project: str, prop_id: str, side: str) -> dict[str, Any]:
+        """The picture the artist gave of `side` goes: the prop's own of that side is gone by again, when it has
+        one -> {"prop", "examples"}. 409 while an Omni-Texture job of the prop waits or runs, or for the front and the
+        back a 3D job."""
+        hub.check_steps_stay(project, prop_id)
+        hub.check_shape_pictures_stay(project, prop_id, side)
+        return omnitexture_examples(project, prop_id, hub.store.take_omnitexture_example(project, prop_id, side))
 
     @app.post("/api/projects/{project}/props/{prop_id}/omnitexture/own")
     async def own_omnitexture(project: str, prop_id: str) -> dict[str, Any]:
@@ -1331,13 +1526,16 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     @app.post("/api/projects/{project}/props/{prop_id}/mesh/import")
     async def import_model(project: str, prop_id: str, request: Request) -> dict[str, Any]:
         """multipart "files" (repeated): the model and its textures (names may carry sub-folders), or .zip files.
-        The mesh becomes mesh/imported_NNN.glb; the uploaded files stay in mesh/import_NNN/."""
+        The mesh becomes mesh/imported_NNN.glb; the uploaded files stay in mesh/import_NNN/. 409 while a job of the
+        prop waits or runs (check_model_stays: the import before goes with its files, which such a job may read)."""
         await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the upload is read
+        hub.check_model_stays(project, prop_id)
         _check_model_upload_size(request)
         async with request.form(max_files=MAX_IMPORT_FILES, max_fields=16) as form:
             uploads = _model_uploads(form)
             async with hub.import_lock:
                 with hub.importing_into(project):
+                    hub.check_model_stays(project, prop_id)
                     prop, _model = await import_uploads(project, prop_id, uploads)
         return prop
 
@@ -1366,10 +1564,11 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     @app.post("/api/projects/{project}/props/{prop_id}/mesh/reimport")
     async def reimport_model(project: str, prop_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         """{"overrides": {texture key: {"role"?, "flip_green"?, "invert"?}}}: convert the imported model
-        again with the artist's corrections (the full set: it replaces the previous one)."""
+        again with the artist's corrections (the full set: it replaces the previous one). 409 as .../mesh/import."""
         overrides = _import_overrides(body.get("overrides"))
         async with hub.import_lock:
             with hub.importing_into(project):
+                hub.check_model_stays(project, prop_id)
                 return await reconvert_model(project, prop_id, overrides)
 
     async def reconvert_model(project: str, prop_id: str, overrides: dict[str, Any]) -> dict[str, Any]:

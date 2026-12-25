@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
+import hashlib
 import json
 import os
 import shutil
@@ -27,7 +28,7 @@ from starlette.websockets import WebSocketDisconnect
 from spellcast import config, forge_config, gpu, locks, paths
 from spellcast.adapters import forge, imesh, lato2, pixal3d, triflow
 from spellcast.adapters.base import StageContext, StageError
-from spellcast.install import components, models, preflight, progress, state, venvs
+from spellcast.install import components, venv_locks, models, preflight, progress, state, venvs
 from spellcast.install import main as install_main
 from spellcast.install.main import Pending
 from spellcast.install.runner import Ctx, InstallError, Output
@@ -92,7 +93,9 @@ def test_recipe_changes_only_its_own_fingerprint(monkeypatch: pytest.MonkeyPatch
     # An empty recipe adds nothing: the fingerprints of existing installs did not change with the key.
     assert before[paths.IMESH] == state.fingerprint({
         "component": imesh_c.id, "installer": components.INSTALLER_VERSION,
-        "python": f"{sys.version_info[0]}.{sys.version_info[1]}", "pip": venvs.PIP_VERSION, **imesh_c.inputs()})
+        "python": f"{sys.version_info[0]}.{sys.version_info[1]}", "pip": venvs.PIP_VERSION,
+        "lock": state.file_sha256(venv_locks.lock_file(paths.IMESH)),
+        "build lock": state.file_sha256(venv_locks.BUILD_LOCK), **imesh_c.inputs()})
     monkeypatch.setattr(imesh_c, "recipe", "2")
     after = {c.id: c.fingerprint() for c in components.COMPONENTS}
     assert [k for k in before if before[k] != after[k]] == [paths.IMESH]
@@ -157,44 +160,32 @@ class _RecordingCtx(Ctx):
             raise InstallError(fail)
 
 
-def test_pixal3d_constraints_keep_pixal3d_pins_and_fall_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(paths, "INSTALL_TMP", tmp_path)
-    monkeypatch.setattr(paths, "VENVS", tmp_path / "venvs")
-    ctx = _RecordingCtx()
-    components.Pixal3D()._pip_tested_versions(ctx, ("scipy", "Pandas==9.9.9", "nest_asyncio"))
-    written = (tmp_path / "constraints-pixal3d.txt").read_text(encoding="utf-8").splitlines()
-    assert "scipy==1.17.1" in written and "nest-asyncio==1.6.0" in written
-    assert not [line for line in written if line.lower().startswith("pandas")]   # install.py's own pin wins
-    assert ctx.commands[-1][-2:] == ["-c", str(tmp_path / "constraints-pixal3d.txt")]
-    ctx = _RecordingCtx()
-    ctx.fail_first = True     # the tested versions no longer fit: installed with Pixal3D's pins alone
-    assert components.Pixal3D()._pip_tested_versions(ctx, ("scipy",)) is None
-    assert "-c" in ctx.commands[0] and "-c" not in ctx.commands[1]
-
-
-def test_pixal3ds_own_pip_calls_take_the_tested_versions(layout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """install.py's own pip calls (its unpinned dependencies: utils3d pulled moderngl 5.13.0 / glcontext 3.1.0 where
-    the tested venv has 5.12.0 / 3.0.0) take the constraints file - SPELLCAST_PIP_CONSTRAINT, which install.py adds
-    as -c (its pip runs --isolated, deaf to PIP_CONSTRAINT) - where the tested versions served install.py's general
-    packages; not where those fell back to Pixal3D's own pins."""
-    monkeypatch.setattr(paths, "INSTALL_TMP", layout / "tmp")
+def test_pixal3ds_pip_calls_take_its_lock_and_no_fallback(layout: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every pip call into Pixal3D's venv takes its lock, install.py's own too - SPELLCAST_PIP_CONSTRAINT, which
+    install.py adds as -c (its pip runs --isolated, deaf to PIP_CONSTRAINT): its unpinned dependencies (utils3d pulled
+    moderngl 5.13.0 / glcontext 3.1.0 where the tested venv has 5.12.0 / 3.0.0) stay at the tested versions. A pin of
+    install.py's that the lock does not hold stops the install before any package moves."""
     monkeypatch.setattr(components.Pixal3D, "missing_files", lambda self: [])
     for name in ("_make_copies", "_link_user_hf_cache", "_calibrate", "_verify", "_hi3d_packages"):
         monkeypatch.setattr(components.Pixal3D, name, lambda self, *args, **kwargs: None)
     monkeypatch.setattr(components, "share_torch_files", lambda ctx, venv_id: None)
-    monkeypatch.setattr(components, "_pixal3d_pip_pins", lambda: (("scipy", "trimesh==4.10.1"), ()))
-
-    def install_py_env() -> dict[str, str]:
-        ctx = _RecordingCtx()
+    monkeypatch.setattr(components, "_pixal3d_pip_pins", lambda: (("scipy", "trimesh==4.10.1", "gradio==6.14.0"), ()))
+    ctx = _RecordingCtx()
+    components.Pixal3D().install(ctx)
+    lock = str(venv_locks.lock_file("pixal3d"))
+    pips = [cmd for cmd in ctx.commands if cmd[1:4] == ["-m", "pip", "install"]]
+    locked = venv_locks.pip_options("pixal3d")
+    assert locked == ["-c", lock, "--build-constraint", str(venv_locks.BUILD_LOCK), "--no-warn-conflicts"]
+    assert pips and all(cmd[-len(locked):] == locked for cmd in pips)
+    env = next(env for cmd, env in zip(ctx.commands, ctx.envs) if cmd[-2:] == ["install.py", "--no-pillow-simd"])
+    assert env["SPELLCAST_PIP_CONSTRAINT"] == lock
+    assert env["SPELLCAST_PIP_BUILD_CONSTRAINT"] == str(venv_locks.BUILD_LOCK)
+    assert {"moderngl": "5.12.0", "glcontext": "3.0.0"}.items() <= venv_locks.read_lock(Path(lock)).items()
+    monkeypatch.setattr(components, "_pixal3d_pip_pins", lambda: (("scipy", "trimesh==4.11.0"), ()))
+    ctx = _RecordingCtx()
+    with pytest.raises(InstallError, match=r"trimesh==4\.11\.0 \(the lock: 4\.10\.1\)"):
         components.Pixal3D().install(ctx)
-        return next(env for cmd, env in zip(ctx.commands, ctx.envs) if cmd[-2:] == ["install.py", "--no-pillow-simd"])
-
-    written = Path(install_py_env()["SPELLCAST_PIP_CONSTRAINT"]).read_text(encoding="utf-8").splitlines()
-    assert "moderngl==5.12.0" in written and "glcontext==3.0.0" in written
-    assert not [line for line in written if line.startswith("trimesh")]               # install.py's own pin wins
-    # the tested versions did not fit (Pixal3D's pins alone served): install.py goes without them too
-    monkeypatch.setattr(components.Pixal3D, "_pip_tested_versions", lambda self, ctx, general: None)
-    assert "SPELLCAST_PIP_CONSTRAINT" not in install_py_env()
+    assert not [cmd for cmd in ctx.commands if cmd[1:4] == ["-m", "pip", "install"] and "scipy" in cmd]
 
 
 # ---- runner / main ---------------------------------------------------------------------------------
@@ -567,17 +558,18 @@ def test_pixal3d_copies_its_flow_models_after_the_download_and_never_fails_for_t
 
     # where: after the models are downloaded (also by a repair), before the installation is checked
     order: list[str] = []
-    for name in ("_download_models", "_make_copies", "_link_models", "_link_user_hf_cache", "_pip_tested_versions",
+    for name in ("_download_models", "_make_copies", "_link_models", "_link_user_hf_cache", "_fetch_moge",
                  "_verify"):
         monkeypatch.setattr(components.Pixal3D, name,
                             lambda self, *args, _name=name, **kwargs: order.append(_name))
     monkeypatch.setattr(components, "share_torch_files", lambda ctx, venv_id: order.append("share"))
     pixal.install(_RecordingCtx())
-    assert order.index("_download_models") < order.index("_make_copies") < order.index("_verify")
+    assert order.index("_fetch_moge") < order.index("_download_models") < order.index("_make_copies") \
+        < order.index("_verify")
     order.clear()
     monkeypatch.setattr(components.Pixal3D, "missing_files", lambda self: ["NAF"])
     pixal.repair(_RecordingCtx())
-    assert order == ["_link_models", "_link_user_hf_cache", "_download_models", "_make_copies"]
+    assert order == ["_link_models", "_link_user_hf_cache", "_fetch_moge", "_download_models", "_make_copies"]
     order.clear()
     monkeypatch.setattr(components.Pixal3D, "missing_files", lambda self: [])
     pixal.repair(_RecordingCtx())                             # nothing missing: no copies' run either
@@ -623,23 +615,23 @@ def test_models_in_the_artists_hf_cache_are_hard_linked(tmp_path: Path, monkeypa
                                                         symlinks: bool) -> None:
     cache = tmp_path / "hf" / "hub"
     try:
-        source = _hf_cache(cache, components.MOGE_HF_REPO, {"model.pt": b"moge", "README.md": b"#"}, symlinks)
+        source = _hf_cache(cache, models.MOGE_OLD_HF_REPO, {"model.pt": b"moge", "README.md": b"#"}, symlinks)
     except OSError:
         pytest.skip("this Windows user may not create symbolic links (Developer Mode is off)")
     monkeypatch.setattr(models, "user_hf_caches", lambda: [cache])
     hub = tmp_path / "sc3d" / "hub"
     lines: list[str] = []
-    assert models.link_from_hf_cache(hub, components.MOGE_HF_REPO, None, lines.append)
-    snapshot = models.hf_snapshot(hub, components.MOGE_HF_REPO)
+    assert models.link_from_hf_cache(hub, models.MOGE_OLD_HF_REPO, None, lines.append)
+    snapshot = models.hf_snapshot(hub, models.MOGE_OLD_HF_REPO)
     assert snapshot is not None and snapshot.name == "c1"
     assert (snapshot / "model.pt").read_bytes() == b"moge" and (snapshot / "README.md").read_bytes() == b"#"
     real = Path(os.path.realpath(source / "snapshots" / "c1" / "model.pt"))
     assert os.stat(snapshot / "model.pt").st_ino == os.stat(real).st_ino           # a hard link, no copy
-    assert (models.hf_repo_folder(hub, components.MOGE_HF_REPO) / "blobs" / real.name).is_file() == symlinks
+    assert (models.hf_repo_folder(hub, models.MOGE_OLD_HF_REPO) / "blobs" / real.name).is_file() == symlinks
     assert "linked 2 file(s)" in lines[-1]
     assert not models.link_from_hf_cache(tmp_path / "other", "nobody/nothing", None, lines.append)
     monkeypatch.setattr(models, "_same_volume", lambda a, b: False)
-    assert not models.link_from_hf_cache(tmp_path / "third", components.MOGE_HF_REPO, None, lines.append)
+    assert not models.link_from_hf_cache(tmp_path / "third", models.MOGE_OLD_HF_REPO, None, lines.append)
     assert "another drive" in lines[-1] and not (tmp_path / "third" / "models--Ruicheng--moge-2-vitl").exists()
 
 
@@ -669,6 +661,138 @@ def test_pixal3d_repair_only_links_when_nothing_is_missing(layout: Path, monkeyp
     pixal.repair(ctx)
     assert ctx.commands == [] and pixal.repair_work() is None
     assert models.is_junction(paths.PIXAL3D_MODELS_LINK)
+
+
+MOGE_BYTES = b"moge"
+
+
+def _small_moge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MoGe-2's pin, for a four-byte stand-in of its 1.3 GB file."""
+    monkeypatch.setattr(models, "MOGE_PIN", (len(MOGE_BYTES), hashlib.sha256(MOGE_BYTES).hexdigest()))
+
+
+def _older_moge(hub: Path, refs_main: str = "moved") -> Path:
+    """An older install's MoGe-2: the repository it came from, its weights in the snapshot of the commit that held
+    them, and refs/main moved on to the commit without weights (as a later run of huggingface_hub leaves it)."""
+    old = models.hf_repo_folder(hub, models.MOGE_OLD_HF_REPO)
+    for rel, data in ((f"snapshots/{models.MOGE_OLD_HF_REVISION}/model.pt", MOGE_BYTES),
+                      (f"snapshots/{models.MOGE_OLD_HF_REVISION}/README.md", b"#"),
+                      ("snapshots/moved/README.md", b"# moved"), ("refs/main", refs_main.encode())):
+        (old / rel).parent.mkdir(parents=True, exist_ok=True)
+        (old / rel).write_bytes(data)
+    return old / "snapshots" / models.MOGE_OLD_HF_REVISION / "model.pt"
+
+
+def test_moge_is_pinned_to_microsofts_repository() -> None:
+    """MoGe-2's weights left the repository install.py downloaded whole (it holds a README alone now): the installer
+    fetches the one file it needs from Microsoft's, at a commit and a SHA-256 of its own."""
+    assert (models.MOGE_HF_REPO, models.MOGE_HF_REVISION, models.MOGE_FILE) == (
+        "microsoft/moge-2-vitl", "5d29d9b5bfe84bf9bb6426e0222894818865d5a8", "model.pt")
+    assert models.MOGE_PIN == (1_305_030_700, "3eefd4abb2102f38f12b2d1992e5ff15e4923e5431c67dd494afe157e0111cd5")
+    assert models.moge_manifest() == {
+        "models--microsoft--moge-2-vitl/snapshots/5d29d9b5bfe84bf9bb6426e0222894818865d5a8/model.pt": models.MOGE_PIN}
+    assert all(repo != models.MOGE_OLD_HF_REPO for _name, repo, _files in components._hf_repos())
+    fork = paths.PIXAL3D_DIR / "pixal3d" / "utils" / "local_models.py"
+    if not fork.is_file():
+        pytest.skip("no checkout of the Pixal3D fork here")
+    tree = ast.parse(fork.read_text(encoding="utf-8"))
+    pins = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
+            and isinstance(node.targets[0], ast.Name) and node.targets[0].id.startswith("MOGE_")}
+    assert pins == {"MOGE_REPO": models.MOGE_HF_REPO, "MOGE_REVISION": models.MOGE_HF_REVISION,
+                    "MOGE_FILE": models.MOGE_FILE, "MOGE_SIZE": models.MOGE_PIN[0], "MOGE_SHA256": models.MOGE_PIN[1],
+                    "MOGE_OLD_REPO": models.MOGE_OLD_HF_REPO}, "the fork's install.py fetches the same file"
+
+
+def test_moge_counts_as_there_in_an_older_installs_place_and_in_the_pinned_one(tmp_path: Path,
+                                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pixal3D's check for missing models: MoGe-2 where a fresh install puts it, or where an older install has it even
+    after refs/main there moved to the commit without weights; not a README-only repository, nor a cut file."""
+    _small_moge(monkeypatch)
+    pixal = components.Pixal3D()
+    m = tmp_path / "m"
+    assert "MoGe-2" in pixal._missing_in(m)
+    old = models.hf_repo_folder(m / "hub", models.MOGE_OLD_HF_REPO)
+    (old / "snapshots" / "moved").mkdir(parents=True)
+    (old / "snapshots" / "moved" / "README.md").write_bytes(b"#")
+    (old / "refs").mkdir()
+    (old / "refs" / "main").write_text("moved", encoding="utf-8")
+    assert "MoGe-2" in pixal._missing_in(m), "the moved repository's README is no model"
+    older = _older_moge(m / "hub")
+    assert "MoGe-2" not in pixal._missing_in(m) and models.moge_checkpoint(m / "hub") == older
+    _older_moge(m / "hub", refs_main=models.MOGE_OLD_HF_REVISION)
+    assert "MoGe-2" not in pixal._missing_in(m)
+    fresh = tmp_path / "fresh"
+    pinned = models.file_in(fresh / "hub", next(iter(models.moge_manifest())))
+    pinned.parent.mkdir(parents=True)
+    pinned.write_bytes(MOGE_BYTES[:2])                              # an interrupted copy
+    assert "MoGe-2" in pixal._missing_in(fresh)
+    pinned.write_bytes(MOGE_BYTES)
+    assert "MoGe-2" not in pixal._missing_in(fresh) and models.moge_checkpoint(fresh / "hub") == pinned
+
+
+def test_moge_is_downloaded_pinned_once_and_never_for_an_older_install(layout: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fresh install downloads MoGe-2's file from Microsoft's repository at the pinned commit with its SHA-256,
+    before install.py runs, and refs/main names that commit; nothing is downloaded again at the next run, nor ever
+    on an older install that has the file in the repository it came from."""
+    _small_moge(monkeypatch)
+    downloads: list[tuple[str, Path, int, str]] = []
+    ctx = _RecordingCtx()
+
+    def download_file(url: str, dst: Path, size: int, sha256: str, log: Any) -> None:
+        assert ctx.commands == [], "before install.py"
+        downloads.append((url, dst, size, sha256))
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(MOGE_BYTES)
+
+    monkeypatch.setattr(models, "download_file", download_file)
+    monkeypatch.setattr(components.Pixal3D, "_missing_in",
+                        staticmethod(lambda m: [] if models.moge_checkpoint(m / "hub") else ["MoGe-2"]))
+    monkeypatch.setattr(components.Pixal3D, "_link_models", lambda self, ctx_: None)
+    monkeypatch.setattr(components.Pixal3D, "_make_copies", lambda self, ctx_, until: None)
+    monkeypatch.setattr(components, "pixal3d_calibration_work", lambda: None)
+    monkeypatch.setattr(components, "hi3d_submodule", lambda: False)
+    monkeypatch.setattr(components, "direct3d_submodule", lambda: False)
+    pixal = components.Pixal3D()
+    hub = components.PIXAL3D_MODELS / "hub"
+    assert pixal.missing_files() == ["MoGe-2"] and pixal.download_hosts() >= {"huggingface.co"}
+    pixal.repair(ctx)
+    pinned = models.file_in(hub, next(iter(models.moge_manifest())))
+    assert downloads == [("https://huggingface.co/microsoft/moge-2-vitl/resolve/"
+                          "5d29d9b5bfe84bf9bb6426e0222894818865d5a8/model.pt", pinned, *models.MOGE_PIN)]
+    assert "--models-only" in ctx.commands[-1] and pixal.missing_files() == []
+    assert models.hf_snapshot(hub, models.MOGE_HF_REPO) == pinned.parent
+    pixal._fetch_moge(ctx, until=1.0)
+    assert len(downloads) == 1, "there: not downloaded again"
+
+    shutil.rmtree(models.hf_repo_folder(hub, models.MOGE_HF_REPO))
+    older = _older_moge(hub)
+    pixal._fetch_moge(ctx, until=1.0)
+    assert len(downloads) == 1 and not models.hf_repo_folder(hub, models.MOGE_HF_REPO).exists()
+    assert models.moge_checkpoint(hub) == older and pixal.missing_files() == []
+
+
+def test_moge_in_the_artists_own_cache_is_linked_from_either_repository(layout: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy of MoGe-2's file in the artist's own HuggingFace cache, from Microsoft's repository or the one it moved
+    from, is hard-linked into the pinned place once its SHA-256 is the pin's; another file there is not used."""
+    _small_moge(monkeypatch)
+    monkeypatch.setattr(models, "download_file", lambda *a: pytest.fail("linked, not downloaded"))
+    cache = layout / "artist" / "hub"
+    monkeypatch.setattr(models, "user_hf_caches", lambda: [cache])
+    older = _older_moge(cache)
+    hub = components.PIXAL3D_MODELS / "hub"
+    lines: list[str] = []
+    assert models.fetch_moge(hub, lines.append) == "linked"
+    pinned = models.file_in(hub, next(iter(models.moge_manifest())))
+    assert os.stat(pinned).st_ino == os.stat(older).st_ino and "linked them" in lines[-1]
+    assert models.fetch_moge(hub, lines.append) == "there"
+    shutil.rmtree(hub)
+    older.write_bytes(b"evil")                                      # the size, not the file
+    downloads: list[str] = []
+    monkeypatch.setattr(models, "download_file", lambda url, dst, size, sha, log: downloads.append(url))
+    models.fetch_moge(hub, lines.append)
+    assert downloads == [models.hf_url(models.MOGE_HF_REPO, models.MOGE_HF_REVISION, models.MOGE_FILE)]
 
 
 def test_pixal3d_fingerprint_follows_its_install_inputs_not_the_forks_commit(layout: Path,
@@ -1243,7 +1367,7 @@ def test_pixal3d_calibrates_last_and_a_failed_calibration_is_only_a_warning(
     assert components.PIXAL3D_CALIBRATION_FAILED in capsys.readouterr().out
 
     order: list[str] = []
-    for name in ("_download_models", "_make_copies", "_link_models", "_link_user_hf_cache", "_pip_tested_versions",
+    for name in ("_download_models", "_make_copies", "_link_models", "_link_user_hf_cache", "_fetch_moge",
                  "_verify", "_calibrate"):
         monkeypatch.setattr(components.Pixal3D, name,
                             lambda self, *args, _name=name, **kwargs: order.append(_name))

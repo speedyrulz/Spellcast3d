@@ -159,7 +159,7 @@ jobs:
           | **Windows** 10 or 11, 64-bit | \`spellcast3d-$VERSION-windows.zip\` |
           | **Linux**, 64-bit, glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or later) | \`spellcast3d-$VERSION-linux.zip\` |
 
-          You need an NVIDIA graphics card with 8 GB of video memory or more (GTX 10xx or newer), 16 GB of RAM and about 92 GB of free disk space.
+          You need an NVIDIA graphics card with 8 GB of video memory or more (GTX 10xx or newer), 16 GB of RAM and about 103 GB of free disk space.
 
           **Windows:** unzip into a short place with only English letters, for example straight into \`C:\\\` (the zip holds one folder, \`spellcast3d\`, so that gives \`C:\\spellcast3d\`), then double-click \`run-browser\\run-spellcast3d.bat\`.
 

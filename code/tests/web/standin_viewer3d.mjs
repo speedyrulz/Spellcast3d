@@ -5,20 +5,27 @@
 import { StandInRenderer, standInCamera, standInModel } from './standin_card.mjs';
 
 export const TEX = 64;
-export const ORBIT_REACH_WIDE = 1.95;
 const models = new Map();       // url -> standInModel
 
 export const viewer = {
   renderer: new StandInRenderer(),
   camera: standInCamera(),
   controls: Object.assign(new EventTarget(), { update() {} }),
+  holdStill() { this.camera.updateMatrixWorld?.(); },
   current: null,
   view: 'all',
   paintHook: null,
   holdLight: false,
+  // The lights turned by hand (the 3D stage's bar): where they are is, here, how far the pointer took them in all.
+  lightDrag: false,
+  lightTurn: { at: [0, 0, 0, 1], toArray() { return [...this.at]; } },
+  lightTurns: [],               // what setLightTurn was given, in order (null: as made)
+  turnLight(dx, dy) { this.lightTurn.at = [this.lightTurn.at[0] + dx, this.lightTurn.at[1] + dy, 0, 1]; },
+  setLightTurn(turn = null) {
+    this.lightTurns.push(turn);
+    this.lightTurn.at = turn ? [...turn] : [0, 0, 0, 1];
+  },
   setPerspective(amount) { this.camera.perspective = amount; },
-  lightReach: undefined,        // as the last stage asked (setLightReach: none given, the usual)
-  setLightReach(reach) { this.lightReach = reach; },
   groundLights: false,          // as the last stage asked (setGroundLights: Export's lights that hold still)
   setGroundLights(on) { this.groundLights = !!on; },
   shown: [],                    // the URLs shown, in order
@@ -55,6 +62,10 @@ export const viewer = {
   },
   placeBack() {
     this.placed = { move: [0, 0, 0], turn: [0, 0, 0, 1] };
+    return this.placed;
+  },
+  placeAt(placement) {
+    this.placed = placement || { move: [0, 0, 0], turn: [0, 0, 0, 1] };
     return this.placed;
   },
   /** The viewer lets go of the model of `url`, its painting with it (as its cache does): shown again, it is loaded anew. */

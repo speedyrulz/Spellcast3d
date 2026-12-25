@@ -137,14 +137,16 @@ AUTHOR_TEXTS = ("README.md", "README - LICENSE.txt", "HOW TO USE - INSTRUCTIONS.
 # What "README - LICENSE.txt" must name (check_files), case aside. It is short: no licence is quoted there, each tool
 # has a line with its licence's name and a link to its repository, where the licence is. It names every tool a stage
 # runs on (paths.STAGE_TOOLS; a test keeps the two together), what TriFlow brings (its ADPNCL licence, MeshLib's
-# non-commercial trial), Qwen-Image 2.1's runtime and the notices two licences ask to ship with the program: Qwen's
-# (its section 3.c: Hangzhou Tongyi Laboratory's copyright line) and Hi3D's (its section 8.2, and the credit its
-# section 7 asks for). The MIT terms of Spellcast3D's own files that run in TriFlow's process: MIT_TERMS.
+# non-commercial trial), Qwen-Image 2.1's runtime and the notices three licences ask to ship with the program: Qwen's
+# (its section 3.c: Hangzhou Tongyi Laboratory's copyright line), Hi3D's (its section 8.2, and the credit its
+# section 7 asks for) and TriFlow's (its section 3.4 (a): the Contributor's name where a changed TriFlow's origin is
+# told). The MIT terms of Spellcast3D's own files that run in TriFlow's process: MIT_TERMS.
 LICENSE_TOOL_NAMES = {"forge": "Forge Neo", "pixal3d": "Pixal3D", "imesh": "Instant Meshes", "lato2": "LATO.2",
                       "triflow": "TriFlow", "qwen": "Qwen-Image 2.1"}
 LICENSE_MUST_NAME = (*LICENSE_TOOL_NAMES.values(), "ADPNCL", "MeshLib", "stable-diffusion.cpp",
                      "Qwen RESEARCH LICENSE AGREEMENT", "Hangzhou Tongyi Laboratory", "FLUX Kommunity License",
-                     "Hi3D Open License Agreement Version 1.0", "OCEANO HK HOLDING LIMITED", "Powered by Hi3D 1.0")
+                     "Hi3D Open License Agreement Version 1.0", "OCEANO HK HOLDING LIMITED", "Powered by Hi3D 1.0",
+                     "Haoxuan Li", "Direct3D-V3", "MostAadTech", "DINOv3 License", "MoGe-2", "CC BY-NC-SA 4.0")
 MIT_TERMS = "code/spellcast/launchers/LICENSE-MIT.txt"
 # The artist's choices (spellcast/config.py): gitignored, so the build puts the template's text into the release
 # under this name, ready before the first start downloads anything.
@@ -166,8 +168,9 @@ SYSTEM_MUST_HAVE = {"windows": (*layout.SCRIPTS["windows"], "tools/python/python
 # A release's text files: Windows' are checked out with CRLF, Linux' as committed (LF); each keeps that setting in
 # its own .git config, so that git sees no file as edited whatever the user's own Git config says.
 AUTOCRLF = {"windows": "true", "linux": "false"}
-# Hi3D's code (code/hi3d) is a submodule once .gitmodules names it: then a release must have it too (verify_staging).
-HI3D_SUBMODULE = ("code/hi3d", tool_models.HI3D_CODE_LANDMARK)
+# The refiners' code (code/hi3d, code/direct3d) is a submodule once .gitmodules names it: then a release must have it
+# too (verify_staging).
+REFINER_SUBMODULES = {"code/hi3d": tool_models.HI3D_CODE_LANDMARK, "code/direct3d": paths.DIRECT3D_CODE_LANDMARK}
 SUBMODULE_LANDMARKS = {"code/forge": "launch.py", "code/pixal3d": "app.py",
                        "code/instant-meshes": "pyproject.toml", "code/lato2": "scripts/e2e_inference.py",
                        TRIFLOW: "inference.py",
@@ -1480,8 +1483,7 @@ def license_copy_differs(root: Path) -> bool:
 
 def undecided_root_entries(files: Iterable[str]) -> list[str]:
     """The root's entries among these repo-relative files that layout.py neither shows to an artist nor leaves out."""
-    # (a root folder left out is named with its "/": ".github/")
-    decided = {*layout.SHOWN, *(entry.rstrip("/") for entry in RELEASE_LEAVES_OUT if "/" not in entry.rstrip("/"))}
+    decided = {*layout.SHOWN, *layout.root_entries(RELEASE_LEAVES_OUT)}
     return sorted({path.split("/", 1)[0] for path in files} - decided)
 
 
@@ -1645,6 +1647,83 @@ def check_hi3d_downloads(r: Report) -> None:
             r.ok(f"{repo}@{revision[:7]}: {len(files)} file(s) as pinned")
 
 
+def check_moge_downloads(r: Report) -> None:
+    """MoGe-2's pinned file (install/models.py MOGE_PIN, fetched by the installer before Pixal3D's install.py) is still
+    on HuggingFace as pinned, by size and LFS SHA-256: a repository that moved or dropped it fails every fresh install.
+    No network: a warning."""
+    r.section("MoGe-2's pinned download")
+    repo, revision, name = tool_models.MOGE_HF_REPO, tool_models.MOGE_HF_REVISION, tool_models.MOGE_FILE
+    try:
+        tree = {e["path"]: e for e in _get_json(f"https://huggingface.co/api/models/{repo}/tree/{revision}")
+                if isinstance(e, dict) and "path" in e}
+    except urllib.error.HTTPError as e:
+        (r.fail if e.code == 404 else r.warn)(f"could not ask HuggingFace about {repo}@{revision[:7]} ({e})"
+                                              + ("" if e.code == 404 else "; check again online"))
+        return
+    except (urllib.error.URLError, OSError, ValueError, TypeError) as e:
+        r.warn(f"could not ask HuggingFace about {repo}@{revision[:7]} ({e}); check again online")
+        return
+    entry = tree.get(name) or {}
+    size, sha = tool_models.MOGE_PIN
+    lfs = (entry.get("lfs") or {}).get("oid")
+    if entry.get("size") != size or lfs != sha:
+        r.fail(f"{repo}@{revision[:7]}: {name} is not the pinned file (got size {entry.get('size')}, SHA-256 {lfs}): "
+               f"check code/spellcast/install/models.py")
+    else:
+        r.ok(f"{repo}@{revision[:7]}: {name} as pinned ({mb(size)})")
+
+
+_RELEASE_ASSET = re.compile(r"^https://github\.com/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)$")
+
+
+def check_direct3d_downloads(r: Report) -> None:
+    """Every file of Direct3D-V3's downloads (install/models.py DIRECT3D_FILES) is an asset of a GitHub release
+    exactly as pinned: GitHub's API gives each asset's size and SHA-256 (its `digest`; an asset uploaded before GitHub
+    kept one is checked by size). A release or an asset that is not there, or another size or SHA-256, fails: every
+    download of it would. No network: a warning (check again online before releasing)."""
+    r.section("Direct3D-V3's downloads")
+    where = "code/spellcast/install/models.py DIRECT3D_FILES"
+    releases: dict[tuple[str, str], dict[str, tuple[int, str]]] = {}   # (repo, tag) -> {asset: (size, sha256)}
+    for name, (size, sha, url) in tool_models.DIRECT3D_FILES.items():
+        m = _RELEASE_ASSET.match(url)
+        if m is None:
+            r.fail(f"{name}: {url or 'no address'} is no GitHub release asset's address: give its address in {where}")
+            continue
+        releases.setdefault((m[1], m[2]), {})[urllib.parse.unquote(m[3])] = (size, sha)
+    for (repo, tag), pinned in releases.items():
+        release = f"{repo} {tag}"
+        try:
+            assets = {a["name"]: a for a in
+                      _get_json(f"https://api.github.com/repos/{repo}/releases/tags/{tag}").get("assets", [])}
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                r.fail(f"GitHub has no release {release}, where Direct3D-V3's files are downloaded from: publish it, "
+                       f"or correct {where}")
+            else:
+                r.warn(f"could not ask GitHub about {release} ({e}); check again online")
+            continue
+        except (urllib.error.URLError, OSError, ValueError, AttributeError) as e:
+            r.warn(f"could not ask GitHub about {release} ({e}); check again online")
+            continue
+        bad, by_digest = 0, 0
+        for asset_name, (size, sha) in pinned.items():
+            asset = assets.get(asset_name)
+            digest = (asset or {}).get("digest")
+            if asset is None:
+                r.fail(f"{release} has no {asset_name}: upload it there, or correct {where}")
+            elif asset.get("size") != size or digest not in (None, f"sha256:{sha}"):
+                r.fail(f"{asset_name} of {release} is not the pinned file (size {asset.get('size')}, not {size}; "
+                       f"{digest}, not sha256:{sha}): check it and {where}")
+            else:
+                by_digest += digest is not None
+                continue
+            bad += 1
+        if not bad:
+            by_size = f", {len(pinned) - by_digest} by size alone" if by_digest < len(pinned) else ""
+            r.ok(f"{release}: {len(pinned)} file(s) as pinned ({mb(sum(s for s, _sha in pinned.values()))}; "
+                 f"{by_digest} by SHA-256{by_size})")
+
+
 def cmd_check(_args: argparse.Namespace) -> int:
     manifest = load_manifest()
     r = Report()
@@ -1658,6 +1737,8 @@ def cmd_check(_args: argparse.Namespace) -> int:
     check_qwen_downloads(r)
     check_linux_wheels(r)
     check_hi3d_downloads(r)
+    check_moge_downloads(r)
+    check_direct3d_downloads(r)
     check_files(r)
     print(f"\n{r.errors} error(s), {r.warnings} warning(s).")
     if r.errors:
@@ -1740,17 +1821,18 @@ def stage_committed(staging: Path, allow_unpushed: bool, system: str = "windows"
     print(f"Cloning the committed state of '{branch}' (depth 1) into {staging}")
     run_live([git_exe(), "clone", "--depth", "1", "--config", autocrlf, "--branch", branch,
               ROOT.as_uri(), staging], what="git clone")
-    print("Fetching the pinned submodule commits from their GitHub repos (depth 1)")
+    print("Fetching the pinned submodule commits from their GitHub repos (depth 1, each from its pinned line)")
     others = [path for path in pinned if path != TRIFLOW]
     if others:      # (no paths after "--" would mean all of them)
-        run_live([git_exe(), "-c", autocrlf, "-C", staging, "submodule", "update", "--init", "--depth",
-                  "1", "--", *others], what="git submodule update")
+        nested.update_submodules(git_exe(), staging, others,
+                                 lambda argv, cwd: run_live(argv, what="git submodule update"), print, (autocrlf,))
     for path in others:
         run([git_exe(), "-C", staging / path, "config", "core.autocrlf", AUTOCRLF[system]])
     if TRIFLOW in pinned:
         print("Fetching TriFlow and its nested submodules level by level (core.autocrlf=false, depth 1)")
-        run_live([git_exe(), "-c", "core.autocrlf=false", "-C", staging, "submodule", "update", "--init", "--depth",
-                  "1", "--", TRIFLOW], what="git submodule update (TriFlow)")
+        nested.update_submodules(git_exe(), staging, [TRIFLOW],
+                                 lambda argv, cwd: run_live(argv, what="git submodule update (TriFlow)"), print,
+                                 ("core.autocrlf=false",))
         nested.init_triflow(git_exe(), lambda argv, cwd: run_live(argv, what="git (TriFlow's nested submodules)"),
                             staging / TRIFLOW)
     run([git_exe(), "-C", staging, "remote", "set-url", "origin", origin])
@@ -1889,7 +1971,8 @@ def rel_to(path: Path, base: Path) -> str:
 
 def verify_staging(staging: Path, strict: bool, system: str = "windows") -> None:
     missing = [f for f in (*RELEASE_MUST_HAVE, *SYSTEM_MUST_HAVE[system]) if not (staging / f).is_file()]
-    landmarks = {**SUBMODULE_LANDMARKS, **dict([HI3D_SUBMODULE] if HI3D_SUBMODULE[0] in dict(submodules()) else [])}
+    declared = dict(submodules())
+    landmarks = {**SUBMODULE_LANDMARKS, **{sub: mark for sub, mark in REFINER_SUBMODULES.items() if sub in declared}}
     missing += [f"{sub}/{landmark}" for sub, landmark in landmarks.items()
                 if not (staging / sub / landmark).is_file()]
     sidecar = staging / WHEEL_SIDECAR.relative_to(ROOT)
@@ -1943,8 +2026,8 @@ def verify_staging(staging: Path, strict: bool, system: str = "windows") -> None
 
 
 def print_sizes(staging: Path) -> None:
-    parts = ["tools/python", "tools/git", "code/forge", "code/pixal3d", "code/hi3d", "code/instant-meshes",
-             "code/lato2", "code/triflow", "code/whl"]
+    parts = ["tools/python", "tools/git", "code/forge", "code/pixal3d", "code/hi3d", "code/direct3d",
+             "code/instant-meshes", "code/lato2", "code/triflow", "code/whl"]
     total, files = tree_size(staging)
     print(f"\nStaging folder {staging}: {files:,} files, {mb(total)}")
     counted = 0

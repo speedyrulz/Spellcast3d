@@ -33,16 +33,18 @@ export const toolOf = (stage, box) => (stage === 'retopo' ? retopoMethod(box) : 
 
 /**
  * What the page asks of the hub as the artist arrives at a stage, or picks something else there (POST .../warm).
- * `wish`: the stage's, {tool, model?, stage?, displace?} or null; `tools`: the hub's status of each. -> {tool, wish}
- * to send, or null: a tool that cannot run here is not asked, and one that runs already only when the wish names a
- * model or a stage (it may hold another model, or the image generator another stage's arithmetic: the hub then
- * starts it anew for the wish).
+ * `wish`: the stage's, {tool, model?, stage?, displace?} or null; `tools`: the hub's status of each; `onward`: the
+ * artist pressed the call to action into the stage, so its tool takes the card from a tool idling on it (displace;
+ * any other arrival only where the stage's wish says so). -> {tool, wish} to send, or null: a tool that cannot run
+ * here is not asked, and one that runs already only when the wish names a model or a stage (it may hold another
+ * model, or the image generator another stage's arithmetic: the hub then starts it anew for the wish).
  */
-export function warmAsk(tools, wish) {
+export function warmAsk(tools, wish, onward = false) {
   const { tool, ...rest } = wish || {};
   const st = tool ? tools?.[tool] : null;
   if (!st?.installed || !st.supported) return null;
-  return st.state === 'stopped' || rest.model || rest.stage ? { tool, wish: rest } : null;
+  if (st.state !== 'stopped' && !rest.model && !rest.stage) return null;
+  return { tool, wish: onward ? { ...rest, displace: true } : rest };
 }
 
 /**
@@ -54,8 +56,181 @@ export const GEOMETRIES = ['hi3d', 'pixal3d'];
 /** A prop that names none (saved before there was a choice) keeps Pixal3D's: projects.mesh_geometry. */
 export const meshGeometry = (box) => (GEOMETRIES.includes(box?.mesh?.settings?.geometry) ? box.mesh.settings.geometry
   : 'pixal3d');
-/** The geometry that made the prop's 3D model (mesh.geometry), or null: imported, none yet, or made before the choice. */
-export const madeWith = (box) => (box?.mesh?.glb && GEOMETRIES.includes(box.mesh.geometry) ? box.mesh.geometry : null);
+
+/**
+ * The passes a refinement may run over a model, each named by the grid it ends at (projects.REFINE_PASSES). The
+ * stage offers the one-pass ones (refineChoices); a pick of two is one saved before that, and counts as none.
+ */
+export const REFINE_PASSES = [[1024], [1536], [1024, 1536], [1536, 1536]];
+/** The grid the prop's 3D model was made at, 1024 or 1536 (projects.mesh_grid). */
+export function meshGrid(box) {
+  const made = box?.mesh?.stats?.resolution || box?.mesh?.settings?.resolution;
+  return Number.isInteger(made) && made <= 1024 ? 1024 : 1536;
+}
+/**
+ * A refinement can make the prop's 3D model's texture (where its job asks for it: "Textures now"). A model made here:
+ * always - the texture is painted by the prop's pictures, whether the model refined has one or not. The artist's own
+ * model: where it has a texture to be drawn by - as imported, a base colour map among its maps; one of its
+ * refinements, the texture that refinement gave it (projects.refine_textured).
+ */
+export function refineTextured(box) {
+  const mesh = box?.mesh || {};
+  const imported = mesh.imported;
+  if (!imported || typeof imported !== 'object' || Array.isArray(imported)) return true;
+  if (!refinedCurrent(box)) {
+    return (imported.materials || []).some((material) => (material?.maps || []).some((found) => found?.role === 'basecolor'));
+  }
+  return mesh.textured !== false;
+}
+/**
+ * The passes the artist may pick for a refinement of the prop's model: one, at 1024 or at 1536 - a model made at 1536 is
+ * never taken back to 1024 (the artist's own model may take either). Refined again, a model goes through its pass once
+ * more (projects.refine_choices).
+ */
+export const refineChoices = (box) => (box?.mesh?.imported || meshGrid(box) === 1024 ? [[1024], [1536]] : [[1536]]);
+/**
+ * The passes a refinement of the prop's model runs: the artist's pick (mesh.settings.refine_passes) where the model
+ * may take it (refineChoices), else one pass - at the grid the model was made at, at 1536 for the artist's own model
+ * (projects.refine_passes).
+ */
+export function refinePasses(box) {
+  const picked = box?.mesh?.settings?.refine_passes;
+  const known = Array.isArray(picked) && refineChoices(box).find((passes) => passes.join() === picked.join());
+  return known || (box?.mesh?.imported ? [1536] : [meshGrid(box)]);
+}
+/** The sides whose pictures a refinement reads a shape by, in turn (projects.REFINE_SIDES). */
+export const REFINE_SIDES = ['front', 'back'];
+/**
+ * The side each pass of the model's refinements read its shape by (mesh.refined.sides, one a pass; a pass noted before
+ * the sides were went by the front) (projects.refined_sides).
+ */
+export function refinedSides(box) {
+  const refined = box?.mesh?.refined;
+  const passes = Array.isArray(refined?.passes) ? refined.passes : [];
+  const sides = Array.isArray(refined?.sides) ? refined.sides.filter((side) => REFINE_SIDES.includes(side)) : [];
+  return [...Array(Math.max(0, passes.length - sides.length)).fill('front'), ...sides];
+}
+const REFINED_KEPT = /^mesh\/refined-\d+\.glb$/;
+/** The parked file an entry of mesh.refined.kept names, or null (projects._kept). */
+function keptFile(entry) {
+  const file = typeof entry === 'string' ? entry
+    : entry && typeof entry === 'object' && !Array.isArray(entry) ? entry.glb : null;
+  return typeof file === 'string' && REFINED_KEPT.test(file) ? file : null;
+}
+/**
+ * The models kept of the prop's refinements (projects.refinements): {files: the parked file of each pass's model,
+ * oldest first - null for the prop's own model and for one not kept -, current: which model is the prop's own (0: the
+ * original, n: the n-th pass's)}. {files: [], current: 0} for a model never refined.
+ */
+function refinements(box) {
+  const mesh = box?.mesh || {};
+  const refined = mesh.refined;
+  if (!refined || typeof refined !== 'object' || Array.isArray(refined) || !Object.keys(refined).length || !mesh.glb) {
+    return { files: [], current: 0 };
+  }
+  const passes = Array.isArray(refined.passes) ? refined.passes : [];
+  const kept = Array.isArray(refined.kept) ? refined.kept : Array(Math.max(0, passes.length - 1)).fill(null);
+  const files = kept.map(keptFile);
+  if (!Number.isInteger(refined.current)) return { files: [...files, null], current: files.length + 1 };
+  const current = Math.min(Math.max(refined.current, 0), files.length);
+  if (current) files[current - 1] = null;
+  return { files, current };
+}
+/** Which of its kept models is the prop's own - the one the next stages work with: 0 the original, n the n-th pass's. */
+export const refinedCurrent = (box) => refinements(box).current;
+/**
+ * The file of the model each pass of the prop's refinements made, oldest first: mesh.glb for the prop's own, its parked
+ * file for one kept, null for one not kept. [] for a model never refined (projects.refined_models).
+ */
+export function refinedModels(box) {
+  const { files, current } = refinements(box);
+  return files.map((file, index) => (index + 1 === current ? box.mesh.glb : file));
+}
+/**
+ * The side whose picture Hi3D reads the next refinement of the prop's model by: a model that was refined by its front
+ * is refined by its back the next time, where the prop has a picture of it (`back`), then by its front again; the
+ * original, by its front. It goes by the prop's own model, the one that is refined (projects.refine_side).
+ */
+export function refineSide(box, back) {
+  const current = refinedCurrent(box);
+  return back && current && refinedSides(box)[current - 1] === 'front' ? 'back' : 'front';
+}
+/**
+ * Who refines a model (the project's refine.refiner; Direct3D-V3 until the project picks another), and Direct3D-V3's
+ * ways (projects.REFINERS, DEFAULT_REFINER, DIRECT3D_WAYS).
+ */
+export const REFINERS = ['hi3d', 'direct3d'];
+export const DEFAULT_REFINER = 'direct3d';
+export const DIRECT3D_WAYS = ['faithful', 'bold'];
+/**
+ * How finely a refined model's refined part is reduced, as a whole model's triangles (the project's refine.faces), its
+ * own figure beside the 3D stage's High-poly detail (projects.REFINE_FACES_MIN, REFINE_FACES_MAX, DEFAULT_REFINE_FACES).
+ */
+export const REFINE_FACES_MIN = 50_000;
+export const REFINE_FACES_MAX = 4_000_000;
+export const DEFAULT_REFINE_FACES = 1_000_000;
+/** The 3D stage's High-poly detail of a prop that has none saved (projects.DEFAULT_DETAIL). */
+export const DEFAULT_DETAIL = 500_000;
+/**
+ * The stages Direct3D-V3 runs for a refinement at the tile's grid (1024 or 1536) in `way`: Faithful that grid's stage
+ * alone (1024 where 1536 does not fit the card), Bold the stages from 512 up to that grid (projects.direct3d_stages).
+ */
+export const direct3dStages = (way, grid) => (way === 'bold' ? [512, ...[1024, 1536].filter((s) => s <= grid)] : [grid]);
+/**
+ * The refiner of each pass of the model's refinements (mesh.refined.refiners, one a pass; a pass noted before there
+ * was a choice was Hi3D's) (projects.refined_by).
+ */
+export function refinedBy(box) {
+  const refined = box?.mesh?.refined;
+  const passes = Array.isArray(refined?.passes) ? refined.passes : [];
+  const by = Array.isArray(refined?.refiners) ? refined.refiners.filter((r) => REFINERS.includes(r)) : [];
+  return [...Array(Math.max(0, passes.length - by.length)).fill('hi3d'), ...by];
+}
+/**
+ * What a refinement does with the side its picture does not show (the project's refine.unseen; projects.REFINE_UNSEEN):
+ * keeps it as the model has it, or redraws it.
+ */
+export const REFINE_UNSEEN = ['keep', 'redraw'];
+/**
+ * Whether each pass of the model's refinements kept or redrew what its picture did not show (mesh.refined.unseen, one
+ * a pass; a pass noted before there was a choice redrew it) (projects.refined_unseen).
+ */
+export function refinedUnseen(box) {
+  const refined = box?.mesh?.refined;
+  const passes = Array.isArray(refined?.passes) ? refined.passes : [];
+  const done = Array.isArray(refined?.unseen) ? refined.unseen.filter((u) => REFINE_UNSEEN.includes(u)) : [];
+  return [...Array(Math.max(0, passes.length - done.length)).fill('redraw'), ...done];
+}
+
+// ---- the samplers' steps: the project's, for each model of the 3D stage and of 3D-Refine ---------------------------
+
+/**
+ * Each model's own count of steps, the least and the most the project may set (projects.SAMPLER_STEPS), and what
+ * the setting's hint tells the artist of them (as measured on the shape each model makes).
+ */
+export const STEPS = {
+  pixal3d: {
+    default: 12, min: 6, max: 32,
+    hint: 'More steps take proportionally longer and change small details, but come out no finer; fewer are quicker '
+      + 'and a little softer.',
+  },
+  hi3d: {
+    default: 25, min: 12, max: 50,
+    hint: 'More steps take proportionally longer for slightly crisper detail; half as many look nearly the same, '
+      + 'in half the time.',
+  },
+  direct3d: {
+    default: 15, min: 8, max: 40,
+    hint: 'More steps take proportionally longer and imagine a cleaner, crisper surface.',
+  },
+};
+/** What the setting is called wherever it shows: its field, the field's name for screen readers, a model's facts. */
+export const STEPS_TITLE = 'Think Steps';
+/**
+ * The steps `model` samples with in the project's `stage` ('mesh' or 'refine'): the project's count (project.steps;
+ * projects.steps_settings), else the model's own.
+ */
+export const stepsOf = (project, stage, model) => project?.steps?.[stage]?.[model] ?? STEPS[model].default;
 
 // ---- views: the sides of the object a prop's pictures show ------------------------------------------
 
@@ -162,7 +337,8 @@ export const tileable = (box) => box?.images?.settings?.tileable === true && box
 /**
  * The prop's 3D model was made from its front view alone although its views are several: Pixal3D's
  * multi-view models were not downloaded then (adapters/pixal3d.py makes it so, and says it in
- * mesh.stats.warning).
+ * mesh.stats.warning). Its other views stay the prop's pictures of their sides: the slots Omni-Texture and
+ * 3D-Refine share show them (the hub's adapters/omnitexture.py made_from).
  */
 export const frontOnly = (box) => !!box.mesh?.glb && !box.mesh.imported && box.mesh.stats?.mode === 'single'
   && effectiveViews(box.images).length >= 2 && box.mesh.source === meshSource(box.images);
@@ -312,7 +488,7 @@ export function retopoSwitched(retopo, method) {
 
 // ---- Omni-Texture: the 3D model's colour texture painted anew, for the props the artist chooses ---------------
 
-/** The artist chose the prop for Omni-Texture (omnitexture.settings.chosen: the box beside its tile in that stage). */
+/** The artist chose the prop for Omni-Texture (omnitexture.settings.chosen: "Include" on its tile in that stage). */
 export const omniChosen = (box) => box?.omnitexture?.settings?.chosen === true;
 
 /**
@@ -339,17 +515,46 @@ export const omnitextureUsed = (box) => omnitextureFresh(box) && (omniOwn(box)
   ? box.omnitexture.painted === true || (box.omnitexture.repaints || []).length > 0 : omniChosen(box));
 
 /**
+ * Which of the prop's results Export saves - its most finished, as the hub's exports.Exporter.save_all picks it: the
+ * bake, else the clean mesh, else its Omni-Texture while used, else its 3D model (one of the last two when its
+ * retopology is skipped). -> 'projection' | 'retopo' | 'omnitexture' | 'mesh', or null: nothing to save yet.
+ */
+export function finishedStage(box) {
+  const skipped = retopoSkipped(box);
+  if (box?.projection?.glb && !skipped) return 'projection';
+  if (box?.retopo?.obj && !skipped) return 'retopo';
+  if (omnitextureUsed(box)) return 'omnitexture';
+  return box?.mesh?.glb ? 'mesh' : null;
+}
+
+/**
  * The detailed model a prop's bake reads: its Omni-Texture while used, else its 3D model (Retopo always reads the 3D
  * model). The same as the hub's projects.high_poly.
  */
 export const highPoly = (box) => (omnitextureUsed(box) ? box.omnitexture.glb : box?.mesh?.glb ?? null);
 
 /**
- * The props "Omni-Texture the chosen" sends: the chosen ones with a 3D model (or one on its way) and no fresh
- * Omni-Texture, none queued for one; again: every such chosen prop, the done ones too (painted anew).
+ * The Front picture the artist gave the prop, in the slot Omni-Texture and 3D-Refine share (projects.front_given), or
+ * undefined.
+ */
+export const frontGiven = (box) => {
+  const front = box?.omnitexture?.settings?.examples?.front;
+  return typeof front === 'string' ? front : undefined;
+};
+
+/**
+ * The prop has a Front picture for Omni-Texture to go by: its own (the one it was made from), or one the artist gave in
+ * the Front slot - an imported model has only that (adapters/omnitexture.py examples_shown).
+ */
+export const omniFront = (box) => !!box?.images?.chosen || !!frontGiven(box);
+
+/**
+ * The props "Omni-Texture the chosen" sends: the chosen ones with a Front picture, a 3D model (or one on its way) and
+ * no fresh Omni-Texture, none queued for one; again: every such chosen prop, the done ones too (painted anew).
  */
 export const omniBatch = (boxes, deps, { again = false } = {}) => boxes.filter((b) => omniChosen(b) && !tileable(b)
-  && !deps.pending('omnitexture', b) && (!!b.mesh?.glb || deps.pending('mesh', b)) && (again || !omniTextured(b)));
+  && omniFront(b) && !deps.pending('omnitexture', b) && (!!b.mesh?.glb || deps.pending('mesh', b))
+  && (again || !omniTextured(b)));
 
 /**
  * What a prop's tile says in the Omni-Texture stage (besides a job's own state): {state, message}. Not chosen is
@@ -362,6 +567,7 @@ export function omniStatus(box, { canRun = true, meshComing = false } = {}) {
       : 'Not chosen: keeps its 3D model’s own texture' };
   }
   if (omniTextured(box)) return { state: 'done', message: 'Has its Omni-Texture' };
+  if (!omniFront(box)) return { state: 'idle', message: 'Chosen, but it needs a Front picture: add one on the right' };
   if (box.omnitexture?.glb && !omniOwn(box)) return { state: 'stale', message: '3D model changed: Omni-Texture again' };
   if (!box.mesh?.glb) {
     return meshComing ? { state: 'waiting', message: 'Chosen · waiting for its 3D model' }
@@ -583,7 +789,7 @@ export function rowPlan(stage, boxes, deps) {
 }
 
 /**
- * The job of the 3D stage's own buttons ("Generate 3D", "Without textures"): every prop that has a picture and lacks
+ * The job of the 3D stage's own button ("Generate 3D", with or without textures): every prop that has a picture and lacks
  * an up-to-date 3D model, as rowPlan('mesh'); `again`: every prop made from a picture, whatever model it has -
  * never the artist's own model. [[stage, [prop id, ...], tool]], or [].
  */

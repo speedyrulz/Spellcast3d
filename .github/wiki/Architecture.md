@@ -23,7 +23,7 @@ How Spellcast3D fits together, for contributors. For setup and build commands, s
  Qwen-Image 2.1   Forge Neo        Pixal3D     Instant Meshes     LATO.2         TriFlow
  :7776 (qwen)     :7771 (forge)    :7772       :7773 (imesh)      :7774          :7775
  stable-diffusion  A1111 API        + Hi3D      retopo, UV unwrap,  GPU retopo     GPU retopo
- .cpp in-process                                bake, conversions
+ .cpp in-process                    + Direct3D  bake, conversions
 ```
 
 - **The hub** is a small FastAPI app in its own Python environment. It serves the page, holds the project store
@@ -37,7 +37,17 @@ How Spellcast3D fits together, for contributors. For setup and build commands, s
 
 ## Stages and tools
 
-`code/spellcast/paths.py` is the single source of truth for paths, tool ids and stages:
+The page shows eight stages, in this order: Images, 3D, 3D-Refine, Omni-Texture, Retopo, Projection, All Pivots,
+Export (`PAGE_STAGES` in `paths.py`, `STAGES` in `store.js`). Not all of them are stages of the hub:
+
+- **3D-Refine** is a page of its own. Its jobs are `mesh` jobs with the parameter `refine` (Pixal3D's process runs
+  Hi3D or Direct3D-V3).
+- **All Pivots** and **Export** queue no job and run no tool. All Pivots sets each prop's `placement`, and Export
+  saves the props one after another.
+- You can **skip** 3D-Refine, Omni-Texture, Retopo, Projection and All Pivots (the header's *Skip*, setting
+  `skip_stages`). The buttons that lead from stage to stage pass over them.
+
+`code/spellcast/paths.py` is the single source of truth for paths, tool ids and stages. The hub's stages:
 
 | Stage | Tools (default first) |
 |---|---|
@@ -46,7 +56,7 @@ How Spellcast3D fits together, for contributors. For setup and build commands, s
 | `omnitexture` | `qwen` |
 | `retopo` | `triflow`, `lato2`, `imesh` (each prop picks) |
 | `projection` | `imesh` (the baker runs in Instant Meshes' environment) |
-| `rig` | none yet; shown as "Export All" |
+| `rig` | none (a placeholder for rigging, with no page) |
 
 ## The adapter contract
 
@@ -57,6 +67,7 @@ How Spellcast3D fits together, for contributors. For setup and build commands, s
 |---|---|
 | `tool_id`, `display_name`, `stage`, `extra_stages` | identity and the stages it runs |
 | `uses_gpu`, `gpu_at_start` | GPU exclusivity: does it hold the card from its start, or only once a job begins (Pixal3D)? |
+| `aim(wish)`, `serves(wish, settings)` | for an early start: load the model the page asks for, and say whether a running process already fits |
 | `launch_spec(port, settings)` | the command line, environment and working folder of the tool's process |
 | `install_status()`, `supported()` | is it installed, and can it run on this PC? |
 | `check_settings(stage, settings)` | validate a prop's settings before a job |
@@ -74,18 +85,21 @@ and helpers such as `unwrap` (Instant Meshes unwraps LATO.2's and TriFlow's mesh
 - Most tools make the props one after another. Per prop, the worker builds a `StageContext`, calls
   `adapter.run_stage`, and merges the returned patch into the project through the `ProjectStore`.
 - A **batch stage** (Pixal3D) gets all the props at once. The tool takes them step by step through its models
-  (cut-out → coarse shape → detail → texture → mesh), so each model is read from disk once per job.
+  (cut-out → coarse shape → detail → texture → mesh), so each model is read from disk once per job. A 3D-Refine job
+  is a batch too.
 - Each job reports **per-prop state**: waiting, working, resting (between two batch steps), done, failed or
   cancelled, with a fraction and a message. The page reads only that.
 - A job whose tool is **still installing** waits. Later jobs for other tools run meanwhile, unless they share a prop
   (a prop's jobs always run in order: its retopo needs its mesh first). LATO.2 and TriFlow jobs also wait for
   Instant Meshes, which unwraps their UVs.
-- **Crash recovery:** if a tool dies mid-job (or raises `ToolNeedsRestart` after a broken GPU context), it's restarted
-  once per job and the job goes on with the next prop. In a batch, the prop that was on the card fails, and the others
-  are sent again into the same scratch folder.
+- **Crash recovery:** if a tool stops mid-job, it's restarted and the job goes on. After a fault (it crashed, stopped
+  answering, or its GPU context broke), the prop it was working on is tried once more. A prop that faults the tool
+  twice fails. After anything else, such as a timeout, that prop fails and the job goes on. A tool that stopped three
+  times without making anything in between isn't started again in that job. A batch sends the remaining props again,
+  into the same scratch folder.
 - **Deleted props** end *cancelled*, and what the tool still wrote is set aside so Ctrl+Z can restore the prop.
-- **Early start:** 20 s after a stage's job ends, with nothing queued, the next stage's tool starts so it's loaded by
-  the time you arrive (images → Pixal3D, mesh → Qwen-Image for Omni-Texture, retopo → Instant Meshes).
+- **Early start:** a job that ends starts and stops no other tool. When you arrive at a stage, the page asks the hub
+  to start that stage's tool (`POST /api/tools/{tool}/warm`), so it's loaded by the time you need it.
 
 ## Processes and the graphics card (`procman.py`)
 
@@ -93,6 +107,10 @@ and helpers such as `unwrap` (Instant Meshes unwraps LATO.2's and TriFlow's mesh
   (Qwen-Image, Forge, LATO.2, TriFlow) stops every other tool holding the card. Pixal3D only imports at start, so it
   can start early beside another tool and takes the card (`claim_gpu`) just before its job runs.
 - Instant Meshes is CPU-only and runs beside any of them.
+- **A watch on the tools** (`toolwatch.py`): a tool whose Python process is dying, or (on Windows only) that shows no
+  sign of life for 90 s while it owes the hub an answer, counts as faulted, and its processes are killed. For Forge,
+  LATO.2 and TriFlow a silence is only noted in the log. On Linux there's no silence watch: the tools' own timeouts
+  apply.
 - A job can **lend the card** to a program that isn't a tool, such as Omni-Texture's detail pass. Every GPU tool is
   stopped for it.
 - **No orphans.** On Windows, every tool is put in one Job Object with `KILL_ON_JOB_CLOSE`, so killing the hub (even
@@ -115,9 +133,13 @@ run-browser/run-spellcast3d.bat
   Python before any environment exists.
 - Components install in order `hub, imesh, qwen, forge, pixal3d, lato2, triflow`, each into `code/venvs/<id>`. A
   failing component doesn't stop the others.
-- Each component has a **fingerprint**: a SHA-256 over its requirement files, wheel bytes, submodule commit, pins and
-  installer recipe. It's stored in `code/venvs/install-state.json`, and a component is reinstalled only when it
-  changes.
+- Each environment has a **package lock** (`install/constraints-<venv>.txt`) that names the exact version of every
+  package. The installer checks the environment against it after installing.
+- A tool's submodule that isn't cloned yet is cloned from its pinned line only, not from its repository's default
+  branch (`install/submodules.py`). Pixal3D's install also checks out `code/hi3d` and `code/direct3d`.
+- Each component has a **fingerprint**: a SHA-256 over its requirement files, package lock, wheel bytes, submodule
+  commit, pins and installer recipe. It's stored in `code/venvs/install-state.json`, and a component is reinstalled only
+  when it changes.
 - **Preflight** checks Python, GPU and driver, disk space, the install path, system runtime libraries and internet.
   A problem either stops everything or blocks only the components it concerns.
 - Identical files between environments are shared (hard links), for example NVIDIA's CUDA DLLs between PyTorch
@@ -158,7 +180,7 @@ Every change is a read-modify-write of `project.json` under one lock, written at
 | `js/api.js` | the hub API; every error becomes an `ApiError` carrying the hub's user-facing `detail` |
 | `js/actions.js` | everything that talks to the hub: projects, props, autosave, jobs and polling, status poll |
 | `js/shell/` | the shell: header, props column, workbench, stage transitions, settings, install card, status line |
-| `js/stages/` | one view per stage (`images.js`, `mesh.js`, `omnitexture.js`, `retopo.js`, `projection.js`, `rig.js`) and their tools (slicer, marks, masks, paint bars…) |
+| `js/stages/` | one view per stage (`images.js`, `mesh.js`, `refine.js`, `omnitexture.js`, `retopo.js`, `projection.js`, `pivots.js`, `export.js`) and their tools (slicer, marks, masks, paint bars, the Move / Rotate bar…) |
 | `js/stages/rules.js` | the stage rules as **pure functions** (freshness, what a button queues, names), tested in Node |
 | `js/viewer3d.js`, `js/paint3d.js` | the shared three.js viewer and GPU texture painting |
 

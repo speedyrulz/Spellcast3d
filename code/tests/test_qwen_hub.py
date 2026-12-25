@@ -24,7 +24,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import config, gpu, paths
+from spellcast import config, gpu, jobs, paths, procman, toolwatch
 from spellcast.adapters import IMAGE_ADAPTERS, ForgeAdapter, QwenAdapter, build_adapters, qwen
 from spellcast.adapters.base import LaunchSpec, StageContext, StageError, ToolNeedsRestart
 from spellcast.adapters.images_common import reference_files
@@ -34,6 +34,7 @@ from spellcast.projects import (DEFAULT_STAGE_SETTINGS, IMAGES_NUMBERS, MAX_REFE
                                 _is_empty)
 from spellcast.server import config_changed, create_app
 from test_core import FAKE_TOOL, JPG, PNG, WEBP, FakeAdapter, _poll, make_settings
+from test_toolwatch import card_counter_seen
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Spellcast3D is Windows-only")
 
@@ -369,7 +370,8 @@ def test_launch_spec_and_licence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert args == {"--port": "7776", "--projects-root": str(paths.PROJECTS), "--models": str(paths.MODELS_QWEN),
                     "--albedo": str(paths.MODELS_ALBEDO),
                     "--flux3-models": str(paths.MODELS_FLUX3), "--sdcpp": str(sdcpp), "--quality": "Q5_K_M",
-                    "--text-encoder": config.qwen_text_encoder(), "--first-model": "turbo", "--matmul": "mmq"}
+                    "--text-encoder": config.qwen_text_encoder(), "--first-model": "turbo", "--matmul": "mmq",
+                    "--first-stage": "images"}
     assert spec.cwd == sdcpp and spec.env["PATH"].split(os.pathsep)[0] == str(sdcpp)    # its DLLs load
     assert spec.env["VIRTUAL_ENV"] == str(paths.venv_dir(QWEN)) and spec.ready_timeout >= 600
     assert adapter.license == LICENSE and adapter.uses_gpu and adapter.role == "image generator"
@@ -407,7 +409,7 @@ def test_an_early_start_loads_the_model_the_artist_picked(tmp_path: Path, monkey
     adapter.aim({"model": "full"})
     assert first() == "full" and qwen._holding == "full"
     assert adapter.serves({"model": "full"}, {}) and not adapter.serves({"model": "turbo"}, {})
-    assert first() == "turbo", "that start alone: a job's or a hand-off's loads the Turbo"
+    assert first() == "turbo", "that start alone: a job's loads the Turbo"
     adapter.aim({"model": "full"})
     adapter.aim({})
     assert first() == "turbo", "a start without a wish drops the one before"
@@ -456,6 +458,33 @@ def test_faster_image_generation_starts_the_launcher_on_the_int8_matmuls(tmp_pat
     launcher = (paths.LAUNCHERS / "qwen_server.py").read_text(encoding="utf-8")
     choices = re.search(r"^MATMULS = (\(.*\))$", launcher, re.MULTILINE)
     assert choices and set(ast.literal_eval(choices.group(1))) == {"mmq", "int8"}       # what the launcher takes
+
+
+def test_only_a_start_for_omnitexture_asks_the_launcher_to_warm_up(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """--first-stage: the stage the start is for (aim's "stage", an arrival's or a job's; none: Images). The launcher
+    warms itself up for Omni-Texture alone (qwen_server.build_app's `warm`); the start after takes Images' again."""
+    sdcpp = tmp_path / "sdcpp"
+    sdcpp.mkdir()
+    monkeypatch.setattr(paths, "QWEN_SDCPP", sdcpp)
+    adapter = QwenAdapter()
+
+    def stage(wish: dict[str, Any] | None = None) -> str:
+        if wish is not None:
+            adapter.aim(wish)
+        argv = adapter.launch_spec(7776, {}).argv
+        return argv[argv.index("--first-stage") + 1]
+
+    assert stage() == "images"
+    assert stage({"stage": "omnitexture"}) == "omnitexture"
+    assert stage() == "images", "that start alone"
+    assert stage({"stage": "omnitexture", "model": "turbo", "displace": True}) == "omnitexture"
+    for wish in ({"stage": "images"}, {"stage": "mesh"}, {}, {"model": "full"}):
+        assert stage(wish) == "images", wish
+    launcher = (paths.LAUNCHERS / "qwen_server.py").read_text(encoding="utf-8")
+    choices = re.search(r'"--first-stage", choices=(\(.*?\))', launcher)
+    assert choices and set(ast.literal_eval(choices.group(1))) == {"images", "omnitexture"}   # what the launcher takes
+    assert 'warm=args.first_stage == "omnitexture"' in launcher
 
 
 def test_a_profiling_switch_starts_the_profiled_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -553,15 +582,20 @@ def test_qwen_errors_cancel_and_restart(api: Any) -> None:
     assert job["status"] == "error" and job["errors"][pid] == qwen.OUT_OF_MEMORY
     job = _run(client, pid, prompt="a lamp FAKE_ERROR:The prompt is too long")
     assert job["errors"][pid] == "The prompt is too long"
-    # The graphics card broke: the tool is started afresh before the next prop (here: stopped after the job).
+    # The graphics card broke (the launcher says so): a card fault, so the prop is tried once more by a fresh
+    # Qwen-Image; when that one breaks as well, the prop fails with the card's possible causes (and the tool is stopped
+    # after the job).
+    twice = f"Qwen-Image 2.1 stopped with an error twice while making this prop. {ON_CARD} Then make it again."
     job = _run(client, pid, prompt="a lamp FAKE_RESTART")
-    assert job["status"] == "error" and "starts again" in job["errors"][pid]
+    assert job["status"] == "error" and job["errors"][pid] == twice and job["warnings"] == {}
     _poll(client, "/api/status", lambda s: s["tools"][QWEN]["state"], {"stopped"})
 
     # A CUDA error inside ggml ends the process at once (exit code 3): the connection drops without an answer. The
-    # prop says so, and the tool is started afresh (here: stopped after the job, started by the next one).
+    # same: tried once more, then the prop says what to check, with the engine's last words, and the tool is started
+    # afresh by the next job.
     job = _run(client, pid, prompt="a lamp FAKE_CRASH")
-    assert job["status"] == "error" and job["errors"][pid] == qwen.CRASHED
+    assert job["status"] == "error" and job["errors"][pid] == twice.replace(
+        "this prop.", "this prop (ggml abort: CUDA error (fake)).")
     _poll(client, "/api/status", lambda s: s["tools"][QWEN]["state"], {"stopped"})
 
     # stable-diffusion.cpp draws every picture first and decodes them all at the end: a cancel while drawing keeps
@@ -594,6 +628,143 @@ def test_qwen_errors_cancel_and_restart(api: Any) -> None:
     assert 1 <= kept < 4
     # the launcher's "Stopped after N of M pictures." reaches the page (job.warnings): the job's last words are its own
     assert job["warnings"] == {pid: f"Stopped after {kept} of 4 pictures."}
+
+
+def _run_seen(client: TestClient, pid: str, timeout: float = 60.0, **settings: Any) -> tuple[dict[str, Any], set[str]]:
+    """_run, keeping every message the job said on the way -> (the finished job, those messages)."""
+    assert client.patch(f"/api/projects/Demo/props/{pid}", json={"images": {"settings": settings}}).status_code == 200
+    job = client.post("/api/jobs", json={"stage": "images", "project": "Demo", "prop_ids": [pid]}).json()
+    said: set[str] = set()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        job = client.get(f"/api/jobs/{job['id']}").json()
+        said.add(job["progress"]["message"])
+        if job["status"] in ("done", "error", "cancelled"):
+            return job, said
+        time.sleep(0.05)
+    raise AssertionError(f"the job did not end: {job}")
+
+
+# What the artist reads when Qwen-Image faults (jobs.py): the card's possible causes, and the engine's own words for a
+# crash (the fake prints the engine's CUDA error inside ggml)
+ON_CARD = ("It may come from the graphics card: other programs using it, an old graphics driver, or a GPU overclock or "
+           "undervolt. Restarting the computer clears a driver that stays broken.")
+CUDA = " (CUDA error: an illegal memory access was encountered)"
+
+
+@pytest.mark.skipif(not toolwatch.SUPPORTED, reason="a tool that lingers is known dead at once on Windows only")
+def test_a_qwen_that_dies_with_a_fatal_error_is_started_again_and_the_picture_made_on_the_second_try(api: Any) -> None:
+    """faulthandler's line while the process would stay half a minute (its abort held up): the hub takes it as dead
+    at once, starts Qwen-Image again and draws the picture once more; the job says so while it happens and warns of it
+    afterwards, with the engine's own words for the crash. Twice: the prop fails with the card's possible causes."""
+    app, client, _ = api
+    pid = _prop(client)
+    began = time.monotonic()
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_FATAL_ONCE")
+    assert job["status"] == "done", job
+    assert time.monotonic() - began < 25                # not the 30 s the dying process would have taken
+    assert "Qwen-Image 2.1 stopped with an error. Starting it again and trying once more…" in said
+    assert job["warnings"] == {pid: f"Qwen-Image 2.1 stopped with an error while making this prop{CUDA}, so it was "
+                                    f"started again and the prop was made on the second try. {ON_CARD}"}
+    assert _images(client, pid)["candidates"] == ["images/0001.png"]
+    lines = "\n".join(client.get(f"/api/tools/{QWEN}/log?tail=2000").json()["lines"])
+    assert "Fatal Python error: Aborted" in lines
+    assert f"Qwen-Image 2.1 stopped with an error{CUDA}; {procman.RESTART_HOW}" in lines
+
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_FATAL")
+    assert job["status"] == "error" and job["errors"][pid] == (
+        f"Qwen-Image 2.1 stopped with an error twice while making this prop{CUDA}. {ON_CARD} Then make it again.")
+
+    # Started again, it cannot start: the prop says so, with the same causes to check.
+    assert _run(client, pid, prompt="a lamp")["status"] == "done"
+    app.state.hub.adapters[QWEN].args.append("--exit-now")      # (for its next start)
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_FATAL")
+    assert job["status"] == "error" and job["errors"][pid] == (
+        f"Qwen-Image 2.1 stopped with an error while making this prop{CUDA}, and it could not be started again. "
+        f"{ON_CARD} Then make it again.")
+
+
+@pytest.mark.skipif(not toolwatch.SUPPORTED, reason="the silence watch runs on Windows only")
+def test_a_qwen_that_stops_answering_is_started_again_and_the_picture_made_on_the_second_try(
+        api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its GPU thread waits for good, its progress still answers: no sign of life for the silence limit (here a few
+    seconds) while the picture is owed, so it is stopped and started again, and the picture is drawn once more."""
+    monkeypatch.setattr(toolwatch, "SILENCE_LIMIT", 3.0)
+    monkeypatch.setattr(toolwatch, "SAMPLE_INTERVAL", 0.5)
+    # The fake answers each poll on a thread of its own (~7 page faults a poll, the real launchers' servers < 1 a
+    # second): its polled progress must not count as work here
+    monkeypatch.setattr(toolwatch, "FAULT_FLOOR", 50.0)
+    card_counter_seen(monkeypatch)
+    app, client, _ = api
+    pid = _prop(client)
+    retried = (f"Qwen-Image 2.1 stopped answering while making this prop, so it was started again and the prop was "
+               f"made on the second try. {ON_CARD}")
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_FREEZE_ONCE")
+    assert job["status"] == "done", job
+    assert "Qwen-Image 2.1 stopped answering. Starting it again and trying once more…" in said
+    assert job["warnings"] == {pid: retried}
+    lines = "\n".join(client.get(f"/api/tools/{QWEN}/log?tail=2000").json()["lines"])
+    assert ("Qwen-Image 2.1 stopped answering: it showed no sign of work (processor, graphics card, disk or memory) "
+            "for ") in lines
+
+    # A refusal it recovered from ("out of memory" in its log), then silence: tried once more all the same
+    pid = _prop(client, name="Crate")
+    job, said = _run_seen(client, pid, prompt="a crate FAKE_REFUSAL FAKE_FREEZE_ONCE")
+    assert job["status"] == "done" and job["warnings"] == {pid: retried}, job
+
+
+@pytest.mark.skipif(not toolwatch.SUPPORTED, reason="a tool that lingers is known dead at once on Windows only")
+def test_an_old_out_of_memory_line_neither_stops_the_second_try_nor_names_the_crash(api: Any) -> None:
+    """The engine's log holds "out of memory" lines of a refusal it recovered from; then it dies of a CUDA error. A
+    fault is tried once more whatever the log says, and the words after a second one name the crash's own cause, with
+    no advice about memory."""
+    app, client, _ = api
+    pid = _prop(client)
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_REFUSAL FAKE_FATAL_ONCE")
+    assert job["status"] == "done" and pid in job["warnings"], job
+    job, said = _run_seen(client, pid, prompt="a lamp FAKE_REFUSAL FAKE_FATAL")
+    assert job["status"] == "error" and job["errors"][pid] == (
+        f"Qwen-Image 2.1 stopped with an error twice while making this prop{CUDA}. {ON_CARD} Then make it again."), job
+
+
+@pytest.mark.skipif(not toolwatch.SUPPORTED, reason="a tool that lingers is known dead at once on Windows only")
+def test_props_that_each_fault_once_are_all_made(api: Any) -> None:
+    """Every prop's first try faults and its second makes it: a tool that made something since its last stop is
+    started again however many faults the job has seen; only MAX_STOPS in a row give up."""
+    app, client, _ = api
+    pids = [_prop(client, name=f"Lamp {n}") for n in range(jobs.MAX_STOPS + 1)]
+    for pid in pids:
+        assert client.patch(f"/api/projects/Demo/props/{pid}",
+                            json={"images": {"settings": {"prompt": "a lamp FAKE_FATAL_ONCE"}}}).status_code == 200
+    job = client.post("/api/jobs", json={"stage": "images", "project": "Demo", "prop_ids": pids}).json()
+    job = _poll(client, f"/api/jobs/{job['id']}", lambda j: j["status"], {"done", "error", "cancelled"}, timeout=180)
+    assert job["status"] == "done" and job["errors"] == {} and set(job["warnings"]) == set(pids), job
+
+
+@pytest.mark.skipif(not toolwatch.SUPPORTED, reason="the silence watch runs on Windows only")
+def test_a_cancelled_job_does_not_try_a_faulted_prop_again(api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The artist cancels while Qwen-Image stands still; it is then stopped for its silence: the job ends cancelled,
+    and nothing starts Qwen-Image again for that prop."""
+    monkeypatch.setattr(toolwatch, "SILENCE_LIMIT", 5.0)
+    monkeypatch.setattr(toolwatch, "SAMPLE_INTERVAL", 0.5)
+    monkeypatch.setattr(toolwatch, "FAULT_FLOOR", 50.0)
+    card_counter_seen(monkeypatch)
+    app, client, _ = api
+    pid = _prop(client)
+    client.patch(f"/api/projects/Demo/props/{pid}", json={"images": {"settings": {"prompt": "a lamp FAKE_FREEZE"}}})
+    job = client.post("/api/jobs", json={"stage": "images", "project": "Demo", "prop_ids": [pid]}).json()
+    _poll(client, f"/api/jobs/{job['id']}", lambda j: "Drawing" in j["progress"]["message"], {True}, timeout=30)
+    starts = len(_starts(client))
+    client.post(f"/api/jobs/{job['id']}/cancel")
+    job = _poll(client, f"/api/jobs/{job['id']}", lambda j: j["status"], {"done", "error", "cancelled"}, timeout=60)
+    assert job["status"] == "cancelled" and job["errors"] == {} and job["warnings"] == {}, job
+    assert len(_starts(client)) == starts
+
+
+def _starts(client: TestClient) -> list[str]:
+    """The starts of Qwen-Image in its log."""
+    lines = client.get(f"/api/tools/{QWEN}/log?tail=2000").json()["lines"]
+    return [line for line in lines if line.startswith("==== ") and " starting " in line]
 
 
 def test_what_qwen_says_about_its_pictures_reaches_the_page(api: Any) -> None:

@@ -8,7 +8,8 @@
    - `install.log`: installing and updating
    - `hub.log`: the hub (the page's server)
    - `<tool>.log`: each tool, e.g. `pixal3d.log`, `qwen.log`, `triflow.log`
-   - `multiview-download.log` and the other `*-download.log` files: optional model downloads
+   - `multiview-download.log` and the other `*-download.log` files (`hi3d-download.log`, `direct3d-download.log`, …):
+     model downloads
    
    You can follow any of them live in *Settings → Debugging*, or via **Details** on the status line or the install
    card.
@@ -30,24 +31,30 @@ Only one hub runs at a time. Use the existing window or tab, or close it first.
 
 Right-click the zip, choose *Extract All…*, then start `run-browser\run-spellcast3d.bat` in the extracted folder.
 
+### "Spellcast3D's page could not start"
+
+The page says why. Close Spellcast3D (its black window), start it again and reload the page with **Ctrl+F5**. If it
+stays like this, send a screenshot of the page to the Discord.
+
 ### Installation fails, or paths are too long
 
 - Unzip to a short path with only English letters, such as `C:\spellcast3d`. Not the Desktop or Downloads.
 - Avoid `&`, `%` and `!` in the folder's path.
-- Make sure the drive has about 92 GB free. The installer checks this first.
+- Make sure the drive has about 103 GB free. The installer checks this first.
 - Windows: the installer checks for the Visual C++ runtime; Linux: glibc 2.35+ and the system libraries the tools
   load. The console names what's missing.
 
-### "Certificate verify failed"
+### "This computer refused the security certificate"
 
-Something on your PC or network (antivirus, corporate proxy) re-signs secure connections with a certificate of its
-own. Spellcast3D already trusts both Windows' certificate authorities and Mozilla's list. A re-signing program's
-certificate is in neither, so allow Spellcast3D's downloads through it, or run the first install on another network.
+Nothing could be downloaded from that site, though your internet connection works. Mostly a program that inspects
+secure connections is in the way: an antivirus's web or HTTPS scanning, a company proxy or a VPN. Pause it, or try
+another network. A wrong date on the computer does the same. Then start Spellcast3D again; finished downloads are kept.
 
 ### Calibration seems stuck / 3D jobs wait
 
-At the first install, the installer measures the graphics card for Pixal3D. Close heavy programs and **press Enter in
-the console window**. 3D jobs wait until it's done.
+At the first install, the installer measures the graphics card for Pixal3D. Close heavy programs, **click in the
+console window and press Enter**. 3D jobs wait until it's done. To measure again later, use *Measure the graphics card
+again* in *Settings → Debugging*.
 
 ### A job waits with "installing"
 
@@ -60,19 +67,37 @@ by itself once the tool is ready. Jobs for other tools run meanwhile.
 - Close games, Blender and other GPU-heavy programs.
 - Use a smaller `quality` and `text_encoder` in [`spellcast3d-config.ini`](Configuration#model-size-quality)
   (`Q3_K_M` suits 6 GB cards).
-- Pick *Standard 1K* instead of *High 1.5K* in the 3D stage.
+- Pick *Standard 1K* instead of *High 1.5K* in the 3D stage, and *1024* instead of *1536* in 3D-Refine.
 - *Settings → Debugging* shows the video memory in use.
+
+### A tool crashes or stops answering
+
+Spellcast3D starts the tool again and tries the prop it was on once more. If that works, you get a note saying so. If
+the tool fails on the same prop twice, the prop is marked failed, with the cause and what may help, and the job goes on
+with the others. A tool that stops 3 times in a row without making anything is not started again in that job.
+
+On Windows, Pixal3D, Qwen-Image or Instant Meshes that shows no sign of work for 90 seconds while Spellcast3D waits
+for it is stopped and treated the same way. A dump of what it was doing goes into `code/logs/dumps`. The silence of
+TriFlow, LATO.2 and Forge Neo is only noted in the log.
 
 ### A tool seems stuck
 
-*Settings → Debugging* shows each tool's state with **Stop** / **Start** and its live log. If a tool crashes during
-a job, it's restarted once per job and the job goes on with the next prop. In a batch job, the prop that was on the
-card when it crashed is marked failed, not sent again.
+*Settings → Debugging* shows each tool's state with **Stop** / **Start** and its live log.
+
+### There's no button for just this prop
+
+Buttons for one prop, such as *Make 3D model* or *Bake textures*, show once the stage's own button for all props has
+done its work since you opened the project. A run you stopped doesn't count. Press that button first.
+
+### 3D-Refine or Hi3D is waiting for a download
+
+Hi3D's and Direct3D-V3's AI models are downloads of their own. The panel shows how far they are. If one stopped, it
+shows why, with **Try again**. Details are in `code/logs/hi3d-download.log` or `direct3d-download.log`.
 
 ### My 3D model was made from the front view only
 
 The prop has several views, but Pixal3D's multi-view models (22 GB) aren't downloaded. Start the download from the 3D
-stage. Afterwards, **Generate 3D** remakes those props from all their views.
+stage. Afterwards, **Generate All 3D** remakes those props from all their views.
 
 ### Images or Omni-Texture say there's no image generator
 

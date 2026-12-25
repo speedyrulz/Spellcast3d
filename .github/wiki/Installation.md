@@ -3,6 +3,9 @@
 Spellcast3D ships as a zip that holds everything it needs to start: a portable Python, a portable git (Windows) and
 the launcher scripts. The first start installs the rest, in the background, while the page is already open.
 
+> This wiki describes Spellcast3D 1.1.4. The download zips are 1.0.4: `tools\update.bat`
+> (Linux: `tools/update.sh`) brings them up to date. See [Updating](Updating).
+
 ## Requirements
 
 | | Minimum |
@@ -11,10 +14,10 @@ the launcher scripts. The first start installs the rest, in the background, whil
 | Graphics card | NVIDIA, **8 GB** of video memory or more, GTX 10xx series or newer (RTX 30xx and newer are the fastest) |
 | Driver | NVIDIA driver **570 or newer** (the CUDA 12.8 builds need it) |
 | Memory | **16 GB** of RAM |
-| Disk | about **92 GB** free: libraries, per-tool environments and AI models |
+| Disk | about **103 GB** free: libraries, per-tool environments and AI models |
 
-You don't need to install Python, git or CUDA yourself. They come in the zip or are downloaded into the
-Spellcast3D folder. Nothing is installed system-wide.
+You don't need to install Python or CUDA yourself, nor git on Windows. They come in the zip or are downloaded into
+the Spellcast3D folder. On Linux you install git and a few other system packages yourself (see [Linux](#linux)).
 
 ## Windows
 
@@ -60,9 +63,11 @@ then carries on as on Windows. On Linux, Spellcast3D uses the system's own `git`
 2. **Your browser opens the page.** You can create a project and start working right away.
 3. **The AI tools install in the background.** This takes 30 to 90 minutes and is mostly downloads (about
    55 GB). A pill in the page's header shows what is being installed and how far it has got. A job for a tool
-   that is still installing waits in the queue and starts by itself once the tool is ready.
+   that is still installing waits in the queue and starts by itself once the tool is ready. When the installer is
+   through, Hi3D's AI models (11.4 GB) download by themselves; only work that uses Hi3D waits for them.
+   Direct3D-V3's models are downloaded the first time you pick or use it, after asking you.
 4. **Calibration.** At one point the installer measures your graphics card for Pixal3D. The page and the console
-   show a **CALIBRATING** notice. Close heavy programs (games, Blender, videos) and press Enter in the console.
+   show a **CALIBRATING** notice. Close heavy programs (games, Blender, videos), click in the console and press Enter.
    3D jobs wait until it's done.
 
 Keep the black console window open while you work. Closing it, or pressing Ctrl+C in it, stops Spellcast3D and

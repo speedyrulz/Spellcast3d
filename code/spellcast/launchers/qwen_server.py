@@ -56,10 +56,6 @@ the alternative, cannot stop a picture it has started). Routes for the hub (adap
                                view's at 3/4 of its sides: lighting_off); health says "albedo"
                                when the add-on is there and the engine build runs it; errors as for generate, never
                                "cancelled": the pass runs to its end (seconds) and reports no progress
-    POST /spellcast/warm_up    {albedo} -> {"queued"}: once per process, before any request, a small picture and its
-                               albedo on the GPU thread, so an Omni-Texture job's first view does not pay the first use
-                               (the hub asks when it started this process early for Omni-Texture); a request that
-                               comes meanwhile waits for it
     POST /spellcast/cancel     {} stop the running picture within one step (kind "cancelled")
     POST /spellcast/shutdown   {} graceful stop, as CTRL_BREAK
 Paths (out_dir, ref_images, picture, out) must lie inside --projects-root when it is given.
@@ -76,8 +72,11 @@ Everything else only makes it faster without changing the recipe:
   encoded once for all of them; the conditioning cache (CONDITIONING_CACHE entries) also skips the text encoder when
   the same prompt comes again with another seed;
 - weight placement (choose_placement, PLACEMENTS): the weights live in RAM as the model files' mapping, within a
-  budget of the free memory at start minus ~1 GiB (sd.cpp's documented "biggest model my card can host":
-  params_backend *=cpu, max_vram -1, plus mmap). sd.cpp copies each model's weights to the card for the phase that
+  budget of what the card has free for this process less spellcast/vram.py's MARGIN_MB, the driver's count, handed to
+  sd.cpp as a number (params_backend *=cpu, max_vram in GiB, plus mmap), within what Windows can still commit with
+  the page-locked weights (commit_plan), and fitted to the card again before each request (QwenEngine.fit_card:
+  other programs come and go while this runs); what changes a picture is made for the card's class instead
+  (picture_budget). sd.cpp copies each model's weights to the card for the phase that
   uses it and frees them after it (seen in its log: "staged compute params" / "released compute params"): the text
   encoder for the prompt (skipped when the conditioning cache has it), the diffusion model once per request (1-2 s
   from the mapping), the VAE for the decode. The model files are read ahead in the background while the engine
@@ -166,6 +165,8 @@ _CODE = str(Path(__file__).resolve().parents[2])
 if _CODE not in sys.path:
     sys.path.append(_CODE)
 from spellcast import config  # noqa: E402
+from spellcast.ram import free_mb as free_ram_mb, total_mb as total_ram_mb  # noqa: E402
+from spellcast import ram, vram  # noqa: E402
 from spellcast.install import models as manifest  # noqa: E402
 from spellcast.install import sdcpp as engine_pin  # noqa: E402
 
@@ -591,7 +592,8 @@ class GenerateRequest(BaseModel):
     # Qwen-Image 2.1 only: a picture that repeats without a seam, side by side and one above the other. The engine
     # then pads its convolutions round the picture's edges and makes the transformer's positions periodic over the
     # picture (sd.cpp's circular axes); it keeps no example pictures' latents from one such request to the next.
-    # A masked change of such a picture (changed_image) is drawn without them: see to_the_middle.
+    # A masked change of such a picture (changed_image) is drawn without them, but for the way its mask goes all
+    # the way round the picture: see to_the_middle, went_round.
     tileable: bool = False
     # The picture these are made from was shown slid this far right and down (a share of its size; the page's offset
     # slider for tileable pictures): they are slid back as far, so that they lie where it lies (slid).
@@ -688,45 +690,157 @@ def condition_count(cfg_scale: float) -> int:
 
 
 def choose_placement(free_mb: int, weights_mb: int, asked: str = "auto", max_vram: str | None = None,
-                     prefix_cache: str = PREFIX_CACHE, prefix_keep: str = PREFIX_KEEP) -> dict[str, Any]:
+                     prefix_cache: str = PREFIX_CACHE, prefix_keep: str = PREFIX_KEEP,
+                     card_mb: int | None = None) -> dict[str, Any]:
     """Where the weights live and the memory settings (see PLACEMENTS; "auto" is offload) ->
-    {"name": "gpu"|"offload", "params_backend", "max_vram", "prefix_cache", "prefix_keep", "budget_mb"}. free_mb:
-    the card's free memory at start; budget_mb: the video memory sd.cpp has for everything but weights kept on the
-    card (the prefix cache, the VAE decode, the working memory, the offloaded weights' copies). prefix_cache: the
-    cache's type, the same on every card (PREFIX_CACHE unless --prefix-cache says another); prefix_keep: whether the
-    engine keeps it between pictures (PREFIX_KEEP unless --prefix-keep says another); the reports name both."""
+    {"name": "gpu"|"offload", "params_backend", "max_vram", "prefix_cache", "prefix_keep", "budget_mb",
+    "picture_mb"}. free_mb: what the card has free for this process (vram.room_mb with no margin); budget_mb: the video
+    memory sd.cpp has for everything but weights kept on the card (the prefix cache, the VAE decode, the working
+    memory, the offloaded weights' copies), handed to it as max_vram in GiB (--max-vram, a GiB figure, sets it);
+    picture_mb: the budget of the card's class the pictures are made with (picture_budget of card_mb, the card's
+    size; the budget itself where it is not given). prefix_cache: the cache's type, the same on every card
+    (PREFIX_CACHE unless --prefix-cache says another); prefix_keep: whether the engine keeps it between pictures
+    (PREFIX_KEEP unless --prefix-keep says another); the reports name both."""
     name = "gpu" if asked == "gpu" else "offload"
     if name == "gpu":
         # sd.cpp's auto-fit with the whole card: it keeps every weight on the card when they fit
         placement = {"name": "gpu", "params_backend": None, "max_vram": max_vram,
-                     "budget_mb": budget_mb(free_mb, max_vram, 512) - weights_mb}
+                     "budget_mb": max(LEAST_BUDGET_MB, budget_mb(free_mb, max_vram, 512) - weights_mb)}
     else:
-        # sd.cpp's "biggest model my card can host": weights in RAM, a budget of the free memory at start minus 1 GiB
-        placement = {"name": "offload", "params_backend": "*=cpu", "max_vram": max_vram or "-1",
-                     "budget_mb": budget_mb(free_mb, max_vram or "-1", 512)}
+        # weights in RAM, the budget a number: sd.cpp's own "-1" would measure the free memory with CUDA's count, which
+        # under Windows does not see other programs (spellcast/vram.py)
+        budget = budget_mb(free_mb, max_vram, vram.MARGIN_MB)
+        placement = {"name": "offload", "params_backend": "*=cpu", "max_vram": gib(budget), "budget_mb": budget}
+    placement["picture_mb"] = picture_budget(card_mb) if card_mb else placement["budget_mb"]
     placement["prefix_cache"] = prefix_cache
     placement["prefix_keep"] = prefix_keep
     return placement
 
 
+def gib(mb: int) -> str:
+    """A budget as sd.cpp's max_vram takes it."""
+    return f"{mb / 1024:.3f}"
+
+
+# Before each request the budget is fitted to the card again (QwenEngine.fit_card). sd.cpp takes a budget only in a
+# new context, so a change frees the loaded one and makes it again (3-8 s on an RTX 3060, and the weights go to the card
+# again at the next picture): down only when the card's room has fallen this much below the budget (less is what
+# the margin's share for the desktop's growth is for), up only when it has grown this much above it, so that a
+# browser's share moving by a few hundred MB changes nothing.
+# Up again only when the card was found that much roomier at REGROW_LOOKS requests in a row: a program that takes and
+# gives back gigabytes between requests has the budget come down once, not the model loaded again for every request.
+SHRINK_SLACK_MB = 512
+GROW_SLACK_MB = 1536
+REGROW_LOOKS = 2
+LEAST_BUDGET_MB = 1024
+
+
+def refit_budget(budget: int, room: int | None) -> int | None:
+    """The budget for a card with `room` MB for this process (vram.room_mb, and what it may commit: commit_cap), or
+    None to keep `budget` (or when the room cannot be told)."""
+    if room is None or budget - SHRINK_SLACK_MB <= room <= budget + GROW_SLACK_MB:
+        return None
+    fitted = max(LEAST_BUDGET_MB, room)
+    return fitted if fitted != budget else None
+
+
 def budget_mb(free_mb: int, max_vram: str | None, margin_mb: int) -> int:
     """sd.cpp's video memory budget: max_vram in GiB (negative: the free memory at start minus that much), else the
-    free memory minus its margin."""
+    free memory minus its margin; LEAST_BUDGET_MB at the least, never more than free_mb."""
     try:
         value = float(max_vram) if max_vram not in (None, "") else None
     except ValueError:
         value = None
     if value is None or value == 0:
-        return free_mb - margin_mb
-    if value < 0:
-        return free_mb - int(-value * 1024)
-    return min(free_mb - margin_mb, int(value * 1024))
+        budget = free_mb - margin_mb
+    elif value < 0:
+        budget = free_mb - int(-value * 1024)
+    else:
+        budget = min(free_mb - margin_mb, int(value * 1024))
+    return max(LEAST_BUDGET_MB, min(budget, free_mb))
+
+
+# ---- the plan against what Windows can commit ----------------------------------------------------------------------
+# Windows charges this process's commit for its private memory, the weights it keeps page-locked and every MB it holds
+# on the card (spellcast/ram.py commit_free_mb); past the PC's commit limit a cudaMalloc fails while the card has room.
+# So the whole plan - ENGINE_COMMIT_MB of the engine's own, the page-locked weights, the video memory budget - must
+# fit what Windows can still commit, with COMMIT_MARGIN_MB to spare for what other programs add meanwhile. Where it does
+# not, page-locking goes first (the text encoder's weights, then the diffusion weights': their copy to the card then
+# takes ~1 s more per new description and per picture, see PIN_ENV), then the budget comes down. Decided at the start
+# (page-locking cannot change later: the engine reads it once) and looked at again before each request, with the card.
+# MEASURED (RTX 3060, the engine of release 1.1.2 at its 10,224 MB budget): its commit peaked at 21,707 MB for a
+# 1024x1024 picture with one example picture, both weight sets page-locked (9,184 MB), so 2,299 MB of its own (Python,
+# the CUDA context and libraries, the request's pictures); and at 18,545 MB for an Omni-Texture job (2048 x 2048
+# sheets, the albedo add-on), the diffusion weights page-locked (4,005 MB), so 4,316 MB of its own. Held to 0.5-1.5 GB
+# less, it failed to allocate and drew without its prefix cache, or aborted at the decode.
+ENGINE_COMMIT_MB = 4_608
+COMMIT_MARGIN_MB = 1_024
+# Page-locking gives way in this order (PIN_ENV's values).
+PIN_LADDER = (PIN_TEXT_PARAMS, PIN_PARAMS, None)
+
+
+def locked_mb(pins: str | None, sizes: Mapping[str, int]) -> int:
+    """MB the components SD_PIN_PARAMS names keep page-locked (sizes: MB per component, as their files hold them)."""
+    return sum(sizes.get(name, 0) for name in (pins or "").split(",") if name)
+
+
+def commit_cap(commit_mb: int | None, own_mb: int | None, locked: int) -> int | None:
+    """The largest budget that fits what this process may commit: what it may still commit and what it has committed
+    already (ram.commit_free_mb, ram.committed_mb), less its page-locked weights, ENGINE_COMMIT_MB and
+    COMMIT_MARGIN_MB. None where there is no such limit or it cannot be read."""
+    if commit_mb is None or own_mb is None:
+        return None
+    return commit_mb + own_mb - locked - ENGINE_COMMIT_MB - COMMIT_MARGIN_MB
+
+
+def commit_plan(commit_mb: int | None, own_mb: int | None, budget: int, pins: str | None,
+                sizes: Mapping[str, int], unpin: bool = True) -> tuple[str | None, int]:
+    """The page-locked weights and the budget that fit what this process may commit (commit_cap; see ENGINE_COMMIT_MB):
+    page-locking gives way first (PIN_LADDER), then the budget comes down, to LEAST_BUDGET_MB at the least. unpin
+    False: the page-locking stays as it is (the DLL is loaded with it, or the user set it); only the budget gives."""
+    ladder = PIN_LADDER[PIN_LADDER.index(pins):] if unpin and pins in PIN_LADDER else (pins,)
+    for kept in ladder:
+        cap = commit_cap(commit_mb, own_mb, locked_mb(kept, sizes))
+        if cap is None or budget <= cap:
+            return kept, budget
+    return ladder[-1], max(LEAST_BUDGET_MB, cap)
+
+
+# ---- what a picture is made with: the card's class ------------------------------------------------------------------
+# The choices that change a picture's pixels - the example pictures' copies (reference_pixels), the VAE decode's kind
+# and tiles (vae_direct, decode_tiles), Omni-Texture's sheet side (sheet_side) and with them whether the weights stay
+# on the card (keep_params, which vae_direct follows) - are made for the card's class, its size less CLASS_RESERVE_MB
+# (10,240 MB on a 12 GB card, 6,144 MB on an 8 GB one: what --card-gb has always emulated), never for the budget,
+# which follows what other programs hold from minute to minute: so a seed gives the same picture whatever else holds
+# the card. The budget only tells sd.cpp how much it may hold: below the class it streams the weights in smaller
+# blocks or draws without the prefix cache (slower, the same picture). Only a decode that would not fit the budget in
+# force at all is cut as the budget allows (decode_tiles).
+CLASS_RESERVE_MB = 2048
+
+
+def picture_budget(card_mb: int) -> int:
+    """The budget a card of `card_mb` makes its pictures with (CLASS_RESERVE_MB's words)."""
+    return max(LEAST_BUDGET_MB, card_mb - CLASS_RESERVE_MB)
 
 
 def vae_tile(budget: int, direct: bool = False) -> int:
     """The side of the tiles a decode is cut into where it does not fit the budget in one piece: the largest of
     VAE_TILES whose own decode fits (needs_vae_tiling), the smallest where none does."""
     return next((tile for tile in VAE_TILES if not needs_vae_tiling(tile, tile, budget, direct)), VAE_TILES[-1])
+
+
+def decode_tiles(width: int, height: int, picture_mb: int, budget: int, direct: bool = False) -> int | None:
+    """The side of the tiles a picture's decode is cut into, None for one piece: as the card's class makes it
+    (picture_budget), unless that does not fit the budget in force - then as the budget allows."""
+    def tiles(plan: int) -> int | None:
+        return vae_tile(plan, direct) if needs_vae_tiling(width, height, plan, direct) else None
+
+    def fits(tile: int | None) -> bool:
+        piece = (width, height) if tile is None else (tile, tile)
+        return tile == VAE_TILES[-1] or not needs_vae_tiling(*piece, budget, direct)
+
+    chosen = tiles(picture_mb)
+    return chosen if fits(chosen) else tiles(budget)
 
 
 def needs_vae_tiling(width: int, height: int, budget: int, direct: bool = False) -> bool:
@@ -829,9 +943,13 @@ def sheet_side(budget: int) -> int:
 # as the picture, and products that give a row the same bits at the three row counts involved - the int8 path, or
 # MMQ where ggml-cuda says so, ggml_backend_cuda_mmq_rows_alike: not at 256x256, for one). Measured on an RTX 3060:
 # an Omni-Texture view's first step 4.45 -> 3.92 s on the int8 path, its sampling 17.0 -> 16.5 s under MMQ, every
-# picture and GLB byte-identical. On by default from the card generation where it was measured (sm_80+, with an
-# engine that has the pass's gates: install/sdcpp.py ENGINE_PREFIX_PASS); RTX 20xx / GTX 10xx keep the one-graph
-# step (on a GTX 1080 the pass changed the picture). A variable already set is never changed.
+# picture and GLB byte-identical. The variable is the engine's one switch for the pass: "0" never; "fit" only where
+# the one-graph step is foreseen not to fit the card or fails (the steps then reuse the prefix instead of running
+# without it: an 8 GB card's 1664 px Omni-Texture sheet 299 -> 185 s on a GTX 1070); "1" that, and also where the
+# picture is the same bit for bit. "1" from the card generation where that was measured (sm_80+, with an engine that
+# has the pass's gates: install/sdcpp.py ENGINE_PREFIX_PASS); "fit" on RTX 20xx / GTX 10xx, whose pictures it changes
+# only where the one-graph step does not fit (by rounding: ~44 dB on a GTX 1070, as far as the steps without the
+# prefix are from the ones with it); "0" with an engine without the gates. A variable already set is never changed.
 PASS_ENV = "SD_QWEN_PREFIX_PASS"
 PASS_MIN_CAPABILITY = (8, 0)
 
@@ -843,11 +961,15 @@ def set_prefix_pass(capability: tuple[int, int], engine_knows: bool,
     current = environ.get(PASS_ENV)
     if current is not None:
         return f"first step: {PASS_ENV}={current} was already set, kept"
-    if engine_knows and tuple(capability) >= PASS_MIN_CAPABILITY:
+    if not engine_knows:
+        environ[PASS_ENV] = "0"
+        return "first step: one graph over the prefix and the picture"
+    if tuple(capability) >= PASS_MIN_CAPABILITY:
         environ[PASS_ENV] = "1"
-        return f"first step: the prefix in a pass of its own ({PASS_ENV}=1), the same pictures"
-    environ[PASS_ENV] = "0"
-    return "first step: one graph over the prefix and the picture"
+        return (f"first step: the prefix in a pass of its own where the picture is the same or the one graph does not "
+                f"fit ({PASS_ENV}=1)")
+    environ[PASS_ENV] = "fit"
+    return f"first step: one graph, the prefix in a pass of its own only where that does not fit ({PASS_ENV}=fit)"
 
 
 def set_keep(keep: bool, environ: MutableMapping[str, str] | None = None) -> str:
@@ -916,13 +1038,14 @@ def flux3_reference_pixels(count: int, target_pixels: int) -> int | None:
 
 def copy_cap(placement: Mapping[str, Any], req: GenerateRequest, count: int) -> int | None:
     """The most pixels this card's copy of each of a request's `count` example pictures gets (None: the engine's own
-    size - the request's picture's for Qwen-Image, 1024x1024 for FLUX.3): Qwen-Image's by the prefix cache's budget
-    (reference_pixels), FLUX.3's so that together they stay within a few pictures' worth of tokens."""
+    size - the request's picture's for Qwen-Image, 1024x1024 for FLUX.3): Qwen-Image's by the prefix cache's room in
+    the card's class (reference_pixels at picture_budget), FLUX.3's so that together they stay within a few
+    pictures' worth of tokens."""
     if req.model not in QWEN_MODELS:
         return flux3_reference_pixels(count, req.width * req.height)
     plan = sampling(req.model, req.steps, req.cfg_scale, req.sampler, req.first_block_cache,
                     placement.get("capability", (99, 0)))
-    return reference_pixels(placement["budget_mb"], placement["prefix_cache"], count, req.width * req.height,
+    return reference_pixels(placement["picture_mb"], placement["prefix_cache"], count, req.width * req.height,
                             condition_count(plan["cfg_scale"]))
 
 
@@ -1282,81 +1405,22 @@ def device_name(index: int) -> str:
     return f"CUDA device {index}"
 
 
-class MemoryStatus(ctypes.Structure):
-    """Windows' MEMORYSTATUSEX."""
-    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
-
-
-def memory_status() -> MemoryStatus | None:
-    """GlobalMemoryStatusEx's answer, or None (the call failed). Elsewhere (a Linux test pod) the same two numbers from
-    /proc/meminfo, capped by the container's cgroup memory limit: linux_memory_status."""
-    if os.name != "nt":
-        return linux_memory_status()
-    status = MemoryStatus()
-    status.dwLength = ctypes.sizeof(MemoryStatus)
-    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-        return None
-    return status
-
-
-def linux_memory_status() -> MemoryStatus | None:
-    """MemTotal / MemAvailable of /proc/meminfo as ullTotalPhys / ullAvailPhys, each no more than the cgroup's limit
-    (v2 memory.max, v1 memory.limit_in_bytes) and its headroom (the limit less what the cgroup uses besides its file
-    cache, which the kernel gives back on demand - as Windows counts its standby list as available): what a container
-    on a big host may really use. None when /proc/meminfo cannot be read."""
-    try:
-        info = {k: int(v.split()[0]) * 1024 for k, v in
-                (line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines() if ":" in line)}
-    except (OSError, ValueError):
-        return None
-    total, avail = info.get("MemTotal", 0), info.get("MemAvailable", info.get("MemFree", 0))
-    for limit_file, usage_file in (("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
-                                   ("/sys/fs/cgroup/memory/memory.limit_in_bytes",
-                                    "/sys/fs/cgroup/memory/memory.usage_in_bytes")):
-        try:
-            limit = Path(limit_file).read_text().strip()
-        except OSError:
-            continue
-        if limit.isdigit() and int(limit) < total:
-            total = int(limit)
-            try:
-                used = int(Path(usage_file).read_text().strip())
-                stat = dict(line.split() for line in Path(Path(limit_file).parent, "memory.stat").read_text().splitlines()
-                            if len(line.split()) == 2)
-                used -= int(stat.get("file", stat.get("total_cache", 0)))       # v2 "file", v1 "total_cache"
-                avail = min(avail, max(0, total - used))
-            except (OSError, ValueError):
-                avail = min(avail, total)
-        break
-    status = MemoryStatus()
-    status.ullTotalPhys, status.ullAvailPhys = total, avail
-    return status
-
-
-def free_ram_mb() -> int | None:
-    status = memory_status()
-    return None if status is None else int(status.ullAvailPhys // 2 ** 20)
-
-
-def total_ram_mb() -> int | None:
-    """The PC's RAM as Windows counts it (ullTotalPhys): what is installed less what the hardware keeps for itself,
-    so a little under the 16 / 24 / 32 GB on the box. None when unknown."""
-    status = memory_status()
-    return None if status is None else int(status.ullTotalPhys // 2 ** 20)
-
-
-def set_pinning(asked: str, in_ram: bool = True, environ: MutableMapping[str, str] | None = None) -> str:
-    """--pin, applied to this process's environment (pin_choice decides) -> the log's line. To be called BEFORE
-    stable-diffusion.dll is loaded: the engine reads SD_PIN_PARAMS once, through its C runtime's getenv, and a C
-    runtime of the DLL's own takes its copy of the environment when the DLL is loaded."""
+def set_pinning(asked: str, in_ram: bool = True, environ: MutableMapping[str, str] | None = None,
+                fit: Callable[[str | None], str | None] | None = None) -> str:
+    """--pin, applied to this process's environment (pin_choice decides; fit, when given, gives what fits what
+    Windows can still commit: commit_plan) -> the log's line. To be called BEFORE stable-diffusion.dll is loaded: the
+    engine reads SD_PIN_PARAMS once, through its C runtime's getenv, and a C runtime of the DLL's own takes its copy of
+    the environment when the DLL is loaded. A value set outside is never changed."""
     environ = os.environ if environ is None else environ
     value, said = pin_choice(asked, total_ram_mb(), environ.get(PIN_ENV), in_ram, free_ram_mb())
-    if value is not None:
-        environ[PIN_ENV] = value
+    kept = fit(value) if fit is not None and environ.get(PIN_ENV) is None else value
+    if kept != value:
+        said = (f"{PIN_ENV}={kept}: only the diffusion weights are kept in page-locked RAM" if kept else
+                "Nothing is kept in page-locked RAM") + (
+            f" (--pin {asked} would lock {value.replace(',', ' and ')}): Windows cannot commit that much more beside "
+            f"the video memory budget (its RAM and page file together), and the budget comes first.")
+    if kept is not None:
+        environ[PIN_ENV] = kept
     return said
 
 
@@ -1380,11 +1444,12 @@ def set_matmul(asked: str, environ: MutableMapping[str, str] | None = None) -> s
 
 
 def load_runtime(sdcpp_dir: Path, pin: str = "auto", in_ram: bool = True, matmul: str = "mmq",
-                 capability: tuple[int, int] | None = None) -> Any:
+                 capability: tuple[int, int] | None = None,
+                 fit: Callable[[str | None], str | None] | None = None) -> Any:
     """stable-diffusion.dll: loaded, its build named in the log and its layout checked (OSError, sdcpp.LayoutError) -
-    after --pin went into the environment, where it has to be before the DLL is (set_pinning). capability: the card
-    the engine computes on (LORA_TYPE_ENV)."""
-    print("[spellcast] " + set_pinning(pin, in_ram), flush=True)
+    after --pin went into the environment, where it has to be before the DLL is (set_pinning, with fit). capability:
+    the card the engine computes on (LORA_TYPE_ENV)."""
+    print("[spellcast] " + set_pinning(pin, in_ram, fit=fit), flush=True)
     set_matmul(matmul)   # said in the placement line (placement["matmul"]), no line of its own
     if capability is not None and tuple(capability) < LORA_Q8_BELOW:
         os.environ.setdefault(LORA_TYPE_ENV, "q8_0")
@@ -1505,6 +1570,7 @@ class QwenEngine:
     albedo_files: dict[str, Path] | None = None      # the albedo add-on, when it is there and the engine runs it
     _ahead: list[Path] | None = None                 # the files to read ahead once the engine says PIN_MARK
     _reading: threading.Event | None = None          # gives up the read-ahead under way
+    _roomy = 0                                       # requests in a row that found room to grow (fit_card)
 
     def __init__(self, lib: Any, files: dict[str, Path | None], placement: dict[str, Any], progress: Progress,
                  verbose: bool = False, model: str = DEFAULT_MODEL, flux3_engine: bool = False) -> None:
@@ -1734,11 +1800,46 @@ class QwenEngine:
             if ctx:
                 self.lib.sd_cancel_generation(ctx, sdcpp.SD_CANCEL_ALL)
 
+    # -- the budget on a card and a PC other programs share
+    def fit_card(self, model: str | None = None) -> None:
+        """Before a request (GPU thread): when the card, or what Windows can still commit (commit_cap), has become too
+        tight for the budget in force, or roomier again at REGROW_LOOKS requests in a row (refit_budget), the context
+        is made again with a budget that fits. model: the request's, when a switch to it follows (use_model then
+        loads it with this budget: one load, not two). What pictures are made with stays (picture_budget), and so do
+        the weights kept between pictures (the engine reads that once). When the new context cannot be made, the
+        engine is no longer ready, and the request's answer has the hub start it again (build_app's failed)."""
+        if not self.placement.get("refit") or not self.ctx:
+            return
+        card = vram.room_mb()
+        cap = commit_cap(ram.commit_free_mb(), ram.committed_mb(), self.placement.get("locked_mb", 0))
+        room = min((mb for mb in (card, cap) if mb is not None), default=None)
+        before = self.placement["budget_mb"]
+        budget = refit_budget(before, room)
+        self._roomy = self._roomy + 1 if budget is not None and budget > before else 0
+        if budget is None or 0 < self._roomy < REGROW_LOOKS:
+            return
+        self._roomy = 0
+        short = ("Windows has little memory left to commit (its RAM and page file together)" if cap is not None
+                 and (card is None or cap < card) else f"the graphics card has {card + vram.MARGIN_MB:,} MB for it")
+        print(f"[spellcast] {short} now: other programs {'took memory' if budget < before else 'gave memory back'} "
+              f"since Qwen-Image's video memory budget was set. The budget goes from {before:,} to {budget:,} MB, and "
+              f"the model is loaded again for it.", flush=True)
+        self.free()
+        self.placement.update(budget_mb=budget, max_vram=gib(budget))
+        if model is not None and model != self.model:
+            return
+        try:
+            self.load(words="Making room on the graphics card")
+        except Exception:
+            self.ready = False
+            raise
+
     # -- one request
     def generate(self, req: GenerateRequest, seed: int, references: list[Any], init: Any = None,
-                 mask: Any = None) -> list[Any]:
+                 mask: Any = None, around: tuple[bool, bool] = (False, False)) -> list[Any]:
         """The request's pictures as PIL images (RGBA), in seed order. references: PIL RGBA images, in order; init
-        (RGB) and mask (L): img2img's start picture and what of it is drawn anew (start_pictures).
+        (RGB) and mask (L): img2img's start picture and what of it is drawn anew (start_pictures); around: whether
+        that mask goes all the way round a tileable picture, across and down (Kept.around).
         Cancelled: the pictures sd.cpp finished before it stopped (it decodes all of them at the end, so only a
         cancel during that last phase leaves some), or Cancelled when there are none."""
         from PIL import Image
@@ -1755,9 +1856,12 @@ class QwenEngine:
         # sd.cpp reads it only with guidance (the Turbo and FLUX.3 have none: never sent)
         g.negative_prompt = (req.negative_prompt.strip() if req.model == "full" else "").encode("utf-8")
         g.width, g.height = req.width, req.height
-        # never while a mask holds the drawing to a picture: wrapped round, the model draws a poor change and lays
-        # the picture some pixels off (to_the_middle is what a tileable picture gets then)
-        g.circular_x = g.circular_y = req.tileable and req.model in QWEN_MODELS and mask is None
+        # A mask that holds the drawing to a picture: wrapped round, the model draws a poor change and lays the
+        # picture some pixels off, so the change is moved to the picture's middle instead (to_the_middle) - but for
+        # the way a mask goes all the way round the picture. Such a drawing has no ends, and with ends at the
+        # picture's sides the model leaves a brush that crosses the whole picture as a flat band of colour.
+        wraps = req.tileable and req.model in QWEN_MODELS
+        g.circular_x, g.circular_y = [wraps and (mask is None or way) for way in around]
         g.sample_params.sample_method = method
         g.sample_params.sample_steps = plan["steps"]
         g.sample_params.guidance.txt_cfg = plan["cfg_scale"]                # exactly 1.0: one condition per step
@@ -1810,10 +1914,11 @@ class QwenEngine:
             slot.data = ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint8))
         if init is not None:
             g.strength = req.strength
-        budget, direct = self.placement["budget_mb"], bool(self.placement.get("vae_direct"))
-        if needs_vae_tiling(req.width, req.height, budget, direct):
+        tile = decode_tiles(req.width, req.height, self.placement["picture_mb"], self.placement["budget_mb"],
+                            bool(self.placement.get("vae_direct")))
+        if tile is not None:
             g.vae_tiling_params.enabled = True
-            g.vae_tiling_params.tile_size_w = g.vae_tiling_params.tile_size_h = vae_tile(budget, direct)
+            g.vae_tiling_params.tile_size_w = g.vae_tiling_params.tile_size_h = tile
 
         out = ctypes.POINTER(sdcpp.SdImage)()
         count = ctypes.c_int(0)
@@ -1894,11 +1999,11 @@ class QwenEngine:
     warm_seconds: float | None = None
 
     def warm_omnitexture(self, albedo: bool = True) -> float | None:
-        """Pay the first use of an Omni-Texture view now, while nobody waits (the hub asks when it started this process
-        early for Omni-Texture): a WARM_SIDE picture drawn from two example pictures, a start picture and a mask as a
-        view's, then an albedo (the add-on's files read, its weights staged), so the first view of the job runs as
-        fast as the others. What it leaves in the engine's caches is keyed by its own pictures and words, which no
-        request has; the albedo's decode remembers the tiles of the last size only, and a view's is another.
+        """Pay the first use of an Omni-Texture view before the first view asks for one (the process was started for
+        Omni-Texture: build_app's `warm`): a WARM_SIDE picture drawn from two example pictures, a start picture and a
+        mask as a view's, then an albedo (the add-on's files read, its weights staged), so the first view of the job
+        runs as fast as the others. What it leaves in the engine's caches is keyed by its own pictures and words,
+        which no request has; the albedo's decode remembers the tiles of the last size only, and a view's is another.
         -> its seconds, or None when a request came first (it paid that) or FLUX.3 is the model loaded."""
         from PIL import Image
 
@@ -2164,7 +2269,8 @@ def in_place(picture: Any, source: Any) -> Any:
 #   and with it whatever it clearly CHANGED beside the brush - the new thing where it is larger than the stroke,
 #   its shadow, its reflection, as far as the room goes. The picture itself is laid back everywhere else, its own
 #   pixels (kept_outside). A tileable picture is moved for this so that what was brushed lies in its middle
-#   (to_the_middle).
+#   (to_the_middle); a room that goes all the way round it - a seam brushed from side to side - has no middle and
+#   no ends, and is drawn wrapped round that way (went_round).
 # Lengths are shares of the picture's longer side - the whole picture's, where a window of it is drawn; but
 # CHANGE_BLUR of what the model draws, SIZE at the most: a ground drawn anew differs at the scale of the model's
 # own pixels, and blurred by more a thing a few hundred pixels large goes all but untold.
@@ -2586,8 +2692,9 @@ def laid_onto(rest: Any, picture: Any, where: Any) -> Any:
 def to_the_middle(brush: Any) -> tuple[int, int]:
     """How far a tileable picture is moved for a masked change - px right and down, what leaves one side coming
     back at the other - so that what was brushed (L, white) lies in its middle: across and down, the longest stretch
-    nothing was brushed in, round the picture's edge too, comes to lie half at either side. The room then never ends
-    at the picture's edge, and what is drawn across that edge goes on at the other side, as the picture does."""
+    nothing was brushed in, round the picture's edge too, comes to lie half at either side. What is drawn across
+    that edge then goes on at the other side, as the picture does. A brush that leaves no such stretch has no
+    middle (went_round)."""
     def move(brushed_at: list[bool]) -> int:
         length = len(brushed_at)
         longest = begins = run = 0
@@ -2597,10 +2704,24 @@ def to_the_middle(brush: Any) -> tuple[int, int]:
                 longest, begins = run, at - run + 1
         return -(begins + longest // 2) % length if 0 < longest < length else 0
 
-    width, height = brush.size
-    data = brush.tobytes()
-    return (move([255 in data[x::width] for x in range(width)]),
-            move([255 in data[y * width:(y + 1) * width] for y in range(height)]))
+    columns, rows = white_along(brush)
+    return move(columns), move(rows)
+
+
+def white_along(mask: Any) -> tuple[list[bool], list[bool]]:
+    """Which columns and which rows of `mask` (L) hold white."""
+    width, height = mask.size
+    data = mask.tobytes()
+    return ([255 in data[x::width] for x in range(width)],
+            [255 in data[y * width:(y + 1) * width] for y in range(height)])
+
+
+def went_round(room: Any, size: tuple[int, int]) -> tuple[bool, bool]:
+    """Whether `room` (L, white: where a held change may be drawn), a window of a tileable picture of `size`, goes
+    all the way round that picture - across, down: it leaves no column, no row of it out. Nothing holds the drawing
+    along such a way, and it meets itself at the picture's sides: the engine draws it wrapped round that way."""
+    columns, rows = white_along(room)
+    return room.width == size[0] and all(columns), room.height == size[1] and all(rows)
 
 
 def window_of(brushed: tuple[int, int, int, int], size: tuple[int, int]) -> tuple[int, int, int, int] | None:
@@ -2630,13 +2751,14 @@ class Kept(NamedTuple):
     """A masked change as it is drawn: the window of its picture it is drawn in (window_of), to be kept (RGBA), what
     was brushed there and its room (L, white); and the whole picture that window is laid back into (RGBA), with
     the window's corner in it. The picture slid as the page showed it and, a tileable one, moved `moved` px right
-    and down, wrapping round (to_the_middle)."""
+    and down, wrapping round (to_the_middle); `around`: whether its room goes all the way round it (went_round)."""
     rest: Any
     brush: Any
     room: Any
     moved: tuple[int, int]
     whole: Any
     at: tuple[int, int]
+    around: tuple[bool, bool] = (False, False)
 
 
 def kept_from(req: GenerateRequest, change: tuple[Any, Any]) -> Kept:
@@ -2650,8 +2772,9 @@ def kept_from(req: GenerateRequest, change: tuple[Any, Any]) -> Kept:
     # the whole picture where nothing was brushed, or more than a window holds
     box = (window_of(brushed_box, brush.size) if brushed_box else None) or (0, 0, *brush.size)
     rest, brush = whole.crop(box), brush.crop(box)
-    room = with_room(brush, brush.size, max(whole.size))
-    return Kept(rest, brush, ImageChops.multiply(room, within_rim(box, whole.size)), moved, whole, box[:2])
+    room = ImageChops.multiply(with_room(brush, brush.size, max(whole.size)), within_rim(box, whole.size))
+    around = went_round(room, whole.size) if req.tileable else (False, False)
+    return Kept(rest, brush, room, moved, whole, box[:2], around)
 
 
 def fractions(box: list[int] | None, size: tuple[int, int]) -> list[float] | None:
@@ -2704,17 +2827,23 @@ def held_to(keep: Kept, req: GenerateRequest, references: list[Any],
 def kept_outside(picture: Any, keep: Kept) -> tuple[Any, bool]:
     """Of `picture`, drawn for `keep`'s window, what the model drew for what was brushed (reached_from), in the tone
     of the picture it was made from (in_tone); and everywhere else that picture, to the pixel - the whole of it,
-    laid as the page showed it (RGBA); and whether the model clearly changed anything at the brush."""
-    from PIL import ImageChops, ImageFilter
+    laid as the page showed it (RGBA); and whether the model clearly changed anything at the brush. Where the
+    picture shows through an answer that came back see-through unasked, the picture stays: its own pixels, no change."""
+    from PIL import Image, ImageChops, ImageFilter
 
-    rest, brush, room, moved, whole, at = keep
+    rest, brush, room, moved, whole, at, _around = keep
     picture = picture.convert("RGBA")
+    shows_through = not has_transparency(rest)
+
+    def on_its_picture(answer: Any) -> Any:
+        return Image.alpha_composite(rest, answer) if shows_through else answer
+
     side = max(whole.size)
     clearly = False
     if brush.getbbox() is not None:
-        changed = changed_in(room, picture, rest)
+        changed = changed_in(room, on_its_picture(picture), rest)
         part = reached_from(brush, changed, room, side)
-        picture = toned(picture, rest, room, ImageChops.lighter(part, changed))
+        picture = on_its_picture(toned(picture, rest, room, ImageChops.lighter(part, changed)))
         clearly = ImageChops.multiply(changed, part).getbbox() is not None
         whole = whole.copy()
         whole.paste(laid_onto(rest, picture, part.filter(ImageFilter.GaussianBlur(KEEP_EDGE * side))), at)
@@ -3046,11 +3175,12 @@ def request_words(req: GenerateRequest, seed: int, capability: tuple[int, int]) 
 
 def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Path | None,
               info: dict[str, Any], cuda_works: Callable[[], bool] | None = None,
-              exit_later: Callable[[], None] | None = None) -> FastAPI:
+              exit_later: Callable[[], None] | None = None, warm: bool = False) -> FastAPI:
     """The /spellcast/* routes around `engine` (a QwenEngine, or anything with .ready, .loading, .has_vision, .lib,
     .generate(req, seed, references) and .cancel()). cuda_works(): whether CUDA still works after a failure (default:
     yes). exit_later(): what ends this process a moment after an answer that says CUDA broke (default: os._exit(3) a
-    second later)."""
+    second later). warm: the process was started for Omni-Texture (--first-stage), so the first use of a view is paid
+    now on the GPU thread, behind the model's load (warm_up)."""
     app = FastAPI(title="Qwen-Image 2.1 for Spellcast3D", docs_url=None, redoc_url=None, openapi_url=None)
     working = threading.Lock()      # one request at a time: a second one is refused, never queued behind the first
     state = {"broken": False}       # CUDA broke: no more pictures; the process exits
@@ -3153,6 +3283,8 @@ def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Pa
             paths: list[Path] = []
             extra: dict[str, Any] = {}
             try:
+                if hasattr(engine, "fit_card"):      # a budget the card and the PC have room for now
+                    engine.fit_card(req.model)
                 # the other model first, when it is the one loaded (its loading words are the progress meanwhile)
                 switched = use_model(req.model) if use_model is not None else None
                 progress.start(req.batch_count, steps, len(refs), (req.width, req.height))
@@ -3171,6 +3303,8 @@ def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Pa
                         init = mask = None
                         patch = change and patch_of(change[1].getbbox(), change[1].size)
                 start = {"init": init, "mask": mask} if init is not None else {}     # img2img's, when asked
+                if keep is not None and any(keep.around):
+                    start["around"] = keep.around
                 progress.box = fractions(window_place(keep), (req.width, req.height)) if keep is not None else None
                 made = engine.generate(drawn, seed, references, **start)
                 if req.given_dir:
@@ -3249,7 +3383,10 @@ def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Pa
             progress.stop()                 # no phases to report; the ring of warning lines starts empty
             try:
                 # either Qwen-Image 2.1 model runs the add-on: a switch only away from FLUX.3
-                if use_model is not None and getattr(engine, "model", None) not in QWEN_MODELS:
+                switch = getattr(engine, "model", None) not in QWEN_MODELS
+                if hasattr(engine, "fit_card"):      # a budget the card and the PC have room for now
+                    engine.fit_card(req.model if switch else None)
+                if use_model is not None and switch:
                     use_model(req.model)
                 with Image.open(req.picture) as opened:
                     picture = opened.convert("RGB")
@@ -3270,44 +3407,6 @@ def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Pa
         print(f"[spellcast] The albedo of {Path(req.picture).name} in {seconds:.1f} s.", flush=True)
         return JSONResponse({"image": str(Path(req.out)), "seconds": round(seconds, 1)})
 
-    @app.post("/spellcast/warm_up")
-    def warm_up(body: dict[str, Any] = Body(...)) -> JSONResponse:
-        """The first use of an Omni-Texture view paid now (QwenEngine.warm_omnitexture), on the GPU thread: a request
-        that comes meanwhile waits for it there (never "busy"); one under way already makes it needless.
-        -> {"queued"}."""
-        warm = getattr(engine, "warm_omnitexture", None)
-        if warm is None or state["broken"] or not engine.ready or working.locked():
-            return JSONResponse({"queued": False})
-        albedo = body.get("albedo") is not False
-
-        def work() -> None:
-            try:
-                seconds = warm(albedo)
-            except Cancelled:       # the cancel of a request waiting behind it (which stops that one too)
-                print("[spellcast] The warm-up stopped: the pictures waiting behind it were cancelled.", flush=True)
-                return
-            except Exception:
-                traceback.print_exc()
-                # As failed() does for a request (on the GPU thread already: cuda_works directly)
-                if not (engine.ready and cuda_works()):
-                    state["broken"] = True
-                    engine.ready = False
-                    print("[spellcast] The graphics card does not answer Qwen-Image any more after the warm-up's "
-                          "error: it stops now, and the hub starts it again for the next pictures.", flush=True)
-                    exit_later()
-                    return
-                print("[spellcast] The warm-up failed (above); the first view pays its first use instead.",
-                      flush=True)
-                return
-            finally:
-                progress.stop()
-            if seconds is not None:
-                print(f"[spellcast] Warmed up for Omni-Texture in {seconds:.1f} s (a {WARM_SIDE}x{WARM_SIDE} picture "
-                      "and its albedo): the first view starts as fast as the others.", flush=True)
-
-        gpu.submit(work)
-        return JSONResponse({"queued": True})
-
     def failed(failure: JSONResponse, again: str) -> JSONResponse:
         """A request's failure answer. A CUDA error can leave the GPU context unusable, and a model switch that could
         load neither model leaves none (use_model: ready false): then not ready any more (health, and any request
@@ -3322,6 +3421,38 @@ def build_app(engine: Any, gpu: GpuWorker, progress: Progress, projects_root: Pa
         exit_later()
         return error_response(500, BROKEN + " " + again, "restart")
 
+    def warm_up() -> None:
+        """The first use of an Omni-Texture view paid on the GPU thread (QwenEngine.warm_omnitexture), once the load
+        queued there before it is over: a request that comes meanwhile waits behind it (never "busy"), and one
+        served before it makes it needless."""
+        warm_omnitexture = getattr(engine, "warm_omnitexture", None)
+        if warm_omnitexture is None or state["broken"] or not engine.ready:
+            return
+        try:
+            seconds = warm_omnitexture()
+        except Cancelled:       # the cancel of a request waiting behind it (which stops that one too)
+            print("[spellcast] The warm-up stopped: the pictures waiting behind it were cancelled.", flush=True)
+            return
+        except Exception:
+            traceback.print_exc()
+            # As failed() does for a request (on the GPU thread already: cuda_works directly)
+            if not (engine.ready and cuda_works()):
+                state["broken"] = True
+                engine.ready = False
+                print("[spellcast] The graphics card does not answer Qwen-Image any more after the warm-up's "
+                      "error: it stops now, and the hub starts it again for the next pictures.", flush=True)
+                exit_later()
+                return
+            print("[spellcast] The warm-up failed (above); the first view pays its first use instead.", flush=True)
+            return
+        finally:
+            progress.stop()
+        if seconds is not None:
+            print(f"[spellcast] Warmed up for Omni-Texture in {seconds:.1f} s (a {WARM_SIDE}x{WARM_SIDE} picture "
+                  "and its albedo): the first view starts as fast as the others.", flush=True)
+
+    if warm:
+        gpu.submit(warm_up)
     return app
 
 
@@ -3346,6 +3477,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--first-model", choices=MODELS, default=None,
                    help="the model loaded first, when its files are there and this engine draws it: the one the artist "
                         "has picked, so no other is loaded before it (default: the Turbo)")
+    p.add_argument("--first-stage", choices=("images", "omnitexture"), default="images",
+                   help="the stage the hub started it for: for omnitexture the first use of a view is paid once the "
+                        "model is loaded (QwenEngine.warm_omnitexture), so the job's first view runs as fast as the "
+                        "others")
     p.add_argument("--text-encoder", default=manifest.DEFAULT_TEXT_ENCODER,
                    help=f"the text encoder's size: {', '.join(manifest.QWEN_TEXT_ENCODERS)} (a bigger one in --models "
                         "is read in its place when this one is not there)")
@@ -3436,6 +3571,47 @@ def startup_hint(exc: BaseException) -> str:
             f"and {sdcpp.START_AGAIN} again to repair it.")
 
 
+def file_mb(path: Path) -> int:
+    """A model file's size in MiB."""
+    return path.stat().st_size // 2 ** 20
+
+
+def start_plan(args: argparse.Namespace, device: dict[str, Any], files: dict[str, Path | None]) -> dict[str, Any]:
+    """The start's memory plan, made before the DLL is loaded -> {"card_mb" (the card's size, or --card-gb's),
+    "room" (what it has free for this process by the driver's count; None where that cannot be read, or --card-gb
+    emulates a card), "free_mb", "max_vram", "weights_mb", "sizes" (MB each component SD_PIN_PARAMS names would lock,
+    as its files hold them), "commit_mb", "own_mb" (ram.commit_free_mb, ram.committed_mb), "placement" (for the
+    card's budget), "fit" (set_pinning's: the page-locking that fits beside that budget, commit_plan)}."""
+    card_mb = int(args.card_gb * 1024) if args.card_gb else device["total_mb"]
+    # what the card has free for this process by the driver's count (CUDA's where the driver cannot tell)
+    room = None if args.card_gb else vram.room_mb(margin_mb=0)
+    free_mb = min(device["free_mb"] if room is None else room, card_mb)
+    max_vram = args.max_vram
+    if args.card_gb and max_vram is None:
+        max_vram = f"{max(args.card_gb - 2.0, 1.0):g}"     # what such a card has free, less sd.cpp's own reserve
+
+    def mb(*paths: Path | None) -> int:
+        return sum(file_mb(p) for p in paths if p is not None and p.is_file())
+
+    # one model at a time: Qwen-Image's (the bigger of its two denoisers that are there, and the files they share) or
+    # FLUX.3's three when they are there and weigh more (--placement gpu's budget fits whichever is loaded)
+    denoisers, flux3 = [files[name] for name in QWEN_MODELS], model_sets(files)["flux3"]
+    weights_mb = max(max(map(mb, denoisers)) + mb(files["vae"], files["llm"], files["vision"]), mb(*flux3.values()))
+    sizes = {"diffusion": max(map(mb, (*denoisers, flux3["diffusion"]))),
+             "text_encoder": max(mb(files["llm"], files["vision"]), mb(flux3["llm"]))}
+    placement = choose_placement(free_mb, weights_mb, args.placement, max_vram, args.prefix_cache, args.prefix_keep,
+                                 card_mb=card_mb)
+    commit_mb, own_mb = ram.commit_free_mb(), ram.committed_mb()
+
+    def fit(pins: str | None) -> str | None:
+        if placement["name"] != "offload":
+            return pins
+        return commit_plan(commit_mb, own_mb, placement["budget_mb"], pins, sizes)[0]
+
+    return {"card_mb": card_mb, "room": room, "free_mb": free_mb, "max_vram": max_vram, "weights_mb": weights_mb,
+            "sizes": sizes, "commit_mb": commit_mb, "own_mb": own_mb, "placement": placement, "fit": fit}
+
+
 def main() -> int:
     args = parse_args()
     sdcpp_dir, models = Path(args.sdcpp).resolve(), Path(args.models).resolve()
@@ -3473,8 +3649,10 @@ def main() -> int:
         cuda = Cuda()
         devices = cuda.devices()
         device = compute_device(devices, args.placement) if devices else None
+        # the budget before the DLL: what is page-locked must fit what Windows can still commit beside it
+        plan = start_plan(args, device, files) if device else None
         lib = load_runtime(sdcpp_dir, args.pin, in_ram=args.placement != "gpu", matmul=args.matmul,
-                           capability=device["capability"] if device else None)
+                           capability=device["capability"] if device else None, fit=plan["fit"] if plan else None)
     except Exception as exc:
         traceback.print_exc()
         print("[spellcast] " + startup_hint(exc), flush=True)
@@ -3499,19 +3677,14 @@ def main() -> int:
         return 2
     if len(devices) > 1:
         cuda.release_others(device["index"], devices)
-    card_mb = int(args.card_gb * 1024) if args.card_gb else device["total_mb"]
-    free_mb = min(device["free_mb"], card_mb)
-    max_vram = args.max_vram
-    if args.card_gb and max_vram is None:
-        max_vram = f"{max(args.card_gb - 2.0, 1.0):g}"     # what such a card has free, less sd.cpp's own reserve
-    # one model at a time: Qwen-Image's (the bigger of its two denoisers that are there, and the files they share) or
-    # FLUX.3's three when they are there and weigh more (--placement gpu's budget fits whichever is loaded)
-    denoiser = max((p.stat().st_size for name in QWEN_MODELS if (p := files[name]) is not None and p.is_file()),
-                   default=0)
-    qwen_mb = (denoiser + sum(p.stat().st_size for key in ("vae", "llm", "vision") if (p := files[key]) is not None)) \
-        // 2 ** 20
-    weights_mb = max(qwen_mb, sum(p.stat().st_size for p in flux3_there) // 2 ** 20)
-    placement = choose_placement(free_mb, weights_mb, args.placement, max_vram, args.prefix_cache, args.prefix_keep)
+    card_mb, room, free_mb, max_vram = plan["card_mb"], plan["room"], plan["free_mb"], plan["max_vram"]
+    weights_mb, placement = plan["weights_mb"], plan["placement"]
+    card_budget = placement["budget_mb"]
+    pinned = os.environ.get(PIN_ENV) or None
+    if placement["name"] == "offload":      # the budget beside what the engine page-locks now (commit_plan)
+        _, budget = commit_plan(plan["commit_mb"], plan["own_mb"], card_budget, pinned, plan["sizes"], unpin=False)
+        placement.update(budget_mb=budget, max_vram=gib(budget))
+    placement["locked_mb"] = locked_mb(pinned, plan["sizes"])
     placement["eager_load"] = args.eager_load == "on"
     placement["mmap"] = args.mmap == "on"
     placement["pin_params"] = os.environ.get(PIN_ENV) or None     # as asked of the engine (the reports name it)
@@ -3523,22 +3696,36 @@ def main() -> int:
     # a model runs as one that switched to it
     kept = files[default]
     diffusion_mb = kept.stat().st_size // 2 ** 20 if kept is not None and kept.is_file() else 0
-    placement["keep_params"] = keep_params(args.keep_params, placement["budget_mb"], diffusion_mb,
+    placement["keep_params"] = keep_params(args.keep_params, placement["picture_mb"], diffusion_mb,
                                            engine_knows=engine_pin.ENGINE_KEEPS_PARAMS or not sdcpp.is_pinned(lib))
     print("[spellcast] " + set_keep(placement["keep_params"]), flush=True)
     print("[spellcast] " + set_prefix_pass(device["capability"],
                                            engine_pin.ENGINE_PREFIX_PASS or not sdcpp.is_pinned(lib)), flush=True)
-    placement["prefix_pass"] = os.environ.get(PASS_ENV) == "1"     # as the engine sees it
+    placement["prefix_pass"] = os.environ.get(PASS_ENV)            # as the engine sees it
     placement["keep_params"] = os.environ.get(KEEP_ENV) == "1"      # as the engine sees it
-    placement["vae_direct"] = vae_direct(placement["budget_mb"], capability=device["capability"],
-                                         kept_mb=diffusion_mb if placement["keep_params"] else 0)
+    placement["kept_mb"] = diffusion_mb if placement["keep_params"] else 0
+    placement["vae_direct"] = vae_direct(placement["picture_mb"], capability=device["capability"],
+                                         kept_mb=placement["kept_mb"])
     placement["capability"] = tuple(device["capability"])     # first_block_cache_on's default per card
-    ram = free_ram_mb()
+    # fitted to the card before each request (QwenEngine.fit_card), unless the budget was given
+    placement["refit"] = room is not None and max_vram is None and placement["name"] == "offload"
+    print(f"[spellcast] Video memory budget {placement['budget_mb']:,} MB: "
+          + (f"set by --max-vram / --card-gb ({max_vram} GiB)" if max_vram is not None else
+             f"the {free_mb:,} MB the graphics card has free for Qwen-Image "
+             + ("by CUDA's count (the driver's cannot be read here), " if room is None else "by the driver's count, ")
+             + f"less {vram.MARGIN_MB:,} MB kept free for the desktop and other programs")
+          + (f", cut from {card_budget:,} MB to what Windows can still commit ({plan['commit_mb']:,} MB more, its RAM "
+             f"and page file together)" if placement["budget_mb"] < card_budget else "")
+          + ("; fitted to the card again before each request." if placement["refit"] else ".")
+          + f" Pictures are made as on a {card_mb / 1024:.0f} GB card ({placement['picture_mb']:,} MB).", flush=True)
+    ram_free = free_ram_mb()
     print(f"[spellcast] Starting Qwen-Image 2.1 ({quality}) on {args.host}:{args.port}: {device['name']} (sm_"
           f"{device['capability'][0]}{device['capability'][1]}, {device['total_mb']:,} MB, {device['free_mb']:,} MB "
           f"free" + (f", treated as {card_mb:,} MB" if args.card_gb else "") + f"); weights {weights_mb:,} MB; RAM "
-          f"free " + (f"{ram:,} MB" if ram is not None else "unknown") + f"; placement {placement}.", flush=True)
-    if placement["name"] == "offload" and ram is not None and ram < weights_mb:
+          f"free " + (f"{ram_free:,} MB" if ram_free is not None else "unknown") + "; commit free "
+          + (f"{plan['commit_mb']:,} MB" if plan["commit_mb"] is not None else "not limited") + f"; placement "
+          f"{placement}.", flush=True)
+    if placement["name"] == "offload" and ram_free is not None and ram_free < weights_mb:
         print("[spellcast] Less RAM is free than Qwen-Image's weights need: Windows will read them from the disk "
               "again and again, which is slow. Close other programs.", flush=True)
 
@@ -3564,9 +3751,10 @@ def main() -> int:
     import uvicorn
 
     info = {"gpu": device["name"], "vram_mb": device["total_mb"], "placement": placement["name"], "quality": quality,
-            "sheet_side": sheet_side(placement["budget_mb"]),
+            "sheet_side": sheet_side(placement["picture_mb"]),
             "sdcpp": sdcpp.PINNED_TAG if sdcpp.is_pinned(lib) else sdcpp.commit(lib)}
-    app = build_app(engine, gpu, progress, projects_root, info, cuda_works=cuda.works)
+    app = build_app(engine, gpu, progress, projects_root, info, cuda_works=cuda.works,
+                    warm=args.first_stage == "omnitexture")
     code = 0
     try:
         uvicorn.run(LoopbackGuard(app) if is_loopback(args.host) else app, host=args.host, port=args.port,
@@ -3581,4 +3769,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    import _stacks          # launchers/: the hub may ask for its threads' stacks (spellcast/toolwatch.py)
+    _stacks.answer_requests()
     sys.exit(main())
