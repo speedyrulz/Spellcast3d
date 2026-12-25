@@ -3,9 +3,6 @@
 Spellcast3D ships as a zip that holds everything it needs to start: a portable Python, a portable git (Windows) and
 the launcher scripts. The first start installs the rest, in the background, while the page is already open.
 
-> This wiki describes Spellcast3D 1.1.4. The download zips are 1.0.4: `tools\update.bat`
-> (Linux: `tools/update.sh`) brings them up to date. See [Updating](Updating).
-
 ## Requirements
 
 | | Minimum |
@@ -21,8 +18,8 @@ the Spellcast3D folder. On Linux you install git and a few other system packages
 
 ## Windows
 
-1. Download [`spellcast3d-1.0.4-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-windows.zip) (711 MB) from
-   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release.
+1. Download [`spellcast3d-1.1.4-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.4/spellcast3d-1.1.4-windows.zip) (715 MB) from
+   [Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4), the newest release.
 2. Unzip it to a **short path that uses only English letters**, for example straight into `C:\`. The zip holds a
    single folder, `spellcast3d`, so you end up with `C:\spellcast3d`.
    - Don't use the Desktop or the Downloads folder.
@@ -44,8 +41,8 @@ sudo apt install git curl unzip build-essential
 
 Then:
 
-1. Download [`spellcast3d-1.0.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.0.4/spellcast3d-1.0.4-linux.zip) (654 MB) from
-   [Spellcast3D 1.0.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.0.4), the newest release.
+1. Download [`spellcast3d-1.1.4-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.4/spellcast3d-1.1.4-linux.zip) (659 MB) from
+   [Spellcast3D 1.1.4](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.4), the newest release.
 2. Unzip it into a short path, for example your home folder. The zip holds one folder, `spellcast3d`.
 3. In a terminal, in that folder, run:
 
