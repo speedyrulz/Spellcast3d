@@ -180,6 +180,9 @@ class Hub:
     stage_tools: dict[str, list[str]] = field(default_factory=dict)
     fading: set[tuple[str, str]] = field(default_factory=set)      # (project, prop): its Omni-Texture being made
                                                                     # again without the image generator
+    copying: set[tuple[str, str]] = field(default_factory=set)     # (project, prop): being duplicated
+    # (project, prop) -> jobs of it being checked, not queued yet (submit_job): a duplicate waits for them as well
+    submitting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
     # (project, prop) -> hand paintings of its Omni-Texture being saved
     painting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
     procman: ProcessManager = field(init=False)
@@ -245,6 +248,7 @@ class Hub:
         its steps are made again (fade_omnitexture, take_off_omnitexture)."""
         self.check_steps_stay(project, prop_id)
         self.check_not_painting(project, [prop_id])
+        self.check_not_copying(project, [prop_id])
 
     def check_steps_stay(self, project: str, prop_id: str) -> None:
         """409 while an Omni-Texture job of the prop waits or runs (its result replaces the one shown), or its
@@ -275,6 +279,15 @@ class Hub:
         if any(self.painting[(project, prop_id)] for prop_id in prop_ids if isinstance(prop_id, str)):
             raise ProjectError("This prop's Omni-Texture is being painted on: your painting is being saved. Try "
                                "again in a moment.", 409)
+
+    def check_not_copying(self, project: Any, prop_ids: Any) -> None:
+        """409 while one of the props is being duplicated: what writes into its files then would be in the copy by
+        half. (Saves and imports wait for export_lock and import_lock instead, and a change of its entry alone is
+        noticed: propcopy.py.)"""
+        if isinstance(prop_ids, list) \
+                and any(copied == project and prop_id in prop_ids for copied, prop_id in list(self.copying)):
+            raise ProjectError(f"{'This prop' if len(prop_ids) == 1 else 'One of these props'} is being duplicated. "
+                               f"Wait until the copy is done, then try again.", 409)
 
     async def ready_omnitexture(self, project: str, prop_id: str, glb: Any, every: bool,
                                 mask: bool = False) -> dict[str, Any]:
@@ -469,6 +482,18 @@ class Hub:
             yield
         finally:
             self.importing[project] -= 1
+
+    @contextmanager
+    def submitting_job(self, project: Any, prop_ids: Any) -> Iterator[None]:
+        """While a job of these props is on its way into the queue: JobQueue.submit first waits for the project to be
+        read, and until then active_props does not have it. (A request that names no props is refused by submit.)"""
+        ids = prop_ids if isinstance(prop_ids, list) else []
+        keys = [(project, p) for p in ids if isinstance(project, str) and isinstance(p, str)]
+        self.submitting.update(keys)
+        try:
+            yield
+        finally:
+            self.submitting.subtract(keys)
 
 
 def _host_name(value: str) -> str:
@@ -1281,6 +1306,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         (omnitexture.steps): the page's Ctrl+Z and Ctrl+Y -> the prop. 404 no such step, 409 while an Omni-Texture
         job of the prop waits or runs."""
         hub.check_steps_stay(project, prop_id)
+        hub.check_not_copying(project, [prop_id])
         return await asyncio.to_thread(hub.store.omnitexture_step, project, prop_id, body.get("glb"))
 
     @app.post("/api/projects/{project}/props/{prop_id}/omnitexture/fade")
@@ -1335,6 +1361,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         for the front and the back a 3D job; 413 too big, 415 no picture."""
         await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the picture is read
         hub.check_steps_stay(project, prop_id)
+        hub.check_not_copying(project, [prop_id])
         hub.check_shape_pictures_stay(project, prop_id, side)
         data = await _read_body(request, MAX_UPLOAD_BYTES, f"This picture is too big. It can be "
                                 f"{MAX_UPLOAD_BYTES // (1024 * 1024)} MB at most.")
@@ -1347,6 +1374,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         one -> {"prop", "examples"}. 409 while an Omni-Texture job of the prop waits or runs, or for the front and the
         back a 3D job."""
         hub.check_steps_stay(project, prop_id)
+        hub.check_not_copying(project, [prop_id])
         hub.check_shape_pictures_stay(project, prop_id, side)
         return omnitexture_examples(project, prop_id, hub.store.take_omnitexture_example(project, prop_id, side))
 
@@ -1377,6 +1405,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     @app.delete("/api/projects/{project}/props/{prop_id}")
     def delete_prop(project: str, prop_id: str) -> dict[str, Any]:
         """-> {"ok", "deleted": the prop's folder in the project's deleted/, for the restore below}"""
+        hub.check_not_copying(project, [prop_id])
         return {"ok": True, "deleted": hub.store.delete_prop(project, prop_id)}
 
     @app.post("/api/projects/{project}/deleted/{name}/restore")
@@ -1392,6 +1421,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         front one is chosen, else the first (projects.add_images). The draft becomes a prop (named after the
         first file unless it has a name or a prompt)."""
         await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the upload is read
+        hub.check_not_copying(project, [prop_id])
         too_many = f"These are too many pictures at once. Import at most {MAX_IMAGE_UPLOADS}."
         _check_upload_size(request, MAX_IMAGE_UPLOADS * MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD,
                            f"These pictures are too big together. Import at most {MAX_IMAGE_UPLOADS} at once, each "
@@ -1447,6 +1477,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         """The example pictures of a multipart upload ("files" repeated, or "file"), after the prop's own -> the
         prop. More than MAX_REFERENCES in all: 400, said before any file is read into memory."""
         prop = await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the upload is read
+        hub.check_not_copying(project, [prop_id])
         have = len(prop["images"]["references"])
         _check_upload_size(request, MAX_REFERENCES * MAX_UPLOAD_BYTES + UPLOAD_OVERHEAD,
                            f"These pictures are too big together. Each example picture can be "
@@ -1474,6 +1505,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     @app.delete("/api/projects/{project}/props/{prop_id}/images/references")
     def delete_references(project: str, prop_id: str, path: str | None = None) -> dict[str, Any]:
         """?path=<one of images.references>: remove that example picture; without path: all of them -> the prop."""
+        hub.check_not_copying(project, [prop_id])
         return hub.store.remove_references(project, prop_id, path)
 
     @app.post("/api/projects/{project}/props/{prop_id}/images/viewport")
@@ -1482,6 +1514,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         painted on (the page's "Re-Render Viewport"), in place of the one before -> {"path"}, the job's from_viewport
         (adapters/images_common.py). With a "mask" part (Smart Mask: where the artist brushed) that is stored too."""
         await asyncio.to_thread(hub.store.get_prop, project, prop_id)       # 404 before the upload is read
+        hub.check_not_copying(project, [prop_id])
         _check_upload_size(request, MAX_VIEWPORT_BYTES + UPLOAD_OVERHEAD,
                            f"This picture is too big. It can be {MAX_VIEWPORT_BYTES // (1024 * 1024)} MB at most.")
         async with request.form(max_files=2, max_fields=4) as form:
@@ -1497,6 +1530,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.delete("/api/projects/{project}/props/{prop_id}/reference")
     def clear_references(project: str, prop_id: str) -> dict[str, Any]:
+        hub.check_not_copying(project, [prop_id])
         return hub.store.remove_references(project, prop_id)
 
     # ---- the artist's own 3D model (3D stage) ----------------------------------------------
@@ -1626,8 +1660,10 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                 raise ToolError(NO_OMNITEXTURE, 409)
             hub.check_not_fading(body.get("project"), body.get("prop_ids") or [])
             hub.check_not_painting(body.get("project"), body.get("prop_ids") or [])
-        return await hub.jobs.submit(body.get("stage"), body.get("project"), body.get("prop_ids"),
-                                     body.get("params"), body.get("tool"))
+        hub.check_not_copying(body.get("project"), body.get("prop_ids"))
+        with hub.submitting_job(body.get("project"), body.get("prop_ids")):
+            return await hub.jobs.submit(body.get("stage"), body.get("project"), body.get("prop_ids"),
+                                         body.get("params"), body.get("tool"))
 
     @app.get("/api/jobs")
     async def list_jobs(project: str | None = None) -> list[dict[str, Any]]:
@@ -1731,6 +1767,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         adapter = hub.adapter(paths.IMESH)
         await asyncio.to_thread(hub.store.project_dir, project)        # 404 first (and a project's name, to mark)
         with hub.importing_into(project):       # the project is not renamed while Instant Meshes writes into it
+            hub.check_not_copying(project, [prop_id])
             prop = await asyncio.to_thread(hub.store.get_prop, project, prop_id)
             if prop["retopo"].get("session_id") != session_id:
                 raise ProjectError("This viewer does not belong to this prop any more. "

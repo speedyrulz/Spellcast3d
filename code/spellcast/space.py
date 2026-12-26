@@ -47,6 +47,19 @@ LINKED = ("The project's \"deleted\" folder is a link to another place, so Spell
 
 # ---- looking ------------------------------------------------------------------------------------------
 
+def _long(path: Path) -> str:
+    """`path` for the file functions, however long the paths in it get: a file's path in deleted/ is up to 25
+    characters longer than in props/, and Windows refuses one over 260 unless it is told so (_extended)."""
+    return _extended(os.path.abspath(path)) if os.name == "nt" else str(path)
+
+
+def _extended(path: str) -> str:
+    """An absolute Windows path in the form that may be longer than 260 characters."""
+    if path.startswith("\\\\?\\"):
+        return path
+    return f"\\\\?\\UNC{path[1:]}" if path.startswith("\\\\") else f"\\\\?\\{path}"
+
+
 def _is_link(path: Path) -> bool:
     return os.path.islink(path) or is_junction(path)
 
@@ -79,7 +92,7 @@ def size_of(path: Path) -> int:
             return os.lstat(path).st_size
         except OSError:
             return 0
-    total, folders = 0, [path]
+    total, folders = 0, [Path(_long(path))]
     while folders:
         try:
             with os.scandir(folders.pop()) as entries:
@@ -314,7 +327,7 @@ def _remove(folder: Path) -> bool:
     that cannot be deleted now stays, and the rest goes."""
     if not _own_folder(folder):
         return not os.path.lexists(folder)
-    shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(_long(folder), ignore_errors=True)
     return not os.path.lexists(folder)
 
 

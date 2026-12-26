@@ -156,6 +156,38 @@ export async function deleteProp(propId) {
   return deleted;
 }
 
+const duplicating = new Set();   // "project/propId" of the props being duplicated now
+const NOT_IN_FILES = 'Something you painted or sculpted is not saved yet, so nothing was duplicated. Close any program '
+  + 'that has a file of this project open, and make sure the black Spellcast3D console window is open, then try again.';
+
+/** Whether the hub is duplicating the prop now: its button waits, so that a second click makes no second copy. */
+export const isDuplicating = (propId) => duplicating.has(`${projectId()}/${propId}`);
+
+/**
+ * Duplicates a prop with all it has, what was changed a moment ago included -> the new prop, right after it in the
+ * list; null when that is under way already, or another project was opened meanwhile (the copy is made all the same).
+ */
+export async function duplicateProp(propId) {
+  const project = projectId();
+  const key = `${project}/${propId}`;
+  if (duplicating.has(key)) return null;
+  duplicating.add(key);
+  try {
+    await flushSettings();
+    await placementsSaved();
+    await savesOnTheirWay.flushAll();
+    const { paintingNow, savePaintings } = await import('./stages/paintbar.js');   // (it imports this module)
+    await savePaintings();
+    if (hasUnsaved()) throw new Error(`${UNSAVED} Nothing was duplicated.`);
+    if (savesOnTheirWay.size || paintingNow()) throw new Error(NOT_IN_FILES);
+    const prop = await api('POST', `${propApi(project, propId)}/duplicate`);
+    if (projectId() === project) await reloadProject();
+    return projectId() === project ? prop : null;
+  } finally {
+    duplicating.delete(key);
+  }
+}
+
 /** Brings back a prop deleteProp took away (`deleted`: the name it gave) at its place in the list. */
 export async function restoreProp(deleted) {
   await api('POST', `${projectApi(projectId())}/deleted/${encodeURIComponent(deleted)}/restore`);

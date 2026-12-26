@@ -70,6 +70,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | DELETE | `/api/projects/{project}/deleted/{name}` | remove a deleted prop for good (409 while the project is busy or a file is open) |
 | GET | `/api/projects/{project}/space` | what the project uses on the disk, and its deleted props |
 | POST | `/api/projects/{project}/space/clear` | `{"deleted": true \| [names], "export_cache": true}`: remove deleted props for good, clear the export cache |
+| POST | `…/duplicate` | copy the prop, with its files, right after it; answers with the new prop. 409 while a job of it waits or runs, or when it changed meanwhile; 507 when the disk is full |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
 | POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj` |
