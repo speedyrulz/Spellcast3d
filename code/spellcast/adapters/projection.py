@@ -31,7 +31,7 @@ import httpx
 from .. import lods
 from ..projects import DEFAULT_STAGE_SETTINGS, high_poly, model_detail, omnitexture_used, retopo_size_name
 from . import variants
-from .base import StageContext, StageError
+from .base import StageContext, StageError, ToolNeedsRestart
 
 # Keep in sync with launchers/spellbake/settings.py (the worker checks them again).
 TEXTURE_SIZES = (512, 1024, 2048, 4096)
@@ -62,6 +62,14 @@ OWN_SETTINGS = ("The settings this prop was baked with could not be read, so its
 
 class Lost(StageError):
     """The tool stopped answering or restarted: whatever is left cannot be baked on it either."""
+
+
+def _lost(error: httpx.HTTPError) -> StageError:
+    """What a request that got no answer means. A connection that dropped or is refused: the tool died, though Windows may
+    take a moment to end the process (jobs.py waits for that, starts it again and sends the prop once more)."""
+    if isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)):
+        return ToolNeedsRestart(NOT_RESPONDING, crash=True)
+    return Lost(NOT_RESPONDING)
 
 
 def bake_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -177,7 +185,7 @@ async def _bake_lods(ctx: StageContext, prop: Mapping[str, Any], settings: dict[
             continue                    # its box was cleared, or LODs were switched off, while another was baked
         try:
             entry = await _bake_lod(variants.part(ctx, sizes, index, 1.0), prop, settings, variant, sources)
-        except Lost:
+        except (Lost, ToolNeedsRestart):
             raise
         except StageError as e:
             if ctx.cancelled():
@@ -327,7 +335,7 @@ async def _follow(ctx: StageContext, task_url: str) -> dict[str, Any]:
         try:
             response = await ctx.client.get(task_url, timeout=REQUEST_TIMEOUT)
         except httpx.HTTPError as e:
-            raise Lost(NOT_RESPONDING) from e
+            raise _lost(e) from e
         if response.status_code == 404:
             raise Lost("Instant Meshes restarted during the bake, so the bake was lost. Bake again.")
         status = _json(response)
@@ -341,7 +349,7 @@ async def _post(client: httpx.AsyncClient, url: str, body: dict[str, Any]) -> di
     try:
         response = await client.post(url, json=body, timeout=REQUEST_TIMEOUT)
     except httpx.HTTPError as e:
-        raise Lost(NOT_RESPONDING) from e
+        raise _lost(e) from e
     return _json(response)
 
 

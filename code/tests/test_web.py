@@ -32,8 +32,9 @@ NODE = shutil.which("node")
 pytestmark = pytest.mark.skipif(NODE is None, reason="Node.js is not installed")
 
 
-def _node(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([NODE, *args], capture_output=True, text=True, encoding="utf-8", timeout=120)
+def _node(*args: str, script: str | None = None) -> subprocess.CompletedProcess[str]:
+    """`script`: a long one, read from stdin (a command line on Windows ends at 32 767 characters)."""
+    return subprocess.run([NODE, *args], input=script, capture_output=True, text=True, encoding="utf-8", timeout=120)
 
 
 def test_stage_rules() -> None:
@@ -402,7 +403,7 @@ def test_the_lods_a_prop_lacks_and_has_are_the_hubs() -> None:
     script = (f"import {{ lodsBaked, lodsMissing }} from {json.dumps(RULES.as_uri())};\n"
               f"console.log(JSON.stringify({json.dumps(boxes)}.map((b) => [lodsMissing(b),\n"
               "  lodsBaked(b).map((lod) => [lod.number, lod.size, lod.entry.glb])])));")
-    run = _node("--input-type=module", "-e", script)
+    run = _node("--input-type=module", "-", script=script)
     assert run.returncode == 0, run.stderr
     page = json.loads(run.stdout)
     assert [missing for missing, _baked in page] == [lods.lods_missing(box) for box in boxes]

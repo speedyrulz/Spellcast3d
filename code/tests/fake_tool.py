@@ -140,13 +140,14 @@ class Bakes:
         self.tasks: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()
 
-    def start(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    def start(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]] | None:
         high, low, out_root = Path(body["high"]), Path(body["low"]), Path(body["out_root"])
         if not high.is_file() or not low.is_file():
             return 400, {"detail": "The high-poly mesh or the low-poly model does not exist."}
         if faults_now("FAKE_BAKE_DIE", fake_text(low), low):
             print("crashing now (fake)", flush=True)
-            os._exit(3)
+            threading.Timer(0.4, os._exit, (3,)).start()
+            return None         # the connection drops first, the process is gone a moment later (as on Windows)
         with self.lock:
             if any(t["state"] == "running" for t in self.tasks.values()):
                 return 409, {"detail": "Instant Meshes is already baking."}
@@ -818,7 +819,9 @@ def main() -> None:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
             parts = self.path.split("/")
             if self.path == "/spellcast/bake":
-                self.answer(*bakes.start(body))
+                answer = bakes.start(body)
+                if answer is not None:      # None: it dies, the connection closes without a word
+                    self.answer(*answer)
             elif self.path.startswith("/spellcast/bake/") and parts[-1] == "cancel":
                 self.answer(*bakes.cancel(parts[3]))
             elif self.path == "/spellcast/import":
