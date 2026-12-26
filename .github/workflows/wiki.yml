@@ -38,7 +38,9 @@ jobs:
             echo "::error::The wiki's repository could not be cloned. Turn the wiki on (Settings > Features > Wikis) and create its first page once on GitHub, then run this workflow again."
             exit 1
           fi
-          rsync -a --delete --exclude .git .github/wiki/ wiki-checkout/
+          # --checksum: both checkouts are seconds old, and rsync takes a file of the same size and time for unchanged
+          # (1.1.4 -> 1.1.5 in a link was never published)
+          rsync -a --checksum --delete --exclude .git .github/wiki/ wiki-checkout/
           cd wiki-checkout
           git add -A
           if git diff --cached --quiet; then
