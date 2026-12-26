@@ -29,7 +29,7 @@ the more time you save.
 
 ## Start here
 
-- **Download** [Spellcast3D 1.2.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.2.0): [Windows zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.2.0/spellcast3d-1.2.0-windows.zip) (715 MB) · [Linux zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.2.0/spellcast3d-1.2.0-linux.zip) (659 MB)
+- **Download** [Spellcast3D 1.3.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.3.0): [Windows zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.3.0/spellcast3d-1.3.0-windows.zip) (715 MB) · [Linux zip](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.3.0/spellcast3d-1.3.0-linux.zip) (659 MB)
 - **New user?** Read [Installation](Installation), then [Getting Started](Getting-Started).
 - **Something broken?** See [Troubleshooting](Troubleshooting).
 - **Selling what you make?** Check [Licences](Licences) first: some parts are non-commercial.
@@ -77,6 +77,6 @@ folder. On Windows that includes git; on Linux you install git and a few system 
 ## Links
 
 - Source code: [speedyrulz/Spellcast3d](https://github.com/speedyrulz/Spellcast3d)
-- Downloads: [Spellcast3D 1.2.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.2.0) · [all releases](https://github.com/speedyrulz/Spellcast3d/releases)
+- Downloads: [Spellcast3D 1.3.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.3.0) · [all releases](https://github.com/speedyrulz/Spellcast3d/releases)
 - Video demo: [YouTube](https://www.youtube.com/watch?v=PVsLIxGTDQM)
 - Community: [Discord](https://discord.gg/yg4dABJpyZ) · [Website](https://spellcast3d.com)
