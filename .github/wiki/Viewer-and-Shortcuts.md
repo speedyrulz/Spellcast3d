@@ -86,7 +86,8 @@ On the 3D and 3D-Refine viewports, the bottom-right corner holds these tools:
 | **Enter** / **Space** | a focused prop tile | select it |
 
 Undo is per stage: Ctrl+Z only takes back changes made in the stage on screen, newest first. A prop deleted in the
-Retopo stage comes back with Ctrl+Z in Retopo.
+Retopo stage comes back with Ctrl+Z in Retopo, until the page is reloaded; the project menu's
+[Deleted props and disk space…](Project-Files#deleted-props-and-disk-space) brings it back at any time.
 
 ## Display options
 

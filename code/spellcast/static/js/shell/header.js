@@ -15,6 +15,7 @@ import { attempt } from '../ui.js';
 import { shake } from './anim.js';
 import { hideTip, popupMenu, showTip } from './popups.js';
 import { openSettings } from './settings.js';
+import { openSpace } from './space.js';
 import { mountInstallCard } from './install.js';
 import { SKIPPABLE, STAGE_INFO, skipStage, skippedStages } from './stages.js';
 
@@ -152,6 +153,7 @@ export function mountHeader(host) {
         : { label: 'Rename…', icon: 'pencil', onClick: editName },
       { label: 'New project', icon: 'plus', hint: 'Starts empty; name it whenever you like', onClick: () => attempt(() => createProject()) },
       { label: 'Open project folder', icon: 'folder', onClick: () => attempt(() => api('POST', '/api/open-folder', { which: 'project', project: projectId() })) },
+      { label: 'Deleted props and disk space…', icon: 'trash', onClick: () => attempt(() => openSpace()) },
       ...(others.length ? ['sep', { heading: 'Recent projects' }] : []),
       ...others.map((p) => ({
         // A project whose file cannot be read: listed all the same, and opening it says why (the hub's message).
