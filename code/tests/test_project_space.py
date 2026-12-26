@@ -476,3 +476,17 @@ def test_nothing_is_ever_removed_by_itself(store: ProjectStore, client: TestClie
     store.clear_partial_meshes()
     store.tidy_deleted_props("P", [name[:8]])
     assert _files(_deleted(store)) == before and projects.PROP_ID_RE.match(name[:8])
+
+
+def test_a_deleted_prop_with_very_long_paths_goes_too(store: ProjectStore) -> None:
+    """A texture deep in an imported model's folders: past 260 characters, Windows deletes and measures it only in the
+    long form of its path."""
+    prop_id = _prop(store, "Barrel")
+    deep = store.prop_dir("P", prop_id) / "mesh" / "import_001" / ("a" * 90) / ("b" * 90) / ("c" * 90)
+    os.makedirs(space._long(deep))
+    with open(space._long(deep / "wood.png"), "wb") as file:
+        file.write(b"\0" * 5000)
+    name = store.delete_prop("P", prop_id)
+    assert space.usage(store, "P")["deleted"][0]["bytes"] >= 5000
+    assert space.remove_deleted(store, "P", [name]) == {"removed": [name], "left": 0}
+    assert not list(_deleted(store).iterdir())

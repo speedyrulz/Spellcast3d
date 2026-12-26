@@ -99,6 +99,18 @@ const RESTORED = 'The graphics card is back: the model shows the painting saved 
  */
 export const paintingNow = () => saving.size > 0 || waiting.size > 0 || [...painters].some((p) => p.painting());
 
+/**
+ * Saves every painting that waits, one whose save failed before too -> once each is in its files or has failed again
+ * (the artist is told why). For what copies a prop's files: paintingNow() then says whether something is left out.
+ */
+export async function savePaintings() {
+  await Promise.all([...waiting].map((flush) => flush()));
+  do {      // a save on its way, and the one that may follow it
+    await Promise.all(saving);
+    await new Promise((resolve) => setTimeout(resolve));
+  } while (saving.size);
+}
+
 /** Saves a painting into the bake whose GLB is `glb` (Projection's): the hub answers with the prop. */
 export function saveToBake({ project, propId, glb }, image) {
   const query = `width=${image.width}&height=${image.height}&glb=${encodeURIComponent(glb)}&map=${image.map}`;

@@ -546,7 +546,7 @@ pre.log {
 .tile:hover .tile-name, .tile.selected .tile-name { color: var(--text); }
 /* The pencil after the name renames the prop (so does a double click on the name): there on the selected
    prop, and on the others while the pointer or the keyboard is on them. The name and the pencil keep clear
-   of the bin (delete) on the right while that shows. */
+   of the two buttons (duplicate, delete) on the right while those show. */
 .tile-edit {
   flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin-left: 2px; padding: 0;
   border: 0; border-radius: 6px; background: none; color: var(--text-3); cursor: pointer;
@@ -556,21 +556,26 @@ pre.log {
 .tile:hover .tile-edit, .tile:focus-within .tile-edit, .tile.selected .tile-edit, .tile.shown .tile-edit { opacity: 1; }
 .tile-edit:hover, .tile-edit:focus-visible { color: var(--text); background: var(--surface-3); }
 .tile.renaming .tile-edit { display: none; }
-.tile:hover .tile-head, .tile:focus-within .tile-head, .tile-head:has(.tile-more.menu-open) { padding-right: 32px; }
+.tile:hover .tile-head, .tile:focus-within .tile-head, .tile-head:has(.tile-more.menu-open), .tile-head:has(.tile-copy.copying) { padding-right: 58px; }
 .tile-rename {
   flex: 1; min-width: 0; height: 22px; padding: 0 6px; border-radius: 6px; border: 1px solid var(--accent);
   background: var(--field); color: var(--text); font: 600 12.5px/1 var(--font); outline: none;
 }
-.tile-more {
+.tile-copy, .tile-more {
   position: absolute; right: 0; top: -1px;
-  display: grid; place-items: center; width: 28px; height: 22px; padding: 0;
+  display: grid; place-items: center; width: 26px; height: 22px; padding: 0;
   border: 1px solid var(--line-2); border-radius: 7px; color: var(--text-2); cursor: pointer;
   background: var(--surface-2); box-shadow: -10px 0 8px -2px var(--bg);
   opacity: 0; transition: opacity 0.15s, color 0.15s, background 0.15s;
 }
-.tile-more .icon { width: 16px; height: 16px; }
-.tile:hover .tile-more, .tile:focus-within .tile-more, .tile-more.menu-open { opacity: 1; }
-.tile-more:hover, .tile-more.menu-open { color: var(--text); background: var(--surface-3); }
+.tile-copy { right: 29px; }
+.tile-copy + .tile-more { box-shadow: none; }     /* (it would lie over the copy button) */
+.tile-copy .icon, .tile-more .icon { width: 16px; height: 16px; }
+.tile:hover :is(.tile-copy, .tile-more), .tile:focus-within :is(.tile-copy, .tile-more), .tile-more.menu-open { opacity: 1; }
+.tile-copy:hover, .tile-more:hover, .tile-more.menu-open { color: var(--text); background: var(--surface-3); }
+/* Being duplicated: a spinner in the button's place, wherever the pointer is. */
+.tile-copy.copying { opacity: 1; cursor: default; background: var(--surface-2); }
+.tile-copy .spinner { width: 13px; height: 13px; border-width: 2px; }
 
 /* The views of a multi-view prop, right of its tile while the pointer (or the keyboard) is on it: what the
    deck holds, each view cut to its slice with its side under it, and under them what the tile's tooltip

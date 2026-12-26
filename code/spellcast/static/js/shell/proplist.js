@@ -11,7 +11,8 @@
 // several views shows its picture (its Front view) as the top card of a small fanned deck; hovering it, or
 // reaching it with the keyboard, shows its views next to it, each with its side. Hovering a tile says its
 // status (hovering its check says what the check means); a click selects it and the workbench shows it,
-// the pencil after its name (or a double click on the name) renames it, the bin on its right deletes it (asked first;
+// the pencil after its name (or a double click on the name) renames it, the button on its right duplicates it (the copy
+// comes right after it, selected), the bin beside that deletes it (asked first;
 // Ctrl+Z in the stage it was deleted in brings it back, and so does the project menu's list of deleted props).
 // Tiles are kept per prop and only touched where something changed, so a long list stays smooth; their
 // pictures are the smallest there are (cropped.propPicture: the hub's thumbnail while it shows the prop's
@@ -21,7 +22,8 @@ import { fileUrl } from '../api.js';
 import { h, isTextField, plural } from '../dom.js';
 import { icon } from '../icons.js';
 import { bustFor, on, projectId } from '../store.js';
-import { deleteProp, renameProp, restoreProp } from '../actions.js';
+import { deleteProp, duplicateProp, isDuplicating, renameProp, restoreProp } from '../actions.js';
+import { spinner } from '../controls.js';
 import { attempt, confirmDialog, dialogOpen } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
 import { croppedPicture, propPicture } from '../cropped.js';
@@ -168,6 +170,10 @@ export function createPropList(handlers) {
       type: 'button', class: 'tile-edit', title: 'Rename this prop', 'aria-label': 'Rename',
       onclick: (e) => { e.stopPropagation(); startRename(t); },
     }, icon('pencil'));
+    const twin = h('button', {
+      type: 'button', class: 'tile-copy',
+      onclick: (e) => { e.stopPropagation(); duplicateTile(t); },
+    });
     const more = h('button', {
       type: 'button', class: 'tile-more', title: 'Delete this prop', 'aria-label': 'Delete',
       onclick: (e) => { e.stopPropagation(); deleteTile(t); },
@@ -223,11 +229,11 @@ export function createPropList(handlers) {
       // Reached with the keyboard (not by a click, which says where the pointer is anyway).
       onfocus: () => { if (tileEl.matches(':focus-visible')) peekNow(t); },
       onblur: () => hidePeek(),
-      // The name (with its pencil and its bin) over the picture: read first, like a card's title.
-    }, h('div', { class: 'tile-head' }, name, edit, more), pic, sizes, choice);
+      // The name (with its pencil, its copy button and its bin) over the picture: read first, like a card's title.
+    }, h('div', { class: 'tile-head' }, name, edit, twin, more), pic, sizes, choice);
     const t = {
-      id: prop.id, el: tileEl, pic, picture, holder, tag, badge, bar, barFill, name, more, sizes, sizesUnit, numberBox,
-      choice, src: undefined, placeholder: '', views: 0, deck: [], deckKey: '', state: undefined, badgeKind: '', fraction: '',
+      id: prop.id, el: tileEl, pic, picture, holder, tag, badge, bar, barFill, name, twin, more, sizes, sizesUnit, numberBox,
+      choice, copying: null, src: undefined, placeholder: '', views: 0, deck: [], deckKey: '', state: undefined, badgeKind: '', fraction: '',
       label: '', tip: '', propName: '', renaming: false, selected: null, shown: null, tabStop: false,
       numbers: [], sizesOffer: null, sized: '', choiceKey: '',
     };
@@ -451,6 +457,41 @@ export function createPropList(handlers) {
     if (i >= 0) deletions.splice(i, 1);
   });
 
+  /** The copy button of a tile: a spinner that takes no click while its prop is being duplicated. */
+  function paintCopying(t) {
+    const copying = isDuplicating(t.id);
+    if (copying === t.copying) return;
+    t.copying = copying;
+    t.twin.disabled = copying;
+    t.twin.classList.toggle('copying', copying);
+    t.twin.replaceChildren(copying ? spinner() : icon('copy'));
+    t.twin.title = copying ? 'Duplicating this prop…' : 'Duplicate this prop: its pictures, model, settings and results';
+    t.twin.setAttribute('aria-label', copying ? 'Duplicating' : 'Duplicate');
+  }
+
+  let focusNext = null;   // the prop whose tile takes the keyboard focus once it is drawn: a copy just made
+
+  /**
+   * The copy button on a tile: nothing is asked, since it takes nothing away (and the bin takes the copy back). A
+   * button that takes no click loses the keyboard focus: the tile keeps it meanwhile, then the copy's tile has it, or
+   * the button again when there is no copy - unless the artist went elsewhere.
+   */
+  async function duplicateTile(t) {
+    hideTip();
+    hidePeek();
+    const focused = document.activeElement === t.twin;
+    const work = attempt(() => duplicateProp(t.id));
+    if (focused) t.el.focus({ preventScroll: true });
+    paintCopying(t);
+    const made = await work;
+    paintCopying(t);
+    const stayed = focused && document.activeElement === t.el;
+    if (made) {
+      if (stayed) focusNext = made.id;
+      handlers.select(made.id);
+    } else if (stayed) t.twin.focus({ preventScroll: true });
+  }
+
   /** The bin on a tile: the prop goes after a question (its files are kept in the project's "deleted" folder). */
   async function deleteTile(t) {
     hideTip();
@@ -548,6 +589,11 @@ export function createPropList(handlers) {
         t.tabStop = stop === prop.id;
         t.el.tabIndex = t.tabStop ? 0 : -1;
       }
+      if (focusNext === prop.id) {
+        focusNext = null;
+        t.el.focus({ preventScroll: true });
+      }
+      paintCopying(t);
       paintPicture(t, prop);
       t.tag.hidden = !tileable(prop);
       const views = deckOf(prop);

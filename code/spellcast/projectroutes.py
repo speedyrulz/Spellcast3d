@@ -1,5 +1,5 @@
 """Routes of a project's own upkeep, apart from server.py (whose create_app registers them): the disk space it uses and
-the removal of its deleted props for good (space.py)."""
+the removal of its deleted props for good (space.py), and a prop duplicated (propcopy.py)."""
 
 from __future__ import annotations
 
@@ -8,11 +8,14 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Body, FastAPI
 
-from . import space
+from . import propcopy, space
 from .projects import ProjectError
 
 if TYPE_CHECKING:
     from .server import Hub
+
+BEING_WORKED_ON = ("This prop is being worked on: a job of it waits or runs. Duplicate it once that is done, or cancel "
+                   "the job first.")
 
 
 def register(app: FastAPI, hub: Hub) -> None:
@@ -58,3 +61,35 @@ def register(app: FastAPI, hub: Hub) -> None:
                     cleared = await asyncio.to_thread(space.clear_export_cache, hub.store, project)
             answer["left"] += cleared["left"]
         return answer
+
+    @app.post("/api/projects/{project}/props/{prop_id}/duplicate")
+    async def duplicate_prop(project: str, prop_id: str) -> dict[str, Any]:
+        """A copy of the prop with all it has, right after it in the list (propcopy.duplicate_prop) -> the new prop.
+        It answers once the files are copied, which can take a minute. 409 for a draft, while a job of the prop waits
+        or runs or its Omni-Texture is being changed, while something else changes the project's files, and when the
+        prop changed meanwhile; 507 when the disk is full.
+
+        Meanwhile nothing writes into the prop's files: imports, saves, painting and sculpting wait for the two locks,
+        and the rest is refused (Hub.check_not_copying)."""
+        def check_no_job() -> None:
+            if hub.submitting[(project, prop_id)] or prop_id in hub.jobs.active_props(project):
+                raise ProjectError(BEING_WORKED_ON, 409)
+
+        def check_idle() -> None:
+            check_no_job()
+            hub.check_omnitexture_idle(project, prop_id)
+
+        prop = await asyncio.to_thread(hub.store.get_prop, project, prop_id)
+        if prop["draft"]:
+            raise ProjectError(propcopy.NOTHING_YET, 409)
+        check_idle()                                    # said at once, not after another prop's long save
+        async with hub.import_lock, hub.export_lock:
+            check_idle()
+            if hub.importing[project]:                  # a removal, a folder's import or an Accept: they take no lock
+                raise ProjectError(hub.busy_reason(project), 409)
+            hub.copying.add((project, prop_id))
+            try:
+                with hub.importing_into(project):
+                    return await asyncio.to_thread(propcopy.duplicate_prop, hub.store, project, prop_id, check_no_job)
+            finally:
+                hub.copying.discard((project, prop_id))

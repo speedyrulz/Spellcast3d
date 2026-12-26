@@ -7,6 +7,7 @@ import { icon } from './js/icons.js';
 import { RUNNING, emit, imageTool, on, store } from './js/store.js';
 import { loadModels, openLastProject, pollStatusSoon } from './js/actions.js';
 import { mountHeader } from './js/shell/header.js';
+import { mountAlerts } from './js/shell/alerts.js';
 import { mountCalibrationNotice } from './js/shell/calibration.js';
 import { mountShell } from './js/shell/shell.js';
 
@@ -32,6 +33,7 @@ async function boot() {
   mountHeader(document.getElementById('topbar'));
   mountCalibrationNotice(document.getElementById('notices'));
   const shell = mountShell(app);
+  mountAlerts();
   pollStatusSoon(0);
   api('GET', '/api/settings').then((s) => { store.settings = s; }).catch(() => {});
   try {

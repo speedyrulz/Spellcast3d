@@ -51,8 +51,10 @@ Spellcast3D reopens the last project you had open.
   - hollow dot: ready to review
   - dimmed: not reachable yet
 
-  Click a tile to select the prop. Click the pencil, or double-click the name, to rename it. The bin deletes it,
-  and Ctrl+Z, in the same stage, brings it back. A prop made from several views shows a small fanned deck; hover it
+  Click a tile to select the prop. Click the pencil, or double-click the name, to rename it. The copy
+  button duplicates it: its pictures, model, settings and results become a new prop right after it ("Barrel 2"),
+  independent of the first and taking as much disk space again. The bin deletes it, and Ctrl+Z, in the same stage,
+  brings it back. A prop made from several views shows a small fanned deck; hover it
   to see the views.
 - **Workbench (right).** The selected prop in the current stage.
 - **Call to action (bottom left).** The big warm button, for example **Generate 3D ↓**, goes down to the next
