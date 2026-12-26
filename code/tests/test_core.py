@@ -1225,7 +1225,7 @@ def test_job_cancel(tmp_path: Path) -> None:
             waiting = await queue.submit("images", "Demo", ids[:1])
             cancelled = queue.cancel(waiting["id"])
             assert cancelled["status"] == "cancelled" and cancelled["finished"] and _states(cancelled) == ["cancelled"]
-            while queue.get(running["id"])["status"] != "running":
+            while not forge.calls:          # (it runs a moment before its first prop is with the tool)
                 await asyncio.sleep(0.05)
             await asyncio.sleep(0.3)
             assert _states(queue.get(running["id"])) == ["working", "waiting", "waiting"]
@@ -1355,7 +1355,7 @@ def test_a_prop_saved_in_full_after_a_cancel_counts_as_finished(tmp_path: Path) 
             queue = JobQueue(pm, store, pm.settings, {"forge": tool}, pm.client)
             queue.start()
             job = await queue.submit("images", "Demo", ids, {"mode": "finish_after_cancel"})
-            while queue.get(job["id"])["status"] != "running":
+            while not tool.calls:
                 await asyncio.sleep(0.05)
             await asyncio.sleep(0.3)
             queue.cancel(job["id"])

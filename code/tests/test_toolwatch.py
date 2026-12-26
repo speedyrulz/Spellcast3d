@@ -588,11 +588,19 @@ def test_a_tool_the_watch_only_observes_is_noted_once_and_never_stopped(tmp_path
             tp = await pm.ensure_running("qwen")
             request = asyncio.create_task(client.post(f"{tp.base_url}/spellcast/generate",
                                                       json=_picture(tmp_path, "a lamp FAKE_FREEZE"), timeout=60))
+
+            def notes() -> list[str]:
+                return [r.getMessage() for r in caplog.records if "the watch only observes it" in r.getMessage()]
+
             with caplog.at_level(logging.WARNING, logger="spellcast.procman"):
-                await asyncio.sleep(7.0)                # past the limit twice over
+                # (a loaded PC lags, and a note of the idle card that came first wakes the tool for its stacks)
+                until = time.monotonic() + 30
+                while not notes() and time.monotonic() < until:
+                    await asyncio.sleep(0.1)
+                await asyncio.sleep(5.0)                # past the limit twice over
             assert tp.state == READY and tp.fault is None and not tp.faulted.is_set() and tp.alive()
             assert not request.done()
-            noted = [r.getMessage() for r in caplog.records if "the watch only observes it" in r.getMessage()]
+            noted = notes()
             assert len(noted) == 1, noted
             assert noted[0].startswith("Fake qwen showed no sign of work for ") and "page faults" in noted[0]
             request.cancel()
