@@ -29,6 +29,13 @@ export { fadeIn } from '../shell/anim.js';
 export const boxFile = (box, rel, stage) => fileUrl(projectId(), box.id, rel, bustFor(stage, box.id));
 
 /**
+ * URL of the GLB or a map of the bake a prop has now. A bake never changes its files' names (a new one has a folder of
+ * its own), so the address stays the same while a job bakes the prop's LODs: the model on screen stays the one that was
+ * painted, and is never read anew while its painting is still on its way into these files.
+ */
+export const bakeFile = (box, rel) => fileUrl(projectId(), box.id, rel, store.openStamp);
+
+/**
  * URL of the page's snapshot of a prop's `stage` result (thumbs.js), or null. A picture's thumbnail
  * ('images') only while it shows the prop's picture as it is now (store.thumbOf).
  */
@@ -42,7 +49,10 @@ export function finishedModel(box) {
   const stage = finishedStage(box);
   if (!stage) return null;
   const obj = stage === 'retopo';
-  return { url: boxFile(box, obj ? box.retopo.obj : box[stage].glb, stage), kind: obj ? 'obj' : 'glb', snapshot: thumbUrl(box, stage) };
+  return {
+    url: stage === 'projection' ? bakeFile(box, box.projection.glb) : boxFile(box, obj ? box.retopo.obj : box[stage].glb, stage),
+    kind: obj ? 'obj' : 'glb', snapshot: thumbUrl(box, stage),
+  };
 }
 
 export const findBox = (id) => (id ? boxesOf().find((b) => b.id === id) || null : null);
@@ -96,13 +106,14 @@ export function rowUnfinished(stage) {
  * The stage's own button over its call to action (view.rowAction), which works on the props right in
  * this stage, without going on: every prop ready for `stage` that lacks a fresh result there
  * (rules.rowPlan). null when there is none, or when it is only the prop on the workbench, whose own
- * button does it - once it shows (forOneShows). words: the start of its label ("Bake" -> "Bake 3 props"); icon: its icon.
+ * button does it - once it shows (ownShows: forOneShows). words: the start of its label ("Bake" -> "Bake 3 props");
+ * icon: its icon.
  */
-export function rowAction(stage, shownId, words, iconName) {
+export function rowAction(stage, shownId, words, iconName, ownShows = forOneShows(stage)) {
   const work = () => rowPlan(stage, boxesOf(), liveDeps());
   const plan = work();
   const count = planCount(plan, stage);
-  if (!count || (count === 1 && plan[0][1][0] === shownId && forOneShows(stage))) return null;
+  if (!count || (count === 1 && plan[0][1][0] === shownId && ownShows)) return null;
   return {
     label: `${words} ${plural(count, 'prop')}`,
     icon: iconName,

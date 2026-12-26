@@ -8,11 +8,18 @@ launchers/bake_worker.py in the imesh venv, a child process per bake. This modul
 side and pure Python: it checks the prop's inputs and settings, starts the bake, follows its
 progress (and cancels it when the job is cancelled) and turns the result into the prop's
 "projection" block. ImeshAdapter.run_stage calls run() for ctx.stage == "projection".
+
+A prop that asks for LODs (lods.py) has its smaller clean meshes baked after its own bake, one by one, each saved as
+soon as it is made (ctx.save). While its own bake is fresh a job bakes the LODs it lacks and nothing else, with the
+settings that bake was made with: that bake can be painted, and nothing a job does to the LODs replaces it. Two
+parameters of the job say more: "again" bakes the prop itself again, then its LODs; "only_lods" lists the props whose
+own bake must stay whatever happened since the artist clicked.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import time
 from pathlib import Path
@@ -21,8 +28,10 @@ from urllib.parse import quote
 
 import httpx
 
-from ..projects import DEFAULT_STAGE_SETTINGS, high_poly, model_detail, omnitexture_used
-from .base import StageContext, StageError
+from .. import lods
+from ..projects import DEFAULT_STAGE_SETTINGS, high_poly, model_detail, omnitexture_used, retopo_size_name
+from . import variants
+from .base import StageContext, StageError, ToolNeedsRestart
 
 # Keep in sync with launchers/spellbake/settings.py (the worker checks them again).
 TEXTURE_SIZES = (512, 1024, 2048, 4096)
@@ -40,6 +49,27 @@ REQUEST_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 
 NOT_RESPONDING = ("Instant Meshes stopped answering during the bake. Restart it in Settings > Debugging "
                   "and bake again.")
+BAKE_KEPT = "The bake itself is kept. Not baked yet: {sizes}."
+OUT_OF_DATE = ("The bake of this prop is out of date by now, and LODs are baked beside an up-to-date bake alone. "
+               "Nothing was replaced: bake the prop again when you want it new.")
+UP_TO_DATE = "The bake of this prop and its LODs are up to date, so nothing was baked."
+NO_LODS_ASKED = "This prop lacks no LODs any more, so nothing was baked."
+STOPPED = "The prop changed while its LODs were baked, which makes its bake out of date, so the rest was not baked."
+LOW_CHANGED = "Its clean mesh was replaced while it was baked. Bake the LODs again."
+OWN_SETTINGS = ("The settings this prop was baked with could not be read, so its LODs were baked with those it has "
+                "now.")
+
+
+class Lost(StageError):
+    """The tool stopped answering or restarted: whatever is left cannot be baked on it either."""
+
+
+def _lost(error: httpx.HTTPError) -> StageError:
+    """What a request that got no answer means. A connection that dropped or is refused: the tool died, though Windows may
+    take a moment to end the process (jobs.py waits for that, starts it again and sends the prop once more)."""
+    if isinstance(error, (httpx.NetworkError, httpx.RemoteProtocolError)):
+        return ToolNeedsRestart(NOT_RESPONDING, crash=True)
+    return Lost(NOT_RESPONDING)
 
 
 def bake_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -86,16 +116,139 @@ def _number(value: Any, label: str) -> float:
     return number
 
 
+def check_params(params: Mapping[str, Any]) -> None:
+    """The job's own parameters, "again" and "only_lods" (the module doc). Raises StageError."""
+    if not isinstance(params.get("again", False), bool):
+        raise StageError('"again" must be true or false.')
+    only = params.get("only_lods", [])
+    if not isinstance(only, list) or not all(isinstance(prop_id, str) for prop_id in only):
+        raise StageError('"only_lods" must be a list of prop ids.')
+
+
 async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
-    """Bake one prop -> the patch for prop["projection"] (paths relative to the prop folder)."""
+    """Bake one prop -> the patch for prop["projection"] (paths relative to the prop folder); {} when all of it is
+    saved already (ctx.save)."""
     settings = bake_settings(params)
+    check_params(params)
+    fresh = lods.bake_fresh(prop, ctx.prop_dir)
+    only_lods = ctx.prop_id in params.get("only_lods", [])
+    if only_lods or ctx.saved:          # (saved: a fault of the tool cut this job short after the bake)
+        if not fresh:
+            raise StageError(OUT_OF_DATE if only_lods else STOPPED)
+    elif not fresh or params.get("again") or not (prop["projection"].get("settings") or {}).get("lods"):
+        return await _bake_all(ctx, prop, settings)
+    sizes = lods.lods_missing(prop, ctx.prop_dir)
+    if sizes and ctx.save is not None:
+        settings = await asyncio.to_thread(_settings_of, ctx, prop["projection"]["glb"], settings)
+        await _bake_lods(ctx, prop, settings, sizes, 0, _sources(ctx, prop))
+    elif ctx.warn is not None and not ctx.saved:
+        ctx.warn(NO_LODS_ASKED if only_lods else UP_TO_DATE)
+    return {}
+
+
+async def _bake_all(ctx: StageContext, prop: Mapping[str, Any], settings: dict[str, Any]) -> dict[str, Any]:
+    """The prop's own bake -> its patch, as run gives it. With LODs to bake, or some of an older bake to clear away,
+    it is saved at once and the LODs come after it."""
     high_rel, low_rel = _inputs(ctx, prop)
     detail_rel = model_detail(prop.get("mesh") or {})
+    wanted = [variant["size"] for variant in lods.wanted(prop)]
+    if ctx.save is None or not (wanted or (ctx.prop_dir / lods.FOLDER).is_dir()):
+        return await _bake(ctx, settings, high_rel, low_rel, detail_rel)
+    sources = _sources(ctx, prop)
+    own = next((v["size"] for v in prop["retopo"].get("variants") or [] if v["obj"] == low_rel), None)
+    sizes = [own, *wanted] if wanted else []
+    patch = await _bake(variants.part(ctx, sizes, 0, 1.0) if sizes else ctx, settings, high_rel, low_rel, detail_rel)
+    saved = await ctx.save(patch)
+    await asyncio.to_thread(lods.tidy, ctx.prop_dir, saved)
+    if wanted:
+        await _bake_lods(ctx, saved, settings, sizes, 1, sources)
+    return {}
+
+
+async def _bake_lods(ctx: StageContext, prop: Mapping[str, Any], settings: dict[str, Any], sizes: list[float],
+                     first: int, sources: tuple[Any, ...]) -> None:
+    """The LODs of sizes[first:], each saved as soon as it is made. One that fails is told and the others are baked all
+    the same; when none is made and the prop's own bake was not either (`first` 0), the first failure is raised.
+    `prop` is the prop as it was last saved, `sources` the high poly's files as its bake took them (_sources)."""
+    failed: variants.Failed = []
+    made = first
+    for index in range(first, len(sizes)):
+        size = sizes[index]
+        ctx.lacks = _lacking(prop, ctx.prop_dir)
+        if ctx.cancelled():
+            return
+        if not lods.bake_fresh(prop, ctx.prop_dir) or _sources(ctx, prop) != sources:
+            failed.append((size, StageError(STOPPED)))
+            break
+        variant = next((v for v in lods.wanted(prop) if v["size"] == size), None)
+        if variant is None:
+            continue                    # its box was cleared, or LODs were switched off, while another was baked
+        try:
+            entry = await _bake_lod(variants.part(ctx, sizes, index, 1.0), prop, settings, variant, sources)
+        except (Lost, ToolNeedsRestart):
+            raise
+        except StageError as e:
+            if ctx.cancelled():
+                raise
+            failed.append((size, e))
+            continue
+        prop = await ctx.save({"lods": [entry]})
+        made += 1
+    ctx.lacks = "" if made or not failed else ctx.lacks
+    if failed and not made:
+        raise failed[0][1]
+    if failed and ctx.warn is not None:
+        ctx.warn(" ".join(f"LOD of {retopo_size_name(size)} vertices: {e}" for size, e in failed))
+
+
+async def _bake_lod(ctx: StageContext, prop: Mapping[str, Any], settings: dict[str, Any], variant: dict[str, Any],
+                    sources: tuple[Any, ...]) -> dict[str, Any]:
+    """One LOD, in its own folder -> its entry of projection.lods."""
+    main, size = prop["projection"], variant["size"]
+    if not (ctx.prop_dir / variant["obj"]).is_file():
+        raise StageError("Its clean mesh is missing. Make it again in the Retopo stage.")
+    patch = await _bake(ctx, settings, main.get("source_mesh") or high_poly(dict(prop)), variant["obj"],
+                        main.get("source_detail") if main.get("source_mesh") else model_detail(prop.get("mesh") or {}),
+                        lods.folder(size))
+    if patch["stale"]:
+        raise StageError(LOW_CHANGED if _sources(ctx, prop) == sources else STOPPED)
+    return {"size": size, "of": main["glb"], **{key: patch[key] for key in
+                                                ("source_retopo", "glb", "fbx", "obj", "maps", "stats")}}
+
+
+def _sources(ctx: StageContext, prop: Mapping[str, Any]) -> tuple[Any, ...]:
+    """The files the prop's bakes take the surface from, as they are now: a LOD baked from another model than the
+    prop's own bake would not match it."""
+    files = [file for file in (high_poly(dict(prop)), model_detail(prop.get("mesh") or {})) if file]
+    return (*files, *_signature(*(ctx.prop_dir / file for file in files)))
+
+
+def _lacking(prop: Mapping[str, Any], prop_dir: Path) -> str:
+    """What the artist is told when the LODs are cut short."""
+    sizes = [f"the LOD of {retopo_size_name(size)} vertices" for size in lods.lods_missing(prop, prop_dir)]
+    return BAKE_KEPT.format(sizes=", ".join(sizes)) if sizes else ""
+
+
+def _settings_of(ctx: StageContext, glb: str, now: dict[str, Any]) -> dict[str, Any]:
+    """The settings a bake was made with, from the bake.json beside its GLB, so its LODs look like it; `now`, those the
+    prop has now, when it cannot be read."""
+    try:
+        made = json.loads((ctx.prop_dir / glb).with_name("bake.json").read_text(encoding="utf-8"))["settings"]
+        return bake_settings({key: made[key] for key in now})
+    except (OSError, ValueError, KeyError, TypeError, StageError):
+        if ctx.warn is not None:
+            ctx.warn(OWN_SETTINGS)
+        return now
+
+
+async def _bake(ctx: StageContext, settings: dict[str, Any], high_rel: str, low_rel: str, detail_rel: str | None,
+                folder: str = "projection") -> dict[str, Any]:
+    """One bake into a new bake_NNN/ of `folder` -> its patch (paths relative to the prop folder)."""
     high, low = ctx.prop_dir / high_rel, ctx.prop_dir / low_rel
     detail = ctx.prop_dir / detail_rel if detail_rel else None
     inputs = [high, low, *([detail] if detail is not None else [])]
     inputs_before = _signature(*inputs)
-    out_root = ctx.prop_dir / "projection"
+    out_root = ctx.prop_dir / folder
     out_root.mkdir(parents=True, exist_ok=True)
     body = {"high": str(high.resolve()), "low": str(low.resolve()),
             "detail": str(detail.resolve()) if detail is not None else None, "out_root": str(out_root.resolve()),
@@ -182,9 +335,9 @@ async def _follow(ctx: StageContext, task_url: str) -> dict[str, Any]:
         try:
             response = await ctx.client.get(task_url, timeout=REQUEST_TIMEOUT)
         except httpx.HTTPError as e:
-            raise StageError(NOT_RESPONDING) from e
+            raise _lost(e) from e
         if response.status_code == 404:
-            raise StageError("Instant Meshes restarted during the bake, so the bake was lost. Bake again.")
+            raise Lost("Instant Meshes restarted during the bake, so the bake was lost. Bake again.")
         status = _json(response)
         if status.get("state") != "running":
             return status
@@ -196,7 +349,7 @@ async def _post(client: httpx.AsyncClient, url: str, body: dict[str, Any]) -> di
     try:
         response = await client.post(url, json=body, timeout=REQUEST_TIMEOUT)
     except httpx.HTTPError as e:
-        raise StageError(NOT_RESPONDING) from e
+        raise _lost(e) from e
     return _json(response)
 
 

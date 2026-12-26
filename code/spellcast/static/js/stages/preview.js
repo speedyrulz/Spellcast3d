@@ -12,6 +12,7 @@ import { icon } from '../icons.js';
 import { progressBar, spinner } from '../controls.js';
 import { mapBar } from '../mapbar.js';
 import { projectId } from '../store.js';
+import { reloadProject } from '../actions.js';
 import { toast } from '../ui.js';
 import { discordCorner, donateCorner, emptyState } from './common.js';
 import { placeBar } from './placebar.js';
@@ -196,6 +197,10 @@ export function toastSaved(what, answer) {
   else toast(saved, 'success');
 }
 
+/** After a save that warned of something: LODs whose files are gone are out of the project as it is read again, so the
+ * page offers to bake them. */
+export const rereadLods = () => reloadProject().catch((e) => console.warn(e));
+
 /**
  * The [.glb] [.fbx] [.obj] buttons of a prop's model under a small caption: a press asks the hub to
  * write that file into the prop's folder in the project's export folder (POST .../export {stage, format};
@@ -242,6 +247,7 @@ export function exportButtons(stage, { before = null } = {}) {
       await before?.();
       const answer = await api('POST', `${propApi(pid, id)}/export`, { stage: stageNow(), format });
       toastSaved(answer?.shown || answer?.files?.[0] || `${name}.${format}`, answer);
+      if (answer?.warnings?.length) rereadLods();
     } catch (e) {
       toast(e.message || String(e), 'error');
     } finally {

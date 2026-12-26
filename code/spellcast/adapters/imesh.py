@@ -176,6 +176,7 @@ class ImeshAdapter(ToolAdapter):
     def check_settings(self, stage: str, settings: dict[str, Any]) -> None:
         if stage == "projection":
             projection.bake_settings(settings)
+            projection.check_params(settings)
         else:
             _retopo_params(settings)
             variants.sizes_of(settings)

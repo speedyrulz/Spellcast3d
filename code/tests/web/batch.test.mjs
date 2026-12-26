@@ -723,6 +723,33 @@ function fakeHub(project) {
 
 const said = () => toasts.children.map((t) => t.byClass('toast-text')[0].textContent);
 
+test('a bake that ends failed may have saved a new bake (only a LOD failed): the project is read again at once, not at the end of the job', async () => {
+  const hub = fakeHub('Batch');
+  try {
+    toasts.replaceChildren();
+    const baked = (n) => ({ ...prop(1, true), projection: { ...prop(1).projection, glb: `projection/bake_00${n}/projection.glb` } });
+    const job = (states, extra) => ({ ...batchJob('b1', states), stage: 'projection', tool: 'imesh', project: 'Batch', ...extra });
+    hub.props = [baked(1), prop(2, true)];
+    hub.next = () => job({ p_1: 'waiting', p_2: 'waiting' }, { status: 'queued', current_prop: null });
+    await openProject('Batch');
+    await hub.tick();
+    await startJob('projection', ['p_1', 'p_2']);
+    await hub.tick();
+    const reads = hub.reads;
+    hub.props = [baked(2), prop(2, true)];
+    const errors = { p_1: 'Instant Meshes stopped.' };
+    hub.jobs = [job({ p_1: 'failed', p_2: ['working', 0.1] }, { errors })];
+    await hub.poll();
+    assert.equal(jobFor('projection', 'p_1'), null, 'it can be painted again');
+    assert.deepEqual([hub.reads, store.project.props[0].projection.glb], [reads + 1, 'projection/bake_002/projection.glb']);
+    assert.deepEqual(store.jobErrors, { 'projection:p_1': errors.p_1 });
+    await hub.poll();
+    assert.equal(hub.reads, reads + 1, 'once');
+  } finally {
+    hub.close();
+  }
+});
+
 test('a prop that finishes shows its model at once, one that fails says why at once; the job\'s end adds only its toast', async () => {
   const hub = fakeHub('Batch');
   try {

@@ -208,7 +208,8 @@ def test_props_get_a_projection_block_that_goes_stale_with_its_inputs(tmp_path: 
     pid = prop["id"]
     assert prop["projection"] == {"settings": DEFAULT_STAGE_SETTINGS["projection"], "glb": None, "fbx": None,
                                   "obj": None, "maps": [], "source_mesh": None, "source_detail": None,
-                                  "source_retopo": None, "stale": False, "stats": None}
+                                  "source_retopo": None, "source_size": None, "stale": False, "stats": None,
+                                  "lods": []}
     assert prop["mesh"]["imported"] is None
 
     def stale_after(stage: str, patch: dict[str, Any]) -> bool:

@@ -747,6 +747,57 @@ export function omniTakeOff(box, { canRun = true, job = false, changing = false 
 export const bakeFresh = (box) => !!box.projection?.glb && !box.projection.stale
   && (!box.projection.source_mesh || box.projection.source_mesh === highPoly(box));
 
+/**
+ * The sizes (thousands of vertices) that are to be baked as the prop's LODs and are not yet, largest first; [] while
+ * projection.settings.lods is off. LODs are the clean meshes smaller than the picked one, of a size the prop still asks
+ * for, with UVs; one is there while projection.lods has it beside the bake the prop has now, from that clean mesh.
+ * Whether that bake is out of date is bakeFresh's. The same as the hub's lods.lods_missing (which also looks for the
+ * files: a LOD that lost one is out of projection.lods once the project is read again, lods.forget_lost).
+ */
+export function lodsMissing(box) {
+  if (box?.projection?.settings?.lods !== true || !retopoFresh(box)) return [];
+  const { glb, lods = [] } = box.projection;
+  const picked = retopoUsed(box);
+  return (box.retopo.variants || []).filter((v) => picked !== null && v.size < picked && retopoSizes(box).includes(v.size)
+    && v.stats?.has_uv !== false
+    && !(glb && lods.some((lod) => lod.of === glb && lod.size === v.size && lod.source_retopo === v.obj)))
+    .map((v) => v.size).sort((a, b) => b - a);
+}
+
+/**
+ * The LODs that are baked and saved beside the prop's bake (L_<prop>_LOD<number>): [{number, size, entry: its entry of
+ * projection.lods}], largest first; [] while projection.settings.lods is off. The number is the size's place among the
+ * smaller sizes the prop asks for, so one that is missing leaves the others theirs. The same as those the hub's
+ * lods.to_save finds an entry for.
+ */
+export function lodsBaked(box) {
+  const { glb, lods = [], settings } = box?.projection || {};
+  if (settings?.lods !== true || !glb) return [];
+  const sizeOf = cleanMeshes(box);
+  const main = bakedSize(box) ?? 0;
+  return [...new Set(retopoSizes(box))].filter((size) => size < main).sort((a, b) => b - a)
+    .map((size, i) => ({ number: i + 1, size, entry: lods.find((lod) => lod.of === glb && lod.size === size
+      && sizeOf.get(lod.source_retopo) === size) }))
+    .filter((lod) => lod.entry);
+}
+
+/** The size the prop's bake was made from (projection.source_size, else its clean mesh's, else the picked one's), or null. */
+export function bakedSize(box) {
+  const sizeOf = cleanMeshes(box);
+  return box?.projection?.source_size ?? sizeOf.get(box?.projection?.source_retopo) ?? sizeOf.get(box?.retopo?.obj) ?? null;
+}
+
+/** File -> size of all the prop's clean meshes, those kept for its other methods too (retopo.kept). */
+const cleanMeshes = (box) => new Map([box?.retopo, ...Object.values(box?.retopo?.kept || {})]
+  .flatMap((made) => (made?.variants || []).map((v) => [v.obj, v.size])));
+
+/**
+ * Only the prop's LODs are to be baked: its own bake is up to date and stays, with what was painted on it. Not while a
+ * job makes something that bake was made from: it is out of date after that.
+ */
+const lodsAlone = (box, pending) => bakeFresh(box) && lodsMissing(box).length > 0
+  && !['mesh', 'omnitexture', 'retopo'].some((stage) => pending(stage, box));
+
 const FRESH = { mesh: meshFresh, retopo: retopoFresh, projection: bakeFresh };
 // The work a call to action queues on its way down: Omni-Texture's "Retopologize" makes the 3D models that are
 // missing, Retopo's "Project textures" bakes. Images' "Generate 3D" queues none: it goes down to 3D, whose own
@@ -767,7 +818,9 @@ const READY = {
 /**
  * The jobs that take `boxes` (props) down to the stage `upTo` ('mesh' | 'retopo' | 'projection'):
  * [[stage, [prop id, ...], tool]], or [] - the props that lack the work of the stage the carry does (CARRIES), can
- * have it (READY: objects only, never a tileable texture), and have none of it queued. pending(stage, prop): a job of that stage is queued or running for
+ * have it (READY: objects only, never a tileable texture), and have none of it queued. A bake's job says which of its
+ * props lack only LODs ([stage, ids, tool, {only_lods: [prop id, ...]}]: its parameters): the hub then never replaces
+ * the bake those have, whatever happens before their turn. pending(stage, prop): a job of that stage is queued or running for
  * the prop; open(stage, tool): that tool can take work (one that can't run on this computer queues nothing);
  * multiview: Pixal3D's multi-view models are there (meshFresh).
  */
@@ -775,9 +828,11 @@ export function carryPlan(upTo, boxes, deps) {
   const stage = CARRIES[upTo];
   const tool = STAGE_TOOLS[stage][0];
   if (!deps.open(stage, tool)) return [];
-  const ids = boxes.filter((b) => !tileable(b) && READY[stage](b, deps.pending) && !FRESH[stage](b, deps)
-    && !deps.pending(stage, b)).map((b) => b.id);
-  return ids.length ? [[stage, ids, tool]] : [];
+  const onlyLods = (b) => stage === 'projection' && lodsAlone(b, deps.pending);
+  const need = boxes.filter((b) => !tileable(b) && READY[stage](b, deps.pending) && (!FRESH[stage](b, deps) || onlyLods(b))
+    && !deps.pending(stage, b));
+  const lods = need.filter(onlyLods).map((b) => b.id);
+  return need.length ? [[stage, need.map((b) => b.id), tool, ...(lods.length ? [{ only_lods: lods }] : [])]] : [];
 }
 
 /**
@@ -817,6 +872,8 @@ const DOES = {
   retopo: (n) => `retopologizes ${props(n)}`,
   projection: (n) => `bakes ${props(n)}`,
 };
+/** What a plan's bakes do: "bakes 2 props and the LODs of 1 prop". */
+const bakes = (n, lods) => (lods ? `bakes ${n > lods ? `${props(n - lods)} and ` : ''}the LODs of ${props(lods)}` : DOES.projection(n));
 
 /**
  * What a carry plan (carryPlan) does, in one sentence (the tooltip of a stage's own button), so the work
@@ -833,7 +890,9 @@ export function planSummary(plan, name = null) {
     if (!name || jobs.length < 2) return '';
     return ` (${jobs.map(([, ids, tool]) => `${ids.length} with ${name(tool)}`).join(', then ')})`;
   };
-  const parts = stages.map((stage) => DOES[stage](planCount(plan, stage)) + groups(stage));
+  const lods = plan.reduce((n, [, , , params]) => n + (params?.only_lods?.length || 0), 0);
+  const parts = stages.map((stage) => (stage === 'projection' ? bakes(planCount(plan, stage), lods)
+    : DOES[stage](planCount(plan, stage))) + groups(stage));
   if (!parts.length) return '';
   const last = parts.pop();
   const text = !parts.length ? last : `${parts.join(', ')}${parts.length === 1 ? ' first' : ''}, then ${last}`;

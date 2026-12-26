@@ -14,7 +14,7 @@ stage:
 - **Bake textures** (or **Bake again**) bakes the selected prop with its *Bake settings* (it appears once the props
   were baked together, or once no prop is left to bake).
 - A bake made before the 3D model, its Omni-Texture or the clean mesh changed gets an out-of-date chip.
-- The **High | Low** switch compares the high poly with the bake.
+- The **High | Low** switch compares the high poly with the bake. A prop with [LODs](#lods) has a button for each.
 
 The bake runs on the **processor**, in Spellcast3D's own baker (*spellbake*, inside Instant Meshes' process). A large
 bake is split into bands shaded by several worker processes. The same inputs always give byte-identical files.
@@ -52,10 +52,37 @@ there.
 | **Hard edges at UV seams** | on, 60° | where a UV seam runs along a bend sharper than the angle, the shading breaks there |
 | **Repack UVs** | on | repack the clean mesh's UV islands before baking |
 | **Height map** | off | also bake a 16-bit height map |
+| **Also bake the smaller sizes as LODs** | off | see [LODs](#lods); shown for a prop with more than one size |
 | **Also write FBX** / **Also write OBJ** | on | write these formats beside the GLB |
 
-*Tangent basis* and the settings below it are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
+*Tangent basis*, the hard edges, *Repack UVs*, the height map and the two *Also write* settings are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
 and the settings fold away.
+
+## LODs
+
+LODs (levels of detail) are smaller versions of a prop that a game engine shows from further away.
+
+1. In [Retopo](Stage-4-Retopo#sizes), give the prop two or three sizes and pick the **largest**.
+2. In Projection, open *Bake settings* and turn on **Also bake the smaller sizes as LODs**. It is off for every new
+   prop.
+3. Bake. The prop's own bake comes first and is **LOD0**. Every size smaller than the picked one becomes LOD1, then
+   LOD2.
+
+Good to know:
+
+- Each LOD has its own UVs and textures, at the same texture size. It takes about as long as one more bake, and
+  its own disk space.
+- **Low** in the switch over the viewport becomes **LOD0 | LOD1 | LOD2**. The numbers in the panel are those of the
+  one on screen.
+- **Bake the LODs** shows when the bake is up to date and only LODs are missing. It leaves the bake and your painting
+  as they are, and uses the settings that bake was made with. **Bake again** makes the bake and all its LODs new.
+- Each result is saved as soon as it is made. If you cancel, or a LOD fails, you keep what was made, and
+  **Bake the LODs** makes the rest.
+- **Only LOD0 can be painted.** The LODs take their textures from the 3D model, without your painting.
+- A clean mesh without UVs can't become a LOD.
+
+They are saved as separate files, `L_Prop_name_LOD1` and `L_Prop_name_LOD2` (see [Saving files](#saving-files)). Add
+them to the model's LOD slots in your engine by hand.
 
 ## Maps
 
@@ -83,6 +110,7 @@ exports/<project name>/<Prop_name>/
     L_Prop_name.glb                   the low poly: the bake
     L_Prop_name.fbx                   maps embedded
     L_Prop_name.obj + .mtl + L_Prop_name_<map>.png
+    L_Prop_name_LOD1.glb / .fbx / .obj, L_Prop_name_LOD2 …   its LODs, each with its own .mtl and maps
     L_Prop_name_retopo.obj            the clean mesh alone (Export all, for a prop that isn't baked)
     H_Prop_name.glb / .fbx / .obj     the high poly (with its .mtl and maps)
     Prop_name_picture_<n>.png         a picture saved with Save in Images (or _marked_<n>.png)
@@ -90,6 +118,8 @@ exports/<project name>/<Prop_name>/
 
 `L_` files are the low poly and `H_` files the high poly, so sorting by name keeps each version together. The 3D
 stage's buttons save the 3D model itself as the `H_` files.
+
+A LOD that isn't baked is left out, and a message says which one and why. The others keep their numbers.
 
 Names come from the prop's name with spaces turned into underscores. Props that share a name get `_2`, `_3` in
 project order. A file of the same name is replaced, and nothing else in the folder is touched. Renaming a project
@@ -100,7 +130,7 @@ renames its export folder too.
 **Export all**, the call to action on the [All Pivots](All-Pivots) page (on Projection if All Pivots is skipped), saves
 **both versions of every prop that has a 3D model**:
 
-- the low poly (`L_`): the bake, else the clean mesh alone (`L_…_retopo.obj`)
+- the low poly (`L_`): the bake with its [LODs](#lods), else the clean mesh alone (`L_…_retopo.obj`)
 - the high poly (`H_`): the 3D model, or its Omni-Texture while that's in use
 
 A prop without a clean mesh, or whose retopology is skipped, gets the high poly only.

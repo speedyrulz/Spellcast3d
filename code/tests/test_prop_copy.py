@@ -30,7 +30,8 @@ FILES = {"images/upload_001.png": PNG, "images/upload_002.png": PNG + b"2", "ref
          "mesh/mesh.glb": b"model", "mesh/import_001/textures/wood.tmp.png": b"the artist's own",
          "omnitexture/ot_001/textured.glb": b"painted", "omnitexture/given/front-0123.png": PNG,
          "retopo/2k/retopo.obj": b"v 0 0 0\n", "projection/bake_001/projection.glb": b"bake",
-         "projection/bake_001/maps/basecolor.png": PNG, "thumbs/images.webp": b"small", "thumbs/mesh.webp": b"3d"}
+         "projection/bake_001/maps/basecolor.png": PNG, "thumbs/images.webp": b"small", "thumbs/mesh.webp": b"3d",
+         "projection/lods/1k/bake_001/projection.glb": b"LOD", "projection/lods/1k/bake_001/maps/basecolor.png": PNG}
 NOT_COPIED = {"export_cache/mesh/fbx/H_Crate.fbx": b"converted", "mesh/mesh.j1.partial.glb": b"half",
               "mesh/mesh.j1.partial.detail.npz": b"half", "projection/bake_002.tmp/projection.glb": b"half",
               "mesh/mesh.glb.12.34.tmp": b"half", "omnitexture/ot_001/sheet.99.tmp.png": b"half",
@@ -79,6 +80,11 @@ def _prop(store: ProjectStore, name: str = "Barrel") -> str:
         "obj": "retopo/2k/retopo.obj", "source": "mesh/mesh.glb", "method": DEFAULT_RETOPO_METHOD,
         "session_id": "viewer1", "session_source": "mesh/mesh.glb"})
     store.apply_stage_patch("P", prop_id, "projection", {"glb": "projection/bake_001/projection.glb", "stale": False})
+    store.apply_stage_patch("P", prop_id, "projection", {"lods": [
+        {"size": 1, "of": "projection/bake_001/projection.glb", "source_retopo": "retopo/1k/retopo.obj",
+         "glb": "projection/lods/1k/bake_001/projection.glb", "fbx": None, "obj": None, "stats": {},
+         "maps": [{"id": "basecolor", "label": "Base colour", "path": "projection/lods/1k/bake_001/maps/basecolor.png",
+                   "colorspace": "srgb"}]}]})
     with store._editing("P") as data:
         prop = next(p for p in data["props"] if p["id"] == prop_id)
         prop["thumbs"] = {"images": {"path": "thumbs/images.webp", "v": 1, "of": "images/upload_001.png"},
@@ -137,6 +143,7 @@ def test_the_copy_has_all_the_original_has(store: ProjectStore, client: TestClie
 
     folder = store.prop_dir("P", made["id"])
     assert _read(folder) == FILES
+    assert [store.projection_files("P", made, lod)["glb"].read_bytes() for lod in made["projection"]["lods"]] == [b"LOD"]
     assert _read(store.prop_dir("P", barrel)) == {**FILES, **NOT_COPIED}
     assert not any((store.project_dir("P") / "deleted").iterdir())
     for fresh in (mesh_fresh, omnitexture_fresh, retopo_fresh):

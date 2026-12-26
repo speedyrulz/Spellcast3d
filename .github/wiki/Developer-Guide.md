@@ -51,7 +51,7 @@ A plain clone runs the same way as the Linux release:
 
 | Path | What |
 |---|---|
-| `code/spellcast/` | the hub: `server.py`, `jobs.py`, `procman.py`, `toolwatch.py`, `projects.py`, `settings.py`, `config.py`, `exports.py`, `projectzip.py` (backups), `projectpaths.py` (which values of a project are paths: add a new one there), `model_downloads.py`, `paths.py` |
+| `code/spellcast/` | the hub: `server.py`, `jobs.py`, `procman.py`, `toolwatch.py`, `projects.py`, `settings.py`, `config.py`, `exports.py`, `lods.py`, `projectzip.py` (backups), `projectpaths.py` (which values of a project are paths: add a new one there), `model_downloads.py`, `paths.py` |
 | `code/spellcast/adapters/` | one adapter per tool (see [Architecture → The adapter contract](Architecture#the-adapter-contract)) |
 | `code/spellcast/launchers/` | the processes the hub starts: image server, Pixal3D server, retopology servers, bake / export / Omni-Texture workers |
 | `code/spellcast/launchers/spellbake/` | the CPU baker |
