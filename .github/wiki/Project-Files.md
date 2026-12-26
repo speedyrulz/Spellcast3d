@@ -21,6 +21,7 @@ spellcast3d/
   prompt-library.json               your prompt library, shared by every project
   spellcast3d-config.ini            your image generator and model sizes
   code/settings.json                your Settings overrides
+  code/game-folders.json            each project's game folder on this PC
 ```
 
 None of these are tracked by git, so updates never touch them.
@@ -44,8 +45,8 @@ The project menu's **Back up as a zip…** packs the open project into one file 
 `Tavern 2026-12-26.zip`. Copy it to another drive or another PC.
 
 - **In it:** every prop with its pictures, prompts, 3D models, textures and results.
-- **Left out:** deleted props, AI models, your settings and saved exports. A Forge Neo checkpoint is only a name in the
-  project, so the other PC needs that file too.
+- **Left out:** deleted props, AI models, your settings, the game folder's path and saved exports. A Forge Neo
+  checkpoint is only a name in the project, so the other PC needs that file too.
 - Nothing in the project can change meanwhile. What you type, paint or sculpt in a second tab is saved once the backup
   is done, so leave that tab open.
 - If you cancel, or something goes wrong, there is no zip: a backup is never half a project.

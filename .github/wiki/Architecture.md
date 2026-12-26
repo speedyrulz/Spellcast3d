@@ -185,6 +185,8 @@ Every change is a read-modify-write of `project.json` under one lock, written at
   and, through `Sec-Fetch-Site`, requests sent by other websites. Opening the hub from a link is still allowed.
 - `--host` with another address turns these checks off and warns in the console. There's no password.
 - Native dialogs (the folder picker) open only for requests from this PC.
+- Outside its own folders the hub writes into one place only: a project's game folder, which can only be picked in the
+  folder window of this PC. No request can name it, and requests from other computers write nothing there.
 
 ## The page
 

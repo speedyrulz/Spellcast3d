@@ -31,6 +31,7 @@ Layout (release zip == git repo root; on Linux a git clone, started by the .sh t
       code/logs/                          install + tool logs (gitignored)
       code/tmp/                           the installer's temporary files (gitignored)
       code/settings.json                  user overrides of spellcast/defaults.json (gitignored)
+      code/game-folders.json              each project's game folder on this PC (gitignored; spellcast/gamefolder.py)
       models/checkpoints|vae|text-encoders|loras/   the artist's image models (Forge reads them)
       models/qwen-image/                  Qwen-Image 2.1's AI models (the installer fetches them, pinned)
       models/pixal3d/                     Pixal3D's AI models; code/pixal3d/MODELS is a junction to it

@@ -181,7 +181,8 @@ SUBMODULE_LANDMARKS = {"code/forge": "launch.py", "code/pixal3d": "app.py",
 IGNORE_PROBES: tuple[tuple[str, bool], ...] = (
     ("tools/python/Lib/os.py", True), ("tools/git/cmd/git.exe", True),
     ("code/venvs/hub/pyvenv.cfg", True), ("code/logs/install.log", True), ("code/tmp/pip-unpack-1/x.whl", True),
-    ("code/settings.json", True), ("projects/demo/project.json", True), ("exports/Demo/Barrel.fbx", True),
+    ("code/settings.json", True), ("code/game-folders.json", True),
+    ("projects/demo/project.json", True), ("exports/Demo/Barrel.fbx", True),
     ("release/cache/python.3.11.9.nupkg", True), ("code/spellcast/__pycache__/paths.cpython-311.pyc", True),
     *((name + "x.py" if name.endswith("/") else name, True) for name in DEVELOPERS_OWN),
     ("prepare_release.py", False), ("tools/environment.bat", False), ("tools/update.bat", False),
@@ -1981,7 +1982,7 @@ def verify_staging(staging: Path, strict: bool, system: str = "windows") -> None
     elif not (staging / "code" / "whl" / json.loads(sidecar.read_text(encoding="utf-8"))["wheel"]).is_file():
         missing.append("code/whl/<the wheel named in the sidecar>")
     junk = [d for d in ("code/venvs", "code/logs", "code/tmp", "projects", "exports", "code/settings.json",
-                        *layout.leaves_out(system), *DEVELOPERS_OWN) if (staging / d).exists()]
+                        "code/game-folders.json", *layout.leaves_out(system), *DEVELOPERS_OWN) if (staging / d).exists()]
     if (staging / ".git").is_dir():                 # ... nor in the commit it holds
         junk += [f"{name} (in the release's .git)" for name in DEVELOPERS_OWN
                  if git(staging, "ls-tree", "--name-only", "HEAD", "--", name).strip()]

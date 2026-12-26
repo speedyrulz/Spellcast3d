@@ -6,7 +6,8 @@
 // {props: [one], export}), each tile saying where its prop is and the panel how many are done; a toast says what came of it.
 // The workbench shows the prop's finished model where it stands in its saved files (placed in All Pivots); the side
 // panel has that page's height box, and "Made for" with "Add collision" (exportopts.js): which files are saved. A
-// change there saves nothing by itself; the panel says to export again.
+// change there saves nothing by itself; the panel says to export again. Under it stands the game folder (gamefolder.js),
+// a folder of the game project that gets the same files, once one is chosen.
 // Rigging (skeletons for characters) is to come.
 
 import { api, projectApi } from '../api.js';
@@ -21,6 +22,7 @@ import {
 } from './common.js';
 import { DEFAULT_VIEW, modelPane, rereadLods, toastSaved } from './preview.js';
 import { choiceOf, collisionOf, engineOf, holdMadeFor, madeFor } from './exportopts.js';
+import { askReplace, gameFolder, gameFolderRow, gameLine, gameNotes, gameOf, readGameFolder } from './gamefolder.js';
 import { heightField } from './pivots.js';
 import { finishedStage } from './rules.js';
 
@@ -49,7 +51,8 @@ const openExports = () => attempt(() => api('POST', '/api/open-folder', { which:
 
 // The saving under way, or the one done last: {project, engine and collision (what it saves for), ids (the props, in
 // order), at (the one being saved; null once all are through), results (prop id -> {saved, words: the versions saved,
-// or why not}), files (every file saved), warnings, answer (the hub's last: the folder)}.
+// or why not}), files (every file saved), warnings, answer (the hub's last: the folder), games (what each prop's answer
+// says of the game folder: gamefolder.js gameOf)}.
 let run = null;
 const runHere = () => (run?.project === projectId() ? run : null);
 const saving = () => !!runHere() && runHere().at !== null;
@@ -64,15 +67,16 @@ const changed = () => emit('export');
 
 /**
  * Saves every prop that has a finished model, one after another, each where All Pivots placed it and at the height
- * typed for it (both reach the hub first). Nothing while a saving runs.
+ * typed for it (both reach the hub first). Nothing while a saving runs. replace: the artist's yes to replacing files in
+ * the game folder (gamefolder.js askReplace).
  */
-export async function exportAll() {
+export async function exportAll({ replace = null } = {}) {
   if (saving()) return;
   const project = projectId();
   const ids = boxesOf().filter(finishedStage).map((b) => b.id);
   if (!ids.length) return;
   const mine = {
-    project, ...savedFor(), ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null,
+    project, ...savedFor(), ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null, games: [],
   };
   run = mine;
   pickedFrom = null;
@@ -87,10 +91,11 @@ export async function exportAll() {
     mine.at = id;
     changed();
     try {
-      const answer = await api('POST', `${projectApi(project)}/export-all`, { props: [id], export: made });
+      const answer = await api('POST', `${projectApi(project)}/export-all`, { props: [id], export: made, ...(replace ? { replace } : {}) });
       mine.answer = answer;
       mine.warnings.push(...(answer?.warnings || []));
       mine.files.push(...(answer?.files || []));
+      if (answer?.game) mine.games.push(answer.game);
       mine.results.set(id, { saved: true, words: savedVersions(answer?.files) });
     } catch (e) {
       mine.results.set(id, { saved: false, words: e?.message || String(e) });
@@ -100,6 +105,7 @@ export async function exportAll() {
   changed();
   if (projectId() !== project) return;
   tell(mine);
+  readGameFolder(true);        // (its drive may be gone or back, or another tab chose one)
   if (mine.warnings.length) rereadLods();
 }
 
@@ -113,10 +119,17 @@ function savedWhat(done, saved) {
 function tell(done) {
   const failed = done.ids.filter((id) => done.results.get(id)?.saved === false);
   const saved = done.ids.filter((id) => done.results.get(id)?.saved);
-  if (saved.length) toastSaved(savedWhat(done, saved.length), { ...done.answer, warnings: done.warnings });
+  if (saved.length) toastSaved(savedWhat(done, saved.length), { ...done.answer, warnings: [...done.warnings, ...gameNotes(gameOf(done.games))] });
   if (failed.length) {
     toast(failed.map((id) => `${getProp(id)?.name || id}: ${done.results.get(id).words}`).join(' '), 'error', 12000);
   }
+}
+
+/** "Replace them…": asks, then exports again with the artist's yes to the files the last saving left in the game folder. */
+async function replaceKept() {
+  const mine = runHere();
+  const replace = mine && !saving() ? await askReplace(gameOf(mine.games)) : null;
+  if (replace && runHere() === mine) exportAll({ replace });
 }
 
 /**
@@ -126,6 +139,7 @@ function tell(done) {
 function savingBox() {
   const title = h('div', { class: 'ex-title' });
   const now = h('div', { class: 'hint' });
+  const placed = h('div', { class: 'hint gf-line', hidden: true });
   const bar = progressBar(0);
   const problems = h('ul', { class: 'ex-problems' });
   const againWords = h('span', null, 'Export all');
@@ -133,9 +147,10 @@ function savingBox() {
   const staleBox = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), stale);
   const again = h('button', { class: 'btn primary', onclick: () => exportAll() }, icon('folder'), againWords);
   const open = h('button', { class: 'btn ghost', onclick: openExports }, icon('folder'), 'Open the exports folder');
+  const swap = h('button', { class: 'btn ghost', hidden: true, onclick: replaceKept });
   const saves = h('p', { class: 'hint' });
-  const el = h('div', { class: 'ex-box' }, title, now, bar, problems, staleBox,
-    h('div', { class: 'ex-buttons' }, again, open), saves);
+  const el = h('div', { class: 'ex-box' }, title, now, placed, bar, problems, staleBox,
+    h('div', { class: 'ex-buttons' }, again, open, swap), saves);
   el.sync = () => {
     const mine = runHere();
     const through = mine ? mine.results.size : 0;
@@ -150,9 +165,15 @@ function savingBox() {
           : 'Nothing was saved';
     now.textContent = working ? getProp(mine.at)?.name || '' : '';
     now.hidden = !working;
-    const notes = mine && !working ? [...mine.warnings, ...failed.map((id) => `${getProp(id)?.name || id}: ${mine.results.get(id).words}`)] : [];
+    const game = mine && !working ? gameOf(mine.games) : null;
+    placed.textContent = gameLine(game);
+    placed.hidden = !placed.textContent;
+    const notes = mine && !working ? [...mine.warnings, ...gameNotes(game), ...failed.map((id) => `${getProp(id)?.name || id}: ${mine.results.get(id).words}`)] : [];
     problems.replaceChildren(...notes.map((words) => h('li', null, words)));
     problems.hidden = !notes.length;
+    // (not for a folder chosen since: its files were not shown; the hub looks at that too)
+    swap.hidden = !game?.kept.length || gameFolder()?.folder !== game.folder;
+    swap.textContent = game?.kept.length === 1 ? 'Replace it…' : 'Replace them…';
     again.disabled = working || !boxesOf().some(finishedStage);
     againWords.textContent = mine ? 'Export all again' : 'Export all';
     saves.textContent = savesWords(engineOf(), collisionOf());
@@ -182,8 +203,9 @@ function buildProp(prop) {
       if (pickedFrom?.project !== projectId()) pickedFrom = { project: projectId(), ...savedFor() };
     },
   });
+  const folder = gameFolderRow({ held: saving });
   const el = h('div', { class: 'sv sv-exporting' }, h('div', { class: 'sv-media' }, pane.el),
-    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, height, made, box)));
+    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, height, made, folder, box)));
 
   let shown = null;
   const update = (p) => {
@@ -192,6 +214,7 @@ function buildProp(prop) {
     box.sync();
     height.sync();
     made.sync();
+    folder.sync();
     const model = finishedModel(p);
     const key = model ? `${model.url}|${JSON.stringify(p.placement || null)}` : 'none';
     if (key === shown) return;
@@ -245,11 +268,13 @@ export default {
   mount(el, c) {
     host = el;
     ctx = c;
+    readGameFolder(true);
     render();
   },
 
   update(c) {
     ctx = c;
+    readGameFolder();       // (another project was opened)
     render();
   },
 
