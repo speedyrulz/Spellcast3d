@@ -19,8 +19,8 @@ the Spellcast3D folder. On Linux you install git and a few other system packages
 
 ## Windows
 
-1. Download [`spellcast3d-1.2.0-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.2.0/spellcast3d-1.2.0-windows.zip) (715 MB) from
-   [Spellcast3D 1.2.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.2.0), the newest release.
+1. Download [`spellcast3d-1.3.0-windows.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.3.0/spellcast3d-1.3.0-windows.zip) (715 MB) from
+   [Spellcast3D 1.3.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.3.0), the newest release.
 2. Unzip it to a **short path that uses only English letters**, for example straight into `C:\`. The zip holds a
    single folder, `spellcast3d`, so you end up with `C:\spellcast3d`.
    - Don't use the Desktop or the Downloads folder.
@@ -42,8 +42,8 @@ sudo apt install git curl unzip build-essential
 
 Then:
 
-1. Download [`spellcast3d-1.2.0-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.2.0/spellcast3d-1.2.0-linux.zip) (659 MB) from
-   [Spellcast3D 1.2.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.2.0), the newest release.
+1. Download [`spellcast3d-1.3.0-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.3.0/spellcast3d-1.3.0-linux.zip) (659 MB) from
+   [Spellcast3D 1.3.0](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.3.0), the newest release.
 2. Unzip it into a short path, for example your home folder. The zip holds one folder, `spellcast3d`.
 3. In a terminal, in that folder, run:
 
