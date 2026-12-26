@@ -587,8 +587,9 @@ export function createMarks({ onStroke = null, onSelect = null, onMask = null, o
       return;
     }
     // Escape takes the mask off, else puts the tool down, and is spent on that (the page would let go of the prop
-    // next); with a box asking, the box takes it first, and lets go of what was drawn. Not while words are typed.
-    if (e.type === 'keydown' && e.key === 'Escape' && tool && !drawing && !asking && !isTextField()) {
+    // next); with a box asking, the box takes it first, and lets go of what was drawn. Not while words are typed, and
+    // not with a dialog open: Escape closes that.
+    if (e.type === 'keydown' && e.key === 'Escape' && tool && !drawing && !asking && !dialogOpen() && !isTextField()) {
       if (mask.length) dropSelection();
       else take(null);
       e.preventDefault();

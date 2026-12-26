@@ -3,7 +3,8 @@ how their pictures are saved.
 
 A generation's pictures become new candidates images/NNNN.png (numbered after every picture the prop has, imported
 ones included). The first of them becomes the chosen picture, also when the prop had one: the page shows what
-Generate has just made (the store keeps pictures imported meanwhile among the candidates). A generation that made
+Generate has just made (a job's patch names its own pictures alone, which the store adds to those the prop has by
+then: one imported meanwhile stays, one removed meanwhile stays removed). A generation that made
 none leaves the chosen picture as it is. last_seeds are the seeds they were made with.
 """
 
@@ -100,9 +101,10 @@ def save_candidates(ctx: StageContext, images: dict[str, Any], pictures: Iterabl
 
 def results_patch(images: dict[str, Any], new_rel: list[str], seeds: list[int]) -> dict[str, Any]:
     """The images patch of a generation that made `new_rel` (see the module docstring). One that made none says
-    nothing about the chosen picture: `images` is the prop as the job found it, and a picture imported (and
-    chosen) while it ran stays the chosen one."""
-    patch: dict[str, Any] = {"candidates": list(images.get("candidates") or []) + new_rel}
+    nothing about the chosen picture, and a picture imported (and chosen) while it ran stays the chosen one. Its
+    "candidates" are the new ones alone: `images` is the prop as the job found it, and may name pictures the artist
+    has removed since."""
+    patch: dict[str, Any] = {"candidates": list(new_rel)}
     if new_rel:
         patch["chosen"] = new_rel[0]
         patch["last_seeds"] = seeds

@@ -208,6 +208,7 @@ class Repaints:
         between the four texels around each: the page's camera may be close, a pixel then smaller than a texel."""
         res = self.prop.res
         flat = (self.prop.paint if values is None else values).reshape(res * res, -1)
+        uv = self.prop.mesh.wrapped(uv)
         return between(flat, res, res, uv[:, 0] * res - 0.5, (1.0 - uv[:, 1]) * res - 0.5)
 
     def _masked_pixels(self, uv: np.ndarray, marked: np.ndarray) -> np.ndarray:

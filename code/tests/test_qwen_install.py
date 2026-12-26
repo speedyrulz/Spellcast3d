@@ -708,7 +708,7 @@ def test_the_profiler_step_comes_after_every_component_and_takes_only_what_they_
             fake_main.disk.free -= int(7e9)       # what it keeps
 
     def preflight_run(todo: list[components.Component], gpu_info: Any, network: bool,
-                      reinstall: tuple[str, ...] = ()) -> preflight.Report:
+                      reinstall: tuple[str, ...] = (), repairs: tuple[str, ...] = ()) -> preflight.Report:
         budgeted.append([c.id for c in todo])
         return preflight.Report()
 

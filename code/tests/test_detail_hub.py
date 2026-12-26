@@ -8,9 +8,12 @@ are."""
 from __future__ import annotations
 
 import asyncio
+import os
 import types
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from spellcast import projects
 from spellcast.adapters import pixal3d
@@ -164,3 +167,27 @@ def test_a_half_written_detail_of_an_earlier_run_is_cleared(tmp_path: Path) -> N
     Pixal3DAdapter()._request(store.get_prop("P", pid), {"seed": 3}, folder)
     assert not stale.exists()
     assert pixal3d.detail_of is projects.detail_of
+
+
+def test_a_refinement_that_cannot_save_its_model_leaves_the_detail_with_the_model_there(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, pid, folder = a_prop(tmp_path)
+    _, prop = made(store, pid, folder, refine=False, detail=b"ORIGINAL")
+    adapter, batch = Pixal3DAdapter(), Batch(store)
+    request = adapter._request(prop, {"refine": True, "refiner": "direct3d"}, folder)
+    request.partial.write_bytes(REFINED)
+    Path(request.body["detail_path"]).write_bytes(b"PASS-1")
+    real = os.replace
+
+    def held(src: Any, dst: Any) -> None:       # mesh.glb is open in another program
+        if Path(dst) == request.out:
+            raise PermissionError(13, "used by another process")
+        real(src, dst)
+
+    monkeypatch.setattr(pixal3d.os, "replace", held)
+    item = types.SimpleNamespace(prop=prop, prop_id=pid, prop_dir=folder)
+    asyncio.run(adapter._complete(batch, item, request, {"detail_faces": 4_000_000}))
+    assert len(batch.failed) == 1 and "Could not save mesh/mesh.glb" in batch.failed[0]
+    assert store.get_prop("P", pid)["mesh"] == prop["mesh"] and (folder / DETAIL).read_bytes() == b"ORIGINAL"
+    again = adapter._request(prop, {"refine": True, "refiner": "direct3d"}, folder)
+    assert again.body["refine_detail"] == str((folder / DETAIL).resolve())

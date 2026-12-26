@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import errno
 import hashlib
 import itertools
 import json
@@ -1386,8 +1387,8 @@ DELETED_RECORD = "deleted-prop.json"
 ORPHAN_SUFFIX = "-orphan"
 STILL_FINISHING = ("Spellcast3D is still finishing a job on this prop, so it cannot come back yet. Try again in a "
                    "moment.")
-# \w is Unicode-aware, so accented and non-Latin letters survive.
-_UNSAFE_CHARS = re.compile(r"[^\w \-.()\[\],+!']")
+# \w is Unicode-aware, so accented and non-Latin letters survive (their combining marks: _unsafe_as_space).
+_UNSAFE_CHARS = re.compile(r"[^\w \-.()\[\],+!']+")
 _RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
                    *(f"LPT{i}" for i in range(1, 10))}
 
@@ -1404,12 +1405,24 @@ def now_iso() -> str:
     return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
 
 
+def _unsafe_as_space(run: re.Match[str]) -> str:
+    """A run of _UNSAFE_CHARS as a space, but for the combining marks on the letter before it: \\w has no Hindi or Thai
+    vowel sign. A mark on anything else goes (an emoji ends in an invisible one)."""
+    on_letter = re.match(r"\w", run.string[run.start() - 1:run.start()])
+    marks = itertools.takewhile(lambda c: unicodedata.category(c).startswith("M"), run[0] if on_letter else "")
+    kept = "".join(marks)
+    return kept if kept == run[0] else f"{kept} "
+
+
 def safe_name(name: str) -> str:
-    """A display name turned into a safe Windows folder name ('' if nothing usable is left)."""
-    name = _UNSAFE_CHARS.sub(" ", unicodedata.normalize("NFC", name))
+    """A display name turned into a safe Windows folder name ('' if nothing usable is left). A safe name comes back
+    as it is: project_dir takes no other."""
+    name = _UNSAFE_CHARS.sub(_unsafe_as_space, unicodedata.normalize("NFC", name))
     name = " ".join(name.split())[:MAX_PROJECT_NAME].strip(" .")
-    if name.split(".")[0].strip().upper() in _RESERVED_NAMES:
-        name = f"{name} project"
+    if name.split(".")[0].strip().upper() in _RESERVED_NAMES:       # (Windows looks at what is before the first dot)
+        # (a name cut to the full length opens with " project" after it: a folder called so must go on opening)
+        dotted = "." in name and len(name) < MAX_PROJECT_NAME - 1
+        name = name.replace(".", "_", 1) if dotted else f"{name} project"
     return name
 
 
@@ -1959,7 +1972,9 @@ class ProjectStore:
             else:
                 chosen = known[0]["id"] if known else self._create_untitled()["id"]
             self._set_last_opened(chosen)
-            self.tidy_untitled(keep=chosen, busy=busy)
+            for p in known:                 # tidy_untitled, without reading every project again
+                if p["untitled"] and p["id"] != chosen:
+                    self._trash_if_empty_untitled(p["id"], busy)
             return self._read(chosen)
 
     def tidy_untitled(self, keep: str | None = None, busy: Collection[str] = ()) -> None:
@@ -2181,8 +2196,10 @@ class ProjectStore:
 
     def delete_prop(self, project: str, prop_id: str) -> str:
         """Remove a prop. Its folder is moved to projects/<project>/deleted/, not destroyed, with the prop's entry
-        and place in the list (DELETED_RECORD) -> the folder's name there, which restore_prop takes."""
-        with self._editing(project) as data:
+        and place in the list (DELETED_RECORD) -> the folder's name there, which restore_prop takes. All of it or
+        nothing: the folder is renamed, never copied, and goes back when the project cannot be saved."""
+        with self._lock:
+            data = self._read(project)
             prop = _find_prop(data, prop_id, copy_=False)
             index = data["props"].index(prop)
             data["props"].remove(prop)
@@ -2196,7 +2213,7 @@ class ProjectStore:
             dst.parent.mkdir(exist_ok=True)
             try:
                 if src.exists():
-                    shutil.move(str(src), str(dst))
+                    _move_folder(src, dst)
                 else:
                     dst.mkdir()
             except OSError as e:
@@ -2206,14 +2223,22 @@ class ProjectStore:
                 atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index}, durable=True)
             except OSError as e:
                 log.warning("The deleted prop %s cannot be brought back: %s", prop_id, e)
+            try:
+                self._write(project, data)
+            except OSError:
+                _move_folder(dst, src)
+                _unlink_quietly(src / DELETED_RECORD)
+                raise
             return dst.name
 
     def restore_prop(self, project: str, name: str) -> dict[str, Any]:
-        """Bring back a prop delete_prop removed (`name`: its folder in deleted/) at its place in the list -> it."""
+        """Bring back a prop delete_prop removed (`name`: its folder in deleted/) at its place in the list -> it. Its
+        entry (DELETED_RECORD) stays with its folder until the project that lists it again is saved."""
         match = _DELETED_RE.match(name) if isinstance(name, str) else None
         if not match:
             raise ProjectError("That deleted prop is not known.", 404)
-        with self._editing(project) as data:
+        with self._lock:
+            data = self._read(project)
             folder = self.project_dir(project) / "deleted" / name
             record_file = folder / DELETED_RECORD
             try:
@@ -2232,17 +2257,18 @@ class ProjectStore:
             # A tool still at work on the prop when it was deleted made its folder again: that goes aside first.
             if dst.exists() and not self._set_aside_orphan(project, prop_id):
                 raise ProjectError(STILL_FINISHING, 409)
-            record_file.unlink()
             try:
-                if any(folder.iterdir()):
-                    shutil.move(str(folder), str(dst))
-                else:
-                    folder.rmdir()
+                _move_folder(folder, dst)
             except OSError as e:
-                atomic_write_json(record_file, record)
                 raise ProjectError(f"Could not bring the prop's folder back ({e}). Close any program that has one "
                                    f"of its files open, then try again.", 409) from e
             data["props"].insert(min(max(index, 0), len(data["props"])), prop)
+            try:
+                self._write(project, data)
+            except OSError:
+                _move_folder(dst, folder)
+                raise
+            _unlink_quietly(dst / DELETED_RECORD)
             return copy.deepcopy(prop)
 
     def prop_deleted(self, project: str, prop_id: str) -> bool:
@@ -2496,7 +2522,8 @@ class ProjectStore:
         say which geometry made it (an import) drops the geometry of the one before.
         A new result drops the stage's thumbnail, so the page renders it again.
         A draft whose images get a chosen picture (a generation job's first result) becomes a prop.
-        New images candidates join the prop's current ones (pictures imported while the job ran stay).
+        New images candidates join the prop's current ones, after them (pictures imported while the job ran stay, and
+        ones removed while it ran stay removed: a job's patch names its own pictures alone).
         """
         if not isinstance(patch, dict):
             raise TypeError(f"stage patch must be a dict, got {type(patch).__name__}")
@@ -2506,9 +2533,9 @@ class ProjectStore:
             patch = copy.deepcopy(patch)
             if stage == "images" and isinstance(patch.get("candidates"), list):
                 # The pictures a job made join those the prop has now: pictures imported while it ran (and
-                # their views) stay, although the job's list was made from the prop as it was at its start.
-                now = [c for c in block.get("candidates") or [] if c not in patch["candidates"]]
-                patch["candidates"] = [*patch["candidates"], *now]
+                # their views) stay.
+                have = list(block.get("candidates") or [])
+                patch["candidates"] = [*have, *(c for c in patch["candidates"] if c not in have)]
             if stage == "retopo" and "variants" in patch:
                 patch = _variants_patch(block, patch)
             elif stage == "retopo" and patch.get("obj") \
@@ -2557,6 +2584,8 @@ class ProjectStore:
                 # model may have been made again while it was put on).
                 block["stale"] = bool(patch.get("stale", False)) \
                     or (stage == "omnitexture" and was_stale and bool(patch.get("steps")))
+            if stage == "projection" and patch.get("source_retopo") not in (None, prop["retopo"].get("obj")):
+                block["stale"] = True       # the artist picked another clean mesh while this one was baked
             if stage == "projection" and "glb" in patch:
                 block.pop("painted", None)
                 block.pop("painted_maps", None)
@@ -3278,7 +3307,7 @@ class ProjectStore:
         dst = self.root / _TRASH / f"{project}_{datetime.datetime.now():%Y%m%d-%H%M%S}"
         try:
             dst.parent.mkdir(exist_ok=True)
-            shutil.move(str(self.root / project), str(dst))
+            _move_folder(self.root / project, dst)
         except OSError as e:
             log.info("Could not tidy away the empty project %s (%s)", project, e)
             return
@@ -3353,6 +3382,25 @@ def _modified_iso(folder: Path) -> str:
         return datetime.datetime.fromtimestamp(folder.stat().st_mtime).astimezone().isoformat(timespec="seconds")
     except OSError:
         return ""
+
+
+def _move_folder(src: Path, dst: Path) -> None:
+    """os.rename, retried for a moment (as _rename_folder): the folder moves whole or stays whole (OSError). Not
+    shutil.move, which copies and then deletes, file by file, a folder Windows will not rename because a file in it
+    is open; a folder that lies on another drive (a link) can only be copied."""
+    for attempt in range(10):
+        try:
+            os.rename(src, dst)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.1)
+        except OSError as e:
+            if e.errno != errno.EXDEV:
+                raise
+            shutil.move(str(src), str(dst))
+            return
 
 
 def _rename_folder(src: Path, dst: Path) -> None:

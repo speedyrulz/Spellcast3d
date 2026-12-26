@@ -7,7 +7,7 @@ import { api } from '../api.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { emit, on, store } from '../store.js';
-import { attempt, toast } from '../ui.js';
+import { attempt, dialogOpen, toast } from '../ui.js';
 
 export const NAME_MAX = 10;
 const SAVE_MS = 500;
@@ -165,7 +165,7 @@ export function libraryPanel() {
   }
 
   const onKey = (e) => {
-    if (e.key !== 'Escape' || el.hidden) return;
+    if (e.key !== 'Escape' || el.hidden || dialogOpen()) return;
     e.preventDefault();
     e.stopPropagation();
     panel.close();

@@ -251,11 +251,14 @@ def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files:
 
 def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
             progress: Progress | None = None, placement: tuple[np.ndarray, np.ndarray] | None = None,
-            files: Mapping[str, str] | None = None) -> dict[str, Any]:
+            files: Mapping[str, str] | None = None, normal_directx: str | Path | None = None) -> dict[str, Any]:
     """Save the model ``src`` as each of ``outputs`` ({"fbx" | "obj": folder}), named ``name``:
     <name>.fbx (maps embedded), <name>.obj + <name>.mtl + <name>_<map>.png. The folders are created.
     ``src`` may also be an FBX written by spellbake.fbx (a bake's): it is saved as <name>.fbx alone, the map files it
     names renamed as ``files`` says ({"maps/basecolor.png": "<name>_basecolor.png"}: fbx.renamed).
+
+    ``normal_directx``: a DirectX bake's maps/normal_directx.png. The FBX and OBJ made from its GLB, which holds the
+    OpenGL normal map, take this one instead, as the bake's own files do (turning changes no tangent-space map).
 
     ``placement`` (placement_of): the model is turned and moved by it in every file, vertices and normals alike -
     and ``outputs`` may then ask for "glb" too, the model's own GLB with the same done to it (glb.placed).
@@ -306,7 +309,14 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
     with ThreadPoolExecutor(max_workers=4) as pool:
         materials = [_material(spec, material_name, pool, warnings.append)
                      for spec, material_name in zip(source.materials, names)]
+    if normal_directx is not None:          # a bake has one material
+        try:
+            materials[0].pngs["normal"] = Path(normal_directx).read_bytes()
+        except OSError as exc:
+            raise BakeError(f"The bake's DirectX normal map could not be read ({exc}). Bake the prop again.") from exc
     map_files = _map_files(name, materials)
+    if normal_directx is not None:
+        map_files[0]["normal"] = f"{name}_normal_directx.png"
 
     if "fbx" in outputs:
         report(0.45, "Writing the FBX…")

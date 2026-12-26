@@ -30,6 +30,16 @@ rem update would take them all for local edits.
 if errorlevel 1 goto :pull_failed
 rem reset --keep moves to what was just downloaded, even when the published history was
 rem rewritten, and it still refuses to overwrite a file edited here.
+rem reset drops commits made in this folder from the branch: where it was stays under a name
+rem of its own (not when there is nothing new). The command in the brackets reads the variables itself:
+rem a folder name with special characters would break it otherwise.
+set "SC3D_KEPT="
+"%GIT%" -C "%ROOT%" diff --quiet HEAD @{u}
+if not errorlevel 1 goto :kept
+if errorlevel 2 goto :kept
+for /f "delims=" %%H in ('cd . ^& "%%GIT%%" -C "%%ROOT%%" rev-parse --short HEAD') do set "SC3D_KEPT=refs/spellcast/before-update/%%H"
+if defined SC3D_KEPT "%GIT%" -C "%ROOT%" update-ref "%SC3D_KEPT%" HEAD
+:kept
 rem It may replace this very file, and cmd reads a batch file line by line. So the jump
 rem shares its line: goto finds :pulled in whatever version is on disk then.
 "%GIT%" -C "%ROOT%" reset --keep @{u} & goto :pulled
@@ -82,6 +92,7 @@ if errorlevel 3 goto :install_busy
 if errorlevel 1 goto :install_failed
 echo.
 echo Spellcast3D is up to date. Start it with run-browser\run-spellcast3d.bat
+if defined SC3D_KEPT echo The version from before this update is kept in git as %SC3D_KEPT%.
 call :pause_if_interactive
 exit /b 0
 

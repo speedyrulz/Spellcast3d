@@ -670,8 +670,9 @@ def test_each_step_reads_and_writes_the_state_it_says(fakes: Fakes, staged_types
          + glbmod.UNWRAPPED),
         (glbmod.VOXELS + glbmod.SOURCE + glbmod.UNWRAPPED, glbmod.VOXELS + glbmod.SOURCE + glbmod.UNWRAPPED
          + glbmod.BAKED),
-        (glbmod.UNWRAPPED + glbmod.BAKED, glbmod.UNWRAPPED + glbmod.BAKED + ("result",)),
+        (glbmod.UNWRAPPED + glbmod.BAKED, glbmod.UNWRAPPED + ("result",)),     # (export lets the texels go)
     ]
+    baked: dict = {}
     for (kind, fn), (reads, after) in zip(steps.steps, expected):
         assert set(reads) <= set(state), f"{fn.__name__} would miss {set(reads) - set(state)}"
         if fn.__name__ == "geometry":
@@ -679,10 +680,29 @@ def test_each_step_reads_and_writes_the_state_it_says(fakes: Fakes, staged_types
         run_step(kind, fn, state)
         assert sorted(state) == sorted(set(after)), fn.__name__
         assert not card_things(state), f"{fn.__name__} left card tensors in the state"
+        if fn.__name__ == "bake":
+            baked = {key: state[key] for key in glbmod.BAKED}
     assert state["out_faces"].dtype == torch.int32 and state["out_uvs"].dtype == torch.float32
-    assert state["mask"].dtype == np.bool_ and state["mask"].shape == (TEXTURE, TEXTURE)
-    assert state["texels"].shape == (TEXTURE, TEXTURE, 6) and 0 < state["mask"].sum() < TEXTURE * TEXTURE
+    assert baked["mask"].dtype == np.bool_ and baked["mask"].shape == (TEXTURE, TEXTURE)
+    assert baked["texels"].shape == (TEXTURE, TEXTURE, 6) and 0 < baked["mask"].sum() < TEXTURE * TEXTURE
     assert (tmp_path / "prop" / "mesh" / "mesh.glb").is_file()
+
+
+def test_export_lets_the_baked_texels_go_before_it_writes_the_file(tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """At 4096 they are 384 MiB of floats, and the maps made of them are all the file needs."""
+    glb = glbmod._Glb(None, LAYOUT, RESOLUTION, DECIMATION, TEXTURE, str(tmp_path / "mesh.glb"), False, 1, 0, False,
+                      ROTATION, streak(), False, types=None)
+    corners = torch.tensor([[0.0, 0.0, 0.0], [0.4, 0.0, 0.0], [0.0, 0.4, 0.1]])
+    state = {"mask": np.ones((TEXTURE, TEXTURE), bool), "texels": torch.rand(TEXTURE, TEXTURE, 6),
+             "out_vertices": corners, "out_faces": torch.tensor([[0, 1, 2]], dtype=torch.int32),
+             "out_uvs": corners[:, :2].clone(), "out_normals": torch.tensor([[0.0, 0.0, 1.0]] * 3)}
+    held: list[list[str]] = []
+    write = glbmod._Glb._write
+    monkeypatch.setattr(glbmod._Glb, "_write", lambda self, state, material: (
+        held.append([key for key in glbmod.BAKED if key in state]), write(self, state, material)))
+    glb.export(state)
+    assert held == [[]] and (tmp_path / "mesh.glb").is_file()
 
 
 @needs_sources

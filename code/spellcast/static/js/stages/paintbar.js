@@ -165,6 +165,7 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
 
   return {
     schedule() {
+      gaveUp = false;   // a new change is worth a try: what refused the last one may be over
       clearTimeout(timer);
       waiting.add(flush);
       release ||= session.hold();

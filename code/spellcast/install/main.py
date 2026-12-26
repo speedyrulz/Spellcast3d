@@ -360,7 +360,7 @@ def _run(ctx: Ctx, selected: list[Component], plan: dict[str, Pending], args: ar
         if args.if_needed:
             _start_banner(out, todo, background=args.progress_file is not None)
     # Components this PC cannot run are only recorded as such: no GPU / disk / download checks for them.
-    report = _preflight(out, [c for c in todo if _unsupported(c, args) is None], args.reinstall)
+    report = _preflight(out, [c for c in todo if _unsupported(c, args) is None], args.reinstall, _repairs(plan))
     if report.fatal and not ctx.dry_run:
         out.line(f"Nothing was installed. {LOG_HINT}")
         ctx.progress.finish(error=" ".join(report.fatal))
@@ -483,6 +483,10 @@ def _clear_install_tmp() -> None:
         pass   # the first step that needs it reports the problem
 
 
+def _repairs(plan: dict[str, Pending]) -> tuple[str, ...]:
+    return tuple(i for i, pending in plan.items() if pending.repair)
+
+
 def _unsupported(c: Component, args: argparse.Namespace) -> str | None:
     """Why c can never run on this PC (it is then recorded as 'unsupported', not as a failure), or None."""
     ok, why = c.supported(_gpu_info())
@@ -502,6 +506,10 @@ def _install_one(ctx: Ctx, c: Component, report: preflight.Report, args: argpars
     blocked = report.blocked.get(c.id)
     if blocked:
         _wrapped(out, "Skipped: ", blocked)
+        # A repair that lacks no file (calibration, a link, a checkout) leaves a working tool: it stays installed
+        # (the hub would take a failed one for not installed), and the next start repairs it.
+        if pending.repair and not c.missing_files():
+            return state.INSTALLED, blocked
         return _record(ctx, c, state.FAILED, blocked)
     started = time.monotonic()
     try:
@@ -541,8 +549,9 @@ def _record(ctx: Ctx, c: Component, status: str, reason: str) -> tuple[str, str]
     return status, reason
 
 
-def _preflight(out: Output, todo: list[Component], reinstall: tuple[str, ...] = ()) -> preflight.Report:
-    report = preflight.run(todo, _gpu_info(), network=True, reinstall=reinstall)
+def _preflight(out: Output, todo: list[Component], reinstall: tuple[str, ...] = (),
+               repairs: tuple[str, ...] = ()) -> preflight.Report:
+    report = preflight.run(todo, _gpu_info(), network=True, reinstall=reinstall, repairs=repairs)
     out.line("System check:")
     for line in report.info:
         out.line(f"  {line}")
@@ -566,7 +575,8 @@ def _check(out: Output, selected: list[Component], args: argparse.Namespace) -> 
         _wrapped(out, "  PROBLEM: ", problem)
     entries = state.load()
     plan = _plan(selected, args)
-    report = _preflight(out, [c for c in selected if c.id in plan and _unsupported(c, args) is None], args.reinstall)
+    report = _preflight(out, [c for c in selected if c.id in plan and _unsupported(c, args) is None], args.reinstall,
+                        _repairs(plan))
     out.line("Components:")
     for c in selected:
         entry = entries.get(c.id) or {}

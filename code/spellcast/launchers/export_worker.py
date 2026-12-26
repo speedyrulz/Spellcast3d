@@ -14,6 +14,8 @@ and instant_meshes_brush, never the hub. The request is one of
      ... and optionally "placement": {"move": [x, y, z], "turn": [x, y, z, w]}, where the artist put the
      prop (spellbake.convert.placement_of): every file holds the model moved and turned so, and "outputs"
      may then ask for "glb" too - the model's own GLB with the placement in it
+     ... and optionally "normal_directx": <a DirectX bake's maps/normal_directx.png>, the normal map of the FBX
+     and OBJ made from its GLB (spellbake.convert.convert)
     {"cmd": "repaint", "dir": <bake folder>, "rgba": <raw file>, "width": W, "height": H,
      "map": "basecolor" (default) | "orm" | "normal" | "emissive", "unpainted": <file> (optional)}
     {"cmd": "repaint_model", "models": [<glb>, ...], "rgba", "width", "height", "map"}
@@ -123,12 +125,16 @@ def run_convert(request: dict[str, Any], out: Output) -> dict[str, Any]:
     if not isinstance(files, dict) or not all(
             isinstance(k, str) and isinstance(v, str) and v and Path(v).name == v for k, v in files.items()):
         raise RequestError("'files' must map the file names an FBX holds to file names")
+    directx = request.get("normal_directx")
+    if directx is not None and (not isinstance(directx, str) or not directx):
+        raise RequestError("'normal_directx' must be a path")
     finals = {fmt: Path(folder) for fmt, folder in outputs.items()}
     temporary = {fmt: folder.with_name(folder.name + ".tmp") for fmt, folder in finals.items()}
     try:
         for folder in temporary.values():
             shutil.rmtree(folder, ignore_errors=True)
-        result = convert(Path(src), temporary, name=name, progress=out.progress, placement=placement, files=files)
+        result = convert(Path(src), temporary, name=name, progress=out.progress, placement=placement, files=files,
+                         normal_directx=directx)
         for fmt, folder in temporary.items():
             _replace_folder(folder, finals[fmt])
     finally:

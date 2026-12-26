@@ -16,7 +16,7 @@ update() {
         return 1
     fi
 
-    local triflow_failed="" skip_triflow=() code
+    local triflow_failed="" skip_triflow=() code name kept=""
     if [ ! -e "$ROOT/.git" ]; then
         echo "This copy of Spellcast3D was not downloaded with git, so it cannot update itself."
         echo "To update it, clone the newest version into a new folder and move your \"projects\" folder into it."
@@ -42,6 +42,12 @@ update() {
             echo "(git status says where it is), so nothing was changed. Switch back to the branch it was cloned"
             echo "with - for example: git -C \"$ROOT\" switch main - and run update.sh again."
             return 1
+        fi
+        # reset drops commits made in this folder from the branch: where it was stays under a name of its own (not
+        # when there is nothing new).
+        name="refs/spellcast/before-update/$(git -C "$ROOT" rev-parse --short HEAD)"
+        if ! git -C "$ROOT" diff --quiet HEAD '@{u}'; then
+            git -C "$ROOT" update-ref "$name" HEAD && kept="$name"
         fi
         if ! git -C "$ROOT" reset --keep '@{u}'; then
             echo
@@ -94,6 +100,7 @@ update() {
     fi
     echo
     echo "Spellcast3D is up to date. Start it with run-browser/run-spellcast3d.sh"
+    [ -z "$kept" ] || echo "(The version from before this update is kept in git as $kept.)"
 }
 
 update

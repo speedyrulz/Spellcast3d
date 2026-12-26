@@ -8,6 +8,7 @@ import json
 import struct
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from spellbake.raster import sample_bands
 SMOOTHING = 8                # rounds of neighbour averaging of the normals the FACING rule reads: a generated
                              # model's surface is bumpy, and by its own normals the masks come out speckled
 RASTER_PARTS = 8             # the UV raster runs on this many parts of the triangle list at once (threads)
+MOST_REPEATS = 16            # UVs outside the texture (an imported model's) may cover it this many times over at most
 
 
 @dataclass
@@ -31,6 +33,15 @@ class Model:
     uv: np.ndarray               # (nV, 2) float64, v up
     faces: np.ndarray            # (nF, 3) int64
     materials: int
+
+    @cached_property
+    def tiled(self) -> bool:
+        """Whether some UVs lie outside the texture (offset or tiled: an imported model keeps its own)."""
+        return bool(self.uv.min() < -1e-6 or self.uv.max() > 1.0 + 1e-6)
+
+    def wrapped(self, uv: np.ndarray) -> np.ndarray:
+        """The places `uv` in the texture, as its REPEAT wrap reads them (a model that is not tiled: as they are)."""
+        return uv - np.floor(uv) if self.tiled else uv
 
     def area(self) -> float:
         """The surface's area."""
@@ -64,7 +75,8 @@ def open_base_colour(data: bytes) -> tuple[Image.Image, str]:
         image = gltf["images"][source]
         view = gltf["bufferViews"][image["bufferView"]]
     except (KeyError, IndexError, TypeError):
-        raise BakeError("This 3D model has no colour texture to paint. Make it again in the 3D stage.") from None
+        raise BakeError("This 3D model has no colour texture to paint. Make it again in the 3D stage, or give your own "
+                        "model a colour texture and import it again.") from None
     blob = binary[view.get("byteOffset", 0): view.get("byteOffset", 0) + view["byteLength"]]
     picture = Image.open(io.BytesIO(blob))
     return picture, (picture.format or "png").lower()
@@ -100,12 +112,35 @@ def smooth_normals(positions: np.ndarray, faces: np.ndarray, normals: np.ndarray
     return n
 
 
-def _samples(uv: np.ndarray, faces: np.ndarray, res: int, lo: int, hi: int) -> tuple[np.ndarray, ...]:
+def _samples(uv: np.ndarray, faces: np.ndarray, res: int, lo: int, hi: int,
+             one_each: bool = False) -> tuple[np.ndarray, ...]:
     """The texel, triangle and barycentrics of every sample of triangles [lo, hi) (sample_bands: each band in
-    triangle order, so a texel's first sample is that of the first triangle covering it)."""
-    bands = list(sample_bands(uv, faces[lo:hi], res))
-    return (np.concatenate([b.texel for b in bands]), np.concatenate([b.tri for b in bands]).astype(np.int64) + lo,
-            np.concatenate([b.bary for b in bands]))
+    triangle order, so a texel's first sample is that of the first triangle covering it). one_each: a band's first
+    sample of each texel alone, the one _first reads (repeating UVs cover a texel many times)."""
+    bands = []
+    for band in sample_bands(uv, faces[lo:hi], res):
+        kept = np.unique(band.texel, return_index=True)[1] if one_each else slice(None)
+        bands.append((band.texel[kept], band.tri[kept], band.bary[kept]))
+    texel, tri, bary = (np.concatenate(part) for part in zip(*bands))
+    return texel, tri.astype(np.int64) + lo, bary
+
+
+def _repeats(uv: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """The UV triangles of a tiled model moved into the texture as its REPEAT wrap reads them: one copy per tile a
+    triangle's UV box touches (what lies outside the texture is not rastered) -> (the copies' corners, (3 x n, 2),
+    and the triangle each is of, in triangle order); None when that is too much to raster (MOST_REPEATS): only what
+    lies inside the texture is painted then."""
+    corners = uv[faces]
+    low = np.floor(corners.min(axis=1))
+    across, up = np.maximum(np.ceil(corners.max(axis=1)) - low, 1).astype(np.int64).T
+    (ax, ay), (bx, by) = (corners[:, 1] - corners[:, 0]).T, (corners[:, 2] - corners[:, 0]).T
+    each = across * up
+    if np.abs(ax * by - ay * bx).sum() / 2.0 > MOST_REPEATS or each.max() > 2 * MOST_REPEATS:
+        return None
+    tri = np.repeat(np.arange(len(faces)), each)
+    nth = np.arange(len(tri)) - np.repeat(np.cumsum(each) - each, each)
+    tile = low[tri] + np.stack([nth % across[tri], nth // across[tri]], axis=1)
+    return (corners[tri] - tile[:, None, :]).reshape(-1, 2), tri
 
 
 def _surface(pos: np.ndarray, nor: np.ndarray, faces: np.ndarray, tri: np.ndarray,
@@ -139,10 +174,23 @@ def texels(mesh: Model, res: int,
     the smoothed vertex normals. A texel's first sample stands for it: that of the first triangle covering it.
     The raster runs on `pool`, in RASTER_PARTS of the triangle list at once, while the normals are smoothed here."""
     faces = mesh.faces
-    cuts = np.unique(np.linspace(0, len(faces), RASTER_PARTS + 1).astype(np.int64))
-    parts = [pool.submit(_samples, mesh.uv, faces, res, int(lo), int(hi)) for lo, hi in zip(cuts[:-1], cuts[1:])]
+    uv, rastered, source = mesh.uv, faces, None
+    if mesh.tiled:
+        copies = _repeats(mesh.uv, faces)
+        if copies:
+            uv, source = copies
+            rastered = np.arange(len(uv)).reshape(-1, 3)
+    split = 2 if mesh.tiled else RASTER_PARTS           # repeats: each part may hold the whole texture's samples
+    cuts = np.unique(np.linspace(0, len(rastered), split + 1).astype(np.int64))
+    parts = [pool.submit(_samples, uv, rastered, res, int(lo), int(hi), mesh.tiled)
+             for lo, hi in zip(cuts[:-1], cuts[1:])]
     smooth = smooth_normals(mesh.positions, faces, mesh.normals, SMOOTHING)
     parts = [part.result() for part in parts]
+    if source is not None:                                  # from the copies back to the model's triangles
+        parts = [(texel, source[tri], bary) for texel, tri, bary in parts]
+    if not any(part[0].size for part in parts):
+        raise BakeError("This model's UVs cover none of its colour texture, so there is nothing to paint. Unwrap the "
+                        "model and import it again.")
     surfaces = list(pool.map(lambda part: _surface(mesh.positions, smooth, faces, part[1], part[2]), parts))
     texel, first = _first(np.concatenate([part[0] for part in parts]), res * res)
     point = np.concatenate([point for point, _ in surfaces])[first].astype(np.float64)

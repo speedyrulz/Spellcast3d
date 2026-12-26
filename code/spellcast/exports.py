@@ -69,8 +69,9 @@ NO_EXPLORER_ENV = "SPELLCAST_NO_EXPLORER"
 
 # convert(src GLB, {format: cache folder}, file name without extension, the prop's placement or None, {}) ->
 # export_worker.py's result. A bake's FBX as src is saved again as one under the name, the map files it names renamed
-# as the last argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}).
-Converter = Callable[[Path, dict[str, Path], str, "dict[str, Any] | None", dict[str, str]], dict[str, Any]]
+# as the last argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}). A DirectX bake's GLB also gets
+# normal_directx=<its DirectX normal map>.
+Converter = Callable[..., dict[str, Any]]
 # repaint(bake folder, raw RGBA file, width, height, where to keep the bake's own map first or None, the map:
 # projects.PAINTED_MAPS) -> export_worker.py's result: {"files": [...]}.
 Repainter = Callable[[Path, Path, int, int, Path | None, str], dict[str, Any]]
@@ -160,11 +161,13 @@ def show_in_explorer(target: Path, select: bool) -> bool:
 # ---- the worker ------------------------------------------------------------------------------------
 
 def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
-                      placement: dict[str, Any] | None = None, files: dict[str, str] | None = None) -> dict[str, Any]:
+                      placement: dict[str, Any] | None = None, files: dict[str, str] | None = None,
+                      normal_directx: Path | None = None) -> dict[str, Any]:
     """Convert `src` into each of `outputs` ({format: folder}) with launchers/export_worker.py in the imesh
     venv -> its result. With `placement` (the prop's, projects.check_placement) the model is moved and turned by it
     in every file, and "glb" may be asked for too. A bake's FBX is saved again as `name`.fbx ({"fbx": folder}
-    alone), the map files it names renamed as `files` says. Blocking (run it in a thread). Raises ProjectError with
+    alone), the map files it names renamed as `files` says. `normal_directx` (a DirectX bake's map) is the normal
+    map of the FBX and OBJ instead of the GLB's OpenGL one. Blocking (run it in a thread). Raises ProjectError with
     the worker's words."""
     first = next(iter(outputs.values()))
     first.parent.mkdir(parents=True, exist_ok=True)
@@ -172,6 +175,8 @@ def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
                                "outputs": {fmt: str(folder) for fmt, folder in outputs.items()}}
     if placement is not None:
         request["placement"] = placement
+    if normal_directx is not None:
+        request["normal_directx"] = str(normal_directx)
     return _run_worker(request, first.parent / f"request{os.getpid()}.json", f"Saving {name}",
                        "the program that saves FBX and OBJ files", CONVERT_TIMEOUT)
 
@@ -417,7 +422,7 @@ class Exporter:
         return None if glb is None else (stage, glb)
 
     def _save_model(self, project: str, prop: dict[str, Any], stage: str, glb: Path, name: str,
-                    formats: Iterable[str], saved: Saved) -> None:
+                    formats: Iterable[str], saved: Saved, normal_directx: Path | None = None) -> None:
         """A GLB as <name>.glb (copied) and/or converted to <name>.fbx / <name>.obj + .mtl + maps. A prop with a
         placement (projects.check_placement) is saved where the artist put it: its GLB is made by the worker too,
         with the placement in its vertices."""
@@ -427,7 +432,7 @@ class Exporter:
             self._place(glb, saved, f"{name}.glb")
         converted = [fmt for fmt in formats if fmt in CONVERTED or (fmt == "glb" and placement is not None)]
         if converted:
-            self._place_converted(project, prop, stage, glb, name, converted, saved)
+            self._place_converted(project, prop, stage, glb, name, converted, saved, normal_directx=normal_directx)
 
     def _save_bake(self, project: str, prop: dict[str, Any], baked: dict[str, Any], name: str,
                    formats: Iterable[str], saved: Saved) -> None:
@@ -439,8 +444,9 @@ class Exporter:
         formats = list(formats)
         own_fbx = baked["fbx"] if "fbx" in formats and prop.get("placement") is None else None
         made = [fmt for fmt in formats if not (fmt == "fbx" and own_fbx) and not (fmt == "obj" and baked["obj"])]
-        if made:
-            self._save_model(project, prop, "projection", baked["glb"], name, made, saved)
+        if made:        # from the bake's GLB, whose normal map is OpenGL: a DirectX bake's own map goes with it
+            directx = next((path for map_id, path in baked["maps"] if map_id == "normal_directx"), None)
+            self._save_model(project, prop, "projection", baked["glb"], name, made, saved, directx)
         if own_fbx is not None:
             # The map files it names, relative to the bake folder (maps/basecolor.png), by their names beside it.
             files = {os.path.relpath(path, baked["dir"]).replace("\\", "/"): file
@@ -467,17 +473,20 @@ class Exporter:
             self._place(path, saved, file)
 
     def _place_converted(self, project: str, prop: dict[str, Any], stage: str, src: Path, name: str,
-                         formats: list[str], saved: Saved, files: dict[str, str] | None = None) -> None:
+                         formats: list[str], saved: Saved, files: dict[str, str] | None = None,
+                         normal_directx: Path | None = None) -> None:
         """What the worker makes of `src` (_converted), copied into the prop's folder."""
-        for folder, made in self._converted(project, prop, stage, src, name, formats, saved, files or {}).values():
+        for folder, made in self._converted(project, prop, stage, src, name, formats, saved, files or {},
+                                            normal_directx).values():
             for file in made:
                 self._place(folder / file, saved, file)
 
     def _converted(self, project: str, prop: dict[str, Any], stage: str, src: Path, name: str,
-                   formats: list[str], saved: Saved, files: dict[str, str]) -> dict[str, tuple[Path, list[str]]]:
+                   formats: list[str], saved: Saved, files: dict[str, str],
+                   normal_directx: Path | None = None) -> dict[str, tuple[Path, list[str]]]:
         """{format: (cache folder, its files)}: made by the worker from `src` (a GLB, or a bake's FBX whose map files
         are renamed as `files` says), all the formats missing at once, unless the cache still fits that file (and
-        the names and the prop's placement)."""
+        the names, the prop's placement and the DirectX normal map that goes with it)."""
         prop_dir = self.store.prop_dir(project, prop["id"])
         root = prop_dir / CACHE_FOLDER / stage
         stat = src.stat()
@@ -489,6 +498,10 @@ class Exporter:
             source["files"] = files
         if placement is not None:
             source["placement"] = placement
+        more = {}
+        if normal_directx is not None:
+            source["normal_directx"] = normal_directx.resolve().relative_to(prop_dir.resolve()).as_posix()
+            more["normal_directx"] = normal_directx
         ready: dict[str, tuple[Path, list[str]]] = {}
         for fmt in formats:
             kept = _cached(root / fmt, source)
@@ -499,7 +512,7 @@ class Exporter:
             for fmt in missing:
                 self.can_convert(fmt)
             log.info("Converting %s to %s", src, ", ".join(missing))
-            result = self.convert(src, {fmt: root / fmt for fmt in missing}, name, placement, files)
+            result = self.convert(src, {fmt: root / fmt for fmt in missing}, name, placement, files, **more)
             for fmt in missing:
                 made = (result.get(fmt) or {}).get("files")
                 if not isinstance(made, list) or not made or not all(

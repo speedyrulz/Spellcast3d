@@ -2909,3 +2909,34 @@ test('a picture shifted for tiling is drawn four times, so that what leaves one 
     document.createElement = createElement;
   }
 });
+
+test('Escape with a dialog open is the dialog\'s: the marker tool stays taken up and the prompt library stays open behind it', async () => {
+  const { libraryPanel } = await load('stages/promptlib.js');
+  const { querySelector } = document;
+  const dialog = (open) => { document.querySelector = (sel) => (open && sel === 'dialog[open]' ? {} : null); };
+  try {
+    await withMarkedPicture(async (kit) => {
+      const { wand } = mountMarked(kit);
+      wand.click();
+      const esc = () => [kit.fire('keydown', {
+        type: 'keydown', key: 'Escape', defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; }, stopImmediatePropagation() {}, stopPropagation() {},
+      }).defaultPrevented, wand.getAttribute('aria-pressed')];
+      dialog(true);
+      assert.deepEqual(esc(), [false, 'true']);
+      dialog(false);
+      assert.deepEqual(esc(), [true, 'false']);
+      IMAGES.unmount();
+
+      const panel = libraryPanel();
+      panel.open();
+      dialog(true);
+      assert.deepEqual([esc()[0], panel.el.hidden], [false, false]);
+      dialog(false);
+      assert.deepEqual([esc()[0], panel.el.hidden], [true, true]);
+      panel.destroy();
+    });
+  } finally {
+    document.querySelector = querySelector;
+  }
+});

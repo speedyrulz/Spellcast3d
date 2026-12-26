@@ -2051,11 +2051,12 @@ def open_picture(path: Path) -> Any:
 
 
 class Pictures:
-    """The pictures requests read: each file of a request decoded once (Omni-Texture's start picture and mask are
-    two of its example pictures as well), and the example pictures as load_reference makes them kept between
-    requests while the file stays the same (its path, file id, modification time and size: Omni-Texture sends a
-    prop's own pictures with each of its views), the most recently used up to REFERENCE_CACHE_MB. A request's start
-    picture and mask are not kept: they are new each time."""
+    """The pictures requests read: a request's start picture and mask decoded once (Omni-Texture's are two of its
+    example pictures as well; any other file is let go as soon as its copy is made: they can be full-size photos),
+    and the example pictures as load_reference makes them kept between requests while the file stays the same (its
+    path, file id, modification time and size: Omni-Texture sends a prop's own pictures with each of its views), the
+    most recently used up to REFERENCE_CACHE_MB. A request's start picture and mask are not kept: they are new each
+    time."""
 
     def __init__(self, limit_mb: int = REFERENCE_CACHE_MB) -> None:
         self.limit = limit_mb * 2 ** 20
@@ -2068,6 +2069,8 @@ class Pictures:
         files: dict[str, Any] = {}
 
         def decoded(path: Path) -> Any:
+            if str(path) not in own:
+                return open_picture(path)
             if str(path) not in files:
                 files[str(path)] = open_picture(path)
             return files[str(path)]
@@ -2104,7 +2107,7 @@ class Pictures:
 
 def load_reference(path: Path, decoded: Callable[[Path], Any] | None = None) -> Any:
     """An example picture as RGBA (its own transparency kept, an RGB one opaque), at most REFERENCE_MAX_SIDE.
-    decoded(path): the file as open_picture gives it (Pictures: a request's files decoded once)."""
+    decoded(path): the file as open_picture gives it (Pictures: a request's start picture and mask decoded once)."""
     from PIL import Image, ImageOps
 
     try:

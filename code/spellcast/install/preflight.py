@@ -71,9 +71,9 @@ class Report:
 
 
 def run(todo: list[Component], gpu_info: gpu.GpuInfo | None, *, network: bool,
-        reinstall: tuple[str, ...] = ()) -> Report:
+        reinstall: tuple[str, ...] = (), repairs: tuple[str, ...] = ()) -> Report:
     """todo = the components that are about to be installed; reinstall = the ids of those whose venvs are deleted
-    and made again (--reinstall)."""
+    and made again (--reinstall); repairs = the ids of those that are installed and only repaired."""
     r = Report()
     _check_python(r)
     _check_folder(r, todo)
@@ -82,9 +82,9 @@ def run(todo: list[Component], gpu_info: gpu.GpuInfo | None, *, network: bool,
     else:
         _check_system(r, todo)
     _check_gpu(r, todo, gpu_info)
-    _check_disk(r, todo, reinstall)
+    _check_disk(r, todo, reinstall, repairs)
     if network and todo:
-        _check_internet(r, todo)
+        _check_internet(r, todo, repairs)
     return r
 
 
@@ -288,11 +288,14 @@ def _check_gpu(r: Report, todo: list[Component], gpu_info: gpu.GpuInfo | None) -
                           f"made for 8 GB or more; generating may fail or be very slow.")
 
 
-def _check_disk(r: Report, todo: list[Component], reinstall: tuple[str, ...] = ()) -> None:
+def _check_disk(r: Report, todo: list[Component], reinstall: tuple[str, ...] = (),
+                repairs: tuple[str, ...] = ()) -> None:
     usage = shutil.disk_usage(paths.ROOT)
-    free = usage.free / 1e9
+    root = _volume(paths.ROOT)
+    free = {root: usage.free / 1e9}     # what is left on each disk (by _volume)
     disk = disk_of(paths.ROOT)
     total_need = 0.0
+    elsewhere: dict[int, tuple[Path, float, float]] = {}   # other disks: (models folder, GB free, GB of models)
     # A new venv shares its identical files (the same torch) with a venv that has them by hard links: it keeps
     # less disk than it needs while installing. That venv may also be one installed earlier in this run.
     torch_twin = any(venvs.torch_dist(paths.venv_dir(v)) == torch_build().dist for v in paths.ALL_VENV_IDS)
@@ -301,20 +304,41 @@ def _check_disk(r: Report, todo: list[Component], reinstall: tuple[str, ...] = (
             continue
         # A venv made again needs as much as a first install: its files other venvs share stay on disk through them.
         fresh = c.id in reinstall
-        need = c.disk_needed_gb(fresh)
-        if need + DISK_MARGIN_GB > free:
+        repair = c.id in repairs    # it installs nothing: only the AI models still to be downloaded take room
+        need = c.models_missing_gb() if repair else c.disk_needed_gb(fresh)
+        # Its AI models go to their folder's disk: models/ may be a junction or a link to another drive.
+        folder, volume, models = c.models_folder(), root, 0.0
+        if folder is not None:
+            folder = Path(os.path.realpath(folder))
+            volume = _volume(folder)
+            if volume != root:
+                models = min(need, c.models_missing_gb())
+                if volume not in free:
+                    free[volume] = shutil.disk_usage(_existing(folder)).free / 1e9
+        parts = [(root, need - models, "", disk, " (or move the Spellcast3D folder to a bigger drive)")]
+        if models:
+            parts.append((volume, models, " for its AI models", disk_of(folder), " there"))
+        short = next((part for part in parts if part[1] and part[1] + DISK_MARGIN_GB > free[part[0]]), None)
+        if short:
             # Rounded apart (need up, free down; the margin included): never "needs about 10 GB, but only 10 GB".
-            r.block([c], f"Not enough free disk space: {c.title} needs about {math.ceil(need + DISK_MARGIN_GB)} GB, "
-                         f"but only {math.floor(max(0.0, free))} GB is free on {disk}. Free up space (or move "
-                         f"the Spellcast3D folder to a bigger drive) and start again.")
-        else:
-            kept = c.disk_kept_gb(torch_twin, fresh)
-            free -= kept
-            total_need += kept
-            torch_twin = torch_twin or c.needs_torch
+            volume, part, what, where, advice = short
+            r.block([c], f"Not enough free disk space: {c.title} needs about {math.ceil(part + DISK_MARGIN_GB)} GB"
+                         f"{what}, but only {math.floor(max(0.0, free[volume]))} GB is free on {where}. Free up "
+                         f"space{advice} and start again.")
+            continue
+        kept = need if repair else c.disk_kept_gb(torch_twin, fresh)
+        free[root] -= kept - models
+        total_need += kept - models
+        if models:
+            before = elsewhere.get(volume, (folder, free[volume], 0.0))
+            elsewhere[volume] = (before[0], before[1], before[2] + models)
+            free[volume] -= models
+        torch_twin = torch_twin or c.needs_torch
     need_text = (f" (this install needs about {total_need:.0f} GB)" if total_need >= 1
                  else " (this install needs less than 1 GB)" if total_need > 0 else "")
     r.info.append(f"Free disk space on {disk} {usage.free / 1e9:.0f} GB{need_text}")
+    for folder, there, models in elsewhere.values():
+        r.info.append(f"Free disk space on {disk_of(folder)} {there:.0f} GB (the AI models need about {models:.0f} GB)")
     # Temporary files go to code\tmp on this drive (runner.Ctx.env). pip's download cache is elsewhere:
     cache = pip_cache_dir()
     if any(c.needs_torch and c.id not in r.blocked for c in todo) and not _same_disk(cache, paths.ROOT):
@@ -334,6 +358,15 @@ def _existing(path: Path) -> Path:
     while not path.exists() and path != path.parent:
         path = path.parent
     return path
+
+
+def _volume(path: Path) -> int:
+    """Which disk a folder is on: a resolved one (os.path.realpath), as a junction keeps the drive letter of the
+    folder it is in. One that cannot be asked counts as the install's."""
+    try:
+        return os.stat(_existing(path)).st_dev
+    except OSError:
+        return os.stat(paths.ROOT).st_dev
 
 
 def _same_disk(a: Path, b: Path) -> bool:
@@ -363,7 +396,7 @@ def _advice(problem: str, host: str) -> str:
             else "Check your connection, VPN or firewall and start again.")
 
 
-def _check_internet(r: Report, todo: list[Component]) -> None:
+def _check_internet(r: Report, todo: list[Component], repairs: tuple[str, ...] = ()) -> None:
     problem = _reachable("https://pypi.org/simple/pip/")
     if problem:
         r.fatal.append(f"Could not reach pypi.org, where the Python packages come from ({problem}). Installing "
@@ -371,7 +404,7 @@ def _check_internet(r: Report, todo: list[Component]) -> None:
         return
     reached = ["pypi.org"]
     # Qwen-Image 2.1 uses the GPU without PyTorch: download.pytorch.org must not block it.
-    needs_torch = [c for c in todo if c.needs_torch and c.id not in r.blocked]
+    needs_torch = [c for c in todo if c.needs_torch and c.id not in r.blocked and c.id not in repairs]
     if needs_torch:
         problem = _reachable("https://download.pytorch.org/whl/cu128/")
         if problem:

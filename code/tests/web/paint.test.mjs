@@ -348,6 +348,7 @@ function keyDown(key, mods = {}) {
 const { createPainter } = await import(new URL('paint3d.js', STATIC));
 const { createPaintBar, createSaver, saveToBake } = await import(new URL('stages/paintbar.js', STATIC));
 const { saveHandPaint } = await import(new URL('stages/maskbar.js', STATIC));
+const { ApiError } = await import(new URL('api.js', STATIC));
 
 const SIZE = 8;
 
@@ -513,6 +514,40 @@ test('the saver holds the texture until it is saved, hands the pixels back, and 
   assert.equal(sent.length, 1, 'nothing read of a lost texture is sent, nor tried again');
   assert.equal(session.holds, 0);
   assert.equal(saver.busy, false);
+});
+
+test('a save the hub refused is tried again with the next change, with what it held', async () => {
+  const session = { version: 1, saved: 0, holds: 0, hold() { this.holds++; return () => { this.holds--; }; },
+    unsaved() { return this.version === this.saved ? [] : ['base']; }, readAll: async () => ({ version: session.version }),
+    savedAs(image) { this.saved = image.version; } };
+  const sent = [];
+  const saver = createSaver({ project: 'Demo', propId: 'p_1', glb: 'g', session, save: async (b, image) => {
+    sent.push(image.version);
+    if (sent.length === 1) throw new ApiError(422, 'Close other programs and try again.');
+    return null;
+  } });
+  const warn = console.warn;
+  console.warn = () => {};
+  const toasts = document.createElement('div');
+  document.getElementById = () => toasts;
+  const realTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms) => (ms >= 4500 ? 0 : realTimeout(fn, ms));   // no toast outlives the test
+  try {
+    saver.schedule();
+    await saver.flush();
+    await saver.flush();
+  } finally {
+    console.warn = warn;
+    globalThis.setTimeout = realTimeout;
+    delete document.getElementById;
+  }
+  assert.deepEqual(sent, [1], 'not sent over and over');
+  session.version = 2;
+  saver.schedule();
+  await saver.flush();
+  assert.deepEqual(sent, [1, 2]);
+  assert.equal(session.saved, 2);
+  assert.equal(session.holds, 0);
 });
 
 // ---- the overlay: a layer of its own over the base colour (Omni-Texture's mask) ------------------------------------

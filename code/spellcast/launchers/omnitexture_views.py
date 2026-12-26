@@ -377,7 +377,7 @@ class Sight:
 def see(cam: Camera, met: Met, mesh: Any, smooth: np.ndarray, res: int) -> Sight:
     """What `cam` sees of the model where its rays meet it (`met`: meet()'s; `mesh`: its uv and own normals;
     `smooth`: its smoothed normals, which the FACING rule reads) with a texture of `res` texels a side."""
-    uv = met.between(mesh.uv)
+    uv = mesh.wrapped(met.between(mesh.uv))
     col = np.clip((uv[:, 0] * res).astype(np.int64), 0, res - 1)
     row = np.clip(((1.0 - uv[:, 1]) * res).astype(np.int64), 0, res - 1)
     depth = met.t                                # along forward, from the picture plane

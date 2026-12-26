@@ -1480,3 +1480,51 @@ test('the header: a "Skip" button under each stage that may be skipped; a skippe
     store.settings = null;
   }
 });
+
+test('the project-name field: Enter and Escape give the focus back to the project button, a click elsewhere keeps it where it went', async () => {
+  const { mountHeader } = await load('shell/header.js');
+  reset({ props: [prop(1)] });
+  store.projects = [];
+  const host = new FakeEl('header');
+  mountHeader(host);
+  const [trigger] = host.byClass('pm-button');
+  let focused = 0;
+  trigger.focus = () => { focused += 1; };
+  FakeEl.prototype.select = () => {};
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };   // the project menu watches its size
+  try {
+    const rename = () => {
+      trigger.click();
+      document.body.byClass('menu-item')[0].click();
+      return host.byClass('pm-edit')[0];
+    };
+    for (const [leave, back] of [
+      [(input) => input.fire('blur'), 0],
+      [(input) => input.fire('keydown', { key: 'Enter' }), 1],
+      [(input) => input.fire('keydown', { key: 'Escape' }), 1],
+    ]) {
+      focused = 0;
+      const input = rename();
+      input.value = store.project.name;
+      leave(input);
+      await new Promise((r) => setTimeout(r, 0));
+      assert.equal(host.byClass('pm-edit').length, 0, 'the field is gone');
+      assert.equal(focused, back);
+    }
+  } finally {
+    delete FakeEl.prototype.select;
+    delete globalThis.window;
+  }
+});
+
+test('a modal is named by its heading, for screen readers', async () => {
+  const { modal } = await load('ui.js');
+  const [first, second] = [modal({ title: 'Settings' }), modal({ title: 'Delete Barrel?' })];
+  const names = [first, second].map((m) => {
+    const id = m.dialog.getAttribute('aria-labelledby');
+    return m.dialog.all((e) => !!id && e.getAttribute('id') === id).map((e) => e.textContent).join('|');
+  });
+  first.close();
+  second.close();
+  assert.deepEqual(names, ['Settings', 'Delete Barrel?']);
+});

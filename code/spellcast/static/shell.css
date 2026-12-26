@@ -270,9 +270,20 @@ pre.log {
 .st-skip:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.28); }
 .st-link { flex: 0 1 26px; min-width: 6px; height: 2px; border-radius: 1px; background: var(--line-2); }
 .st-link.past { background: var(--accent); opacity: 0.7; }
+/* The install pill's words are cut short (its tooltip says them all) before the stages would be. */
+@media (max-width: 1499px) { .ic-title { max-width: 96px; } }
+/* Narrower, the pill keeps its spinner and chevron only; its words stay for screen readers (as .sr-only). */
+@media (max-width: 1359px) {
+  .ic-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+}
 @media (max-width: 1299px) {
   .st-step { padding: 0 6px; font-size: 12px; }
   .st-link { flex-basis: 10px; }
+}
+/* Narrower still, the stages would be cut off: the logo without its name, the trail close to the project. */
+@media (max-width: 1199px) {
+  .brand > span { display: none; }
+  .stage-trail { margin-left: 12px; }
 }
 
 /* The calibration notice under the header (shell/calibration.js): while the installer measures the graphics card. */

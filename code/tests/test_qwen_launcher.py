@@ -19,6 +19,7 @@ import sys
 import types
 import threading
 import time
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -3580,6 +3581,56 @@ def test_what_the_model_was_given_is_kept_for_the_artist_to_look_at(root: Path) 
     blocked.parent.mkdir(parents=True, exist_ok=True)
     blocked.write_text("a file where the folder would be", encoding="utf-8")
     assert client.post("/spellcast/generate", json=_request(root, given_dir=str(blocked)).model_dump()).status_code == 200
+
+
+def test_each_pictures_record_holds_its_own_answer_only(tmp_path: Path) -> None:
+    """The page shows the answer given.json numbers for a picture: the others' beside it are never read, and would
+    make the disk used grow with the square of Variations."""
+    from spellcast.adapters import qwen
+
+    record = tmp_path / "images" / ".incoming" / "given"
+    record.mkdir(parents=True)
+    answers = ["answer-1.webp", "answer-2.webp", "answer-3.webp"]
+    for name in ("picture-1.webp", "mask.png", *answers):
+        (record / name).write_bytes(name.encode())
+    (record / "given.json").write_text(json.dumps({"way": "whole", "answers": answers}), encoding="utf-8")
+    ctx = types.SimpleNamespace(prop_dir=tmp_path, prop_id="p1")
+    qwen.keep_given(ctx, record, ["images/0001.png", "images/0002.png", "images/0003.png"])
+    for index, stem in enumerate(("0001", "0002", "0003")):
+        kept = tmp_path / "images" / ".given" / stem
+        assert sorted(p.name for p in kept.iterdir()) == sorted(["given.json", "picture-1.webp", "mask.png", answers[index]])
+        assert (kept / answers[index]).read_bytes() == answers[index].encode()
+        assert json.loads((kept / "given.json").read_text(encoding="utf-8")) == {
+            "way": "whole", "answers": answers, "answer": index}
+
+
+@needs_pil
+def test_only_the_start_picture_and_mask_stay_decoded_while_a_requests_pictures_are_read(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Example pictures are stored as uploaded (phone photos): each is let go once its copy is made. The start picture
+    and mask, example pictures too, are still decoded once."""
+    from PIL import Image
+
+    names = ["start.png", "mask.png", "one.png", "two.png", "three.png"]
+    for name in names:
+        Image.new("RGB", (64, 64), (9, 9, 9)).save(tmp_path / name)
+    opened: list[tuple[str, weakref.ref]] = []
+    held: list[list[str]] = []      # the decoded files still there as each one is opened
+    real = server.open_picture
+
+    def watching(path: Path) -> Any:
+        held.append([name for name, ref in opened if ref() is not None])
+        picture = real(path)
+        opened.append((path.name, weakref.ref(picture)))
+        return picture
+
+    monkeypatch.setattr(server, "open_picture", watching)
+    files = [str(tmp_path / name) for name in names]
+    req = server.GenerateRequest(prompt="x", out_dir=str(tmp_path), init_image=files[0], mask_image=files[1],
+                                 ref_images=files)
+    references, _start, _mask = server.Pictures().read(req)
+    assert len(references) == 5 and [name for name, _ref in opened] == names
+    assert held[-1] == ["start.png", "mask.png"]
 
 
 @needs_pil

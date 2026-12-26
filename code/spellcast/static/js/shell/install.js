@@ -127,7 +127,7 @@ export function mountInstallCard(host) {
     configText.textContent = problems.join(' ');
     const left = comps.filter(([, c]) => c.status === 'running' || c.status === 'pending').length;
     const current = comps.find(([id]) => id === inst.current)?.[1];
-    toggle.title = '';
+    toggle.title = '';   // (a narrow window shows no words: then the title says them)
     if (trouble) {
       title.textContent = failed.length ? `${NAMES[failed[0][0]] || failed[0][0]}: could not be installed` : 'The installation stopped';
     } else if (working) {
@@ -141,6 +141,7 @@ export function mountInstallCard(host) {
       title.textContent = noImages ? 'Installed, without an image generator' : 'Everything is installed';
       doneTimer ||= setTimeout(() => { sawWork = false; doneTimer = null; render(); }, 6000);
     }
+    toggle.title = [title.textContent, toggle.title].filter(Boolean).join('\n');
     renderItems(comps);
     help.replaceChildren(...(trouble
       ? [h('p', { class: 'hint' }, !failed.length && inst.error ? inst.error

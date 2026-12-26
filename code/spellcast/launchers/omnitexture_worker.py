@@ -248,7 +248,9 @@ class Prop:
         self.skip = frozenset(int(k) for k in skip or ())
         picture, self.kind = open_base_colour(glb_path.read_bytes())
         if picture.width != picture.height:
-            raise BakeError("Only a square colour texture can be painted. Make the 3D model again in the 3D stage.")
+            raise BakeError(f"This model's colour texture is {picture.width} x {picture.height}; only a square one "
+                            "can be painted. Resize it to a square and import the model again, or refine the model in "
+                            "the 3D stage.")
         self.res = res = picture.width
         # The steps that need not wait for each other run side by side (numpy, Embree and the decoders let go of
         # the GIL): the texture, the scene and the views' layout from it, the UV raster, the smoothed normals, the

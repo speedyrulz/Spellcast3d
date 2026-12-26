@@ -647,15 +647,18 @@ def time_left(eta: Any) -> str:
 
 def keep_given(ctx: StageContext, record: Path, new_rel: list[str]) -> None:
     """The launcher's record of a request (`record`: its given_dir) beside each picture the request made (GIVEN), each
-    with the number of its own answer among the request's. Never the job's failure: the record is there to look at."""
+    with the number of its own answer among the request's, and that answer's file alone of them (the page shows no
+    other). Never the job's failure: the record is there to look at."""
     if not (record / "given.json").is_file():
         return
     try:
         given = json.loads((record / "given.json").read_text(encoding="utf-8"))
+        answers = given.get("answers") or []
         for index, rel in enumerate(new_rel):
             folder = ctx.prop_dir / GIVEN / Path(rel).stem
             _remove_dir(folder)
-            shutil.copytree(record, folder)
+            others = set(answers) - set(answers[index:index + 1])
+            shutil.copytree(record, folder, ignore=lambda _folder, names, others=others: others.intersection(names))
             (folder / "given.json").write_text(json.dumps({**given, "answer": index}, indent=1), encoding="utf-8")
     except (OSError, ValueError) as e:
         log.warning("Qwen-Image 2.1, prop %s: the record of what it was given could not be kept: %s", ctx.prop_id, e)

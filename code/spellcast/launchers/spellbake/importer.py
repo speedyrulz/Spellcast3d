@@ -21,6 +21,7 @@ from __future__ import annotations
 import io
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -102,31 +103,34 @@ def _add_maps(material: glb.Material, spec: MaterialSpec, warn: Callable[[str], 
         warn(f"{spec.name}: its maps could not be read ({exc}), so it keeps only its plain colours.")
         return False
     opaque = True
+    encoding: dict[str, Future[glb.Texture]] = {}      # material slot -> its texture
+    pool = ThreadPoolExecutor(max_workers=4)            # Pillow lets go of the GIL while it encodes
     try:
         sources = spec.sources
         if maps.basecolor is not None:
             opaque = int(maps.basecolor[..., 3].min()) == 255
-            material.base_color = _texture(maps.basecolor[..., :3] if opaque else maps.basecolor,
-                                           f"{spec.name} basecolor",
-                                           sources.get("basecolor") or sources.get("opacity"), jpeg=opaque)
+            encoding["base_color"] = pool.submit(_texture, maps.basecolor[..., :3] if opaque else maps.basecolor,
+                                                 f"{spec.name} basecolor",
+                                                 sources.get("basecolor") or sources.get("opacity"), jpeg=opaque)
         if maps.orm is not None:
             orm_source = next((sources[q] for q in ("roughness", "metallic", "ao") if q in sources), None)
             image = maps.orm
             if maps.orm_sources & {"roughness", "metallic"}:
                 image = _factors_into_orm(image, material, maps.orm_sources)
-            orm = _texture(image, f"{spec.name} orm", orm_source)
+            orm = pool.submit(_texture, image, f"{spec.name} orm", orm_source)
             if maps.orm_sources & {"roughness", "metallic"}:
-                material.metallic_roughness = orm
+                encoding["metallic_roughness"] = orm
             if "ao" in maps.orm_sources:
-                material.occlusion = orm
+                encoding["occlusion"] = orm
         if maps.normal is not None:
             if maps.normal_space == "object":
                 warn(f"{spec.name}: its object-space normal map has no place in a glTF material, so it was "
                      f"left out.")
             else:
-                material.normal = _texture(maps.normal, f"{spec.name} normal", sources.get("normal"))
+                encoding["normal"] = pool.submit(_texture, maps.normal, f"{spec.name} normal", sources.get("normal"))
         if maps.emissive is not None:
-            material.emissive = _texture(maps.emissive, f"{spec.name} emissive", sources.get("emissive"))
+            encoding["emissive"] = pool.submit(_texture, maps.emissive, f"{spec.name} emissive",
+                                               sources.get("emissive"))
             # A map the artist gave this role glows; a glTF's own one with no factor is switched off in the file.
             own = any(slot.key == "emissiveTexture" for slot in sources["emissive"].slots)
             if not own and not any(material.emissive_factor):
@@ -136,7 +140,10 @@ def _add_maps(material: glb.Material, spec: MaterialSpec, warn: Callable[[str], 
         for name, _ in maps.others:
             warn(f"{spec.name}: {name} has no place in a glTF material, so it was left out. If it is a base "
                  f"colour, normal, roughness, metallic, AO or emissive map, give it that role and import again.")
+        for slot, texture in encoding.items():
+            setattr(material, slot, texture.result())
     finally:
+        pool.shutdown()
         spec.clear_cache()
     return not opaque
 
