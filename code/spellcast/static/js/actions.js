@@ -18,6 +18,7 @@ function setProject(project) {
   store.jobErrors = {};
   store.completed = {};
   runsForAll = [];
+  keepEngine(project);
   // New file URLs after every open: a result replaced while another project was open is never shown
   // from the 3D viewer's cache or an old snapshot (the cache drops old entries by itself).
   store.bust = {};
@@ -77,6 +78,7 @@ export const createProject = (name) => openWith(() => api('POST', '/api/projects
 /** Names the open project (also renames its folder). The hub refuses while one of its jobs runs. */
 export async function renameProject(name) {
   await flushSettings();
+  await engineSaved();
   const fresh = await api('POST', `${projectApi(projectId())}/rename`, { name });
   fresh.props ||= [];
   fresh.ui = store.project.ui;
@@ -90,10 +92,12 @@ export async function renameProject(name) {
 export async function reloadProject() {
   if (!store.project) return;
   const id = projectId();
+  const turn = engineTurns;
   const fresh = await api('GET', projectApi(id));
   if (projectId() !== id) return;
   fresh.props ||= [];
   fresh.ui = store.project.ui;
+  keepEngine(fresh, turn);
   for (const prop of fresh.props) applyPending(prop);
   const sameProps = fresh.props.map((p) => p.id).join() === store.project.props.map((p) => p.id).join();
   store.project = fresh;
@@ -172,6 +176,7 @@ export async function saveEverything(done) {
   const failed = placingFailed;
   await flushSettings();
   await placementsSaved();
+  await engineSaved();
   await savesOnTheirWay.flushAll();
   const { paintingNow, savePaintings } = await import('./stages/paintbar.js');   // (it imports this module)
   await savePaintings();
@@ -1031,12 +1036,87 @@ export async function downloadModel(model) {
   pollStatusSoon(1500);
 }
 
+// ---- "Made for" (project.export.engine; stages/exportopts.js) -----------------------------------------------
+
+// project id -> {had: the hub's engine, latest: {engine}, picked last} until the hub has answered
+const engineAsked = {};
+let engineSent = Promise.resolve();   // the picks on their way to the hub, one after the other
+let engineTurns = 0;      // picks made here: what was asked of the hub before the newest one says nothing
+let rereading = null;
+
+/**
+ * Resolves once every pick of "Made for" is with the hub and what the hub was asked for is here (before the props are
+ * saved as it says: the click that saves may be the one that turned to this window).
+ */
+export const engineSaved = () => Promise.all([engineSent, rereading]);
+
+function showEngine(id, engine) {
+  if (projectId() !== id || (store.project.export?.engine ?? null) === engine) return;
+  store.project.export = { ...store.project.export, engine };
+  emit('project', { hard: false });
+}
+
+/** Keeps on a project just read what was picked here and the read cannot know (`turn`: engineTurns when asked for). */
+function keepEngine(project, turn = engineTurns) {
+  const asked = engineAsked[project.id];
+  if (asked) project.export = { ...project.export, engine: asked.latest.engine };
+  else if (turn !== engineTurns) project.export = store.project.export;
+}
+
+/**
+ * The hub's engine of a project, asked by a change of nothing, which writes nothing: reading the project would count as
+ * opening it.
+ */
+const hubEngine = async (id) => (await api('PATCH', projectApi(id), { export: {} }))?.export?.engine ?? null;
+
+/**
+ * Makes the open project's models for `engine` (null: all formats): shown at once, saved in the project, the picks one
+ * after the other. One the hub does not take goes back to what the hub has.
+ */
+export function setEngine(engine) {
+  const id = projectId();
+  const asked = (engineAsked[id] ||= { had: store.project.export?.engine ?? null });
+  const mine = (asked.latest = { engine });
+  engineTurns++;
+  showEngine(id, engine);
+  engineSent = engineSent.then(async () => {
+    let now;
+    try {
+      now = asked.had = (await api('PATCH', projectApi(id), { export: { engine } }))?.export?.engine ?? null;
+    } catch (e) {
+      toast(`What the models are made for could not be saved: ${e.message || e}`, 'error');
+      now = await hubEngine(id).catch(() => asked.had);
+    }
+    if (asked.latest !== mine) return;     // a later pick follows: it says how this ends
+    delete engineAsked[id];
+    showEngine(id, now);
+  });
+  return engineSent;
+}
+
+/** Takes what the hub has, which another tab may have changed. */
+export function rereadEngine() {
+  const id = projectId();
+  if (!id || engineAsked[id] || rereading) return rereading || Promise.resolve();
+  const turn = engineTurns;
+  rereading = hubEngine(id)
+    .then((engine) => { if (turn === engineTurns) showEngine(id, engine); })
+    .catch((e) => console.warn('Could not read what the models are made for:', e.message))
+    .finally(() => { rereading = null; });
+  return rereading;
+}
+
 // A hidden tab polls every 30 s (enough to notice a finished job); coming back catches up at once.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   pollStatusSoon(0);
-  if (store.project) pollJobsNow();
+  if (store.project) {
+    pollJobsNow();
+    rereadEngine();
+  }
 });
+// (two windows side by side are both visible: the one the artist turns to has the focus)
+globalThis.addEventListener?.('focus', () => { rereadEngine(); });
 
 // ---- Forge model list (Forge Neo only: spellcast3d-config.ini picks the image generator) -------
 

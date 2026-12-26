@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-from . import glbshape, lods, paths, projectpaths
+from . import engines, glbshape, lods, paths, projectpaths
 from .settings import atomic_write_json
 
 log = logging.getLogger(__name__)
@@ -876,6 +876,16 @@ def refine_settings(value: Any) -> dict[str, Any]:
             "way": value.get("way") if value.get("way") in DIRECT3D_WAYS else DEFAULT_DIRECT3D_WAY,
             "unseen": value.get("unseen") if value.get("unseen") in REFINE_UNSEEN else DEFAULT_REFINE_UNSEEN,
             "faces": value.get("faces") if refine_faces(value.get("faces")) else DEFAULT_REFINE_FACES}
+
+
+def chosen_export(export: dict[str, Any], picked: Any) -> dict[str, Any]:
+    """A project's "export" (engines.export_settings) with what was `picked` in its place, each key given; raises
+    ProjectError for a key or a value there is not."""
+    if not isinstance(picked, dict) or any(value not in engines.EXPORT_VALUES.get(key, ())
+                                           for key, value in picked.items()):
+        raise ProjectError("Models are saved for Unreal, Unity, Godot or Blender, or in all formats. Reload the page "
+                           "and pick again.")
+    return {**export, **picked}
 
 
 def steps_settings(value: Any) -> dict[str, dict[str, int]]:
@@ -1715,12 +1725,14 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
     """Fill keys missing from older or hand-edited project.json files. Adds "id" (the folder name); "geometry", the
     project's Shape for new props, is Pixal3D's where the file names none; "refine", its 3D-Refine settings, the
     defaults where the file has none (refine_settings); "steps", its samplers' steps, none where it names none
-    (steps_settings)."""
+    (steps_settings); "export", what its models are saved for, no engine where it names none
+    (engines.export_settings)."""
     data["id"] = folder_name
     data["untitled"] = data.get("untitled") is True
     data["geometry"] = data["geometry"] if data.get("geometry") in GEOMETRIES else DEFAULT_GEOMETRY
     data["refine"] = refine_settings(data.get("refine"))
     data["steps"] = steps_settings(data.get("steps"))
+    data["export"] = engines.export_settings(data.get("export"))
     name = data.get("name")
     if not data["untitled"] or not isinstance(name, str) or not name.strip():
         data["name"] = UNTITLED if data["untitled"] else folder_name
@@ -2070,10 +2082,13 @@ class ProjectStore:
         """PATCH /api/projects/{project}: {"ui": {...}} (nested dicts are merged) and {"refine": {"refiner", "way",
         "unseen", "faces"}} (the 3D-Refine stage's settings, refine_settings: each key given replaces the project's) and
         {"steps": {"mesh" | "refine": {model: count | null}}} (the samplers' steps, steps_settings: null is the model's
-        own)."""
-        if not isinstance(changes, dict) or set(changes) - {"ui", "refine", "steps"} \
+        own) and {"export": {"engine": "unreal" | "unity" | "godot" | "blender" | null}} (what its models are saved for,
+        engines.py: null is all formats; each key given replaces the project's; chosen_export). With nothing in any of
+        them the project is only read: the page asks so for what another tab may have picked, which is no change."""
+        if not isinstance(changes, dict) or set(changes) - {"ui", "refine", "steps", "export"} \
                 or not all(isinstance(changes[key], dict) for key in changes):
-            raise ProjectError('Only the project\'s "ui" state, 3D-Refine settings and steps can be changed here.')
+            raise ProjectError('Only the project\'s "ui" state, 3D-Refine settings, steps and the engine it is saved for '
+                               'can be changed here.')
         steps = changes.get("steps") or {}
         if any(stage not in STEPS_MODELS or not isinstance(counts, dict)
                or any(model not in STEPS_MODELS[stage] or (count is not None and not steps_allowed(model, count))
@@ -2088,8 +2103,11 @@ class ProjectStore:
         if any(key not in valid or value not in valid[key] for key, value in refine.items() if key != "faces"):
             raise ProjectError("3D-Refine is done by Hi3D or Direct3D-V3, Faithful or Bold, keeping or redrawing the "
                                "unseen side. Reload the page and pick again.")
+        if not any(changes.values()):
+            return self._read(project)
         with self._editing(project) as data:
             data["refine"] = {**data["refine"], **refine}
+            data["export"] = chosen_export(data["export"], changes.get("export") or {})
             data["steps"] = steps_settings({stage: {**data["steps"][stage], **steps.get(stage, {})}
                                             for stage in STEPS_MODELS})
             ui = data["ui"]

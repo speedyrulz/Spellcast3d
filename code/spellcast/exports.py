@@ -30,6 +30,12 @@ launchers/export_worker.py in the imesh venv (the hub venv has no numpy), each m
 formats; what it makes is kept in the prop's export_cache/<stage>/<format>/ and made again only when the file it
 was made from or the file name changes.
 
+That is what a project made for "All formats" saves. One made for an engine (project.json "export", engines.py) saves
+that engine's alone: Unreal and Unity the FBX, with their direction of the normal map and with the maps they read
+beside it (L_Wooden_barrel_orm.png), Godot and Blender the GLB. A bake's own FBX and OBJ are used while their normal
+map has that direction already; else they are converted from its GLB like the rest. The files of another format an
+earlier save wrote stay where they are.
+
 The same worker saves the artist's painting on a bake into the bake's own files (run_repaint_worker).
 """
 
@@ -43,21 +49,22 @@ import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from . import glbshape, lods, paths
+from . import engines, glbshape, lods, paths
+from .engines import Save
 from .procman import kill_tree, spawn_in_job
-from .projects import VIEWPORT_FILE, ProjectError, ProjectStore, safe_name, omnitexture_used, retopo_size_name, \
-    retopo_skipped
+from .projects import VIEWPORT_FILE, ProjectError, ProjectStore, chosen_export, safe_name, omnitexture_used, \
+    retopo_size_name, retopo_skipped
 
 log = logging.getLogger(__name__)
 
 # What a prop's save buttons save (save_prop): its 3D model ("mesh"), its high poly ("high": projects.high_poly) or
 # its bake ("projection").
 EXPORT_STAGES = ("mesh", "high", "projection")
-EXPORT_FORMATS = ("glb", "fbx", "obj")
+EXPORT_FORMATS = engines.FORMATS
 LOW, HIGH = "L_", "H_"              # the start of every file of a prop's low poly and of its high poly
 CONVERTED = ("fbx", "obj")          # the formats export_worker.py makes out of a GLB
 CONVERT_TIMEOUT = 15 * 60.0         # a million triangles take seconds; this only catches a hung worker
@@ -73,7 +80,8 @@ NO_EXPLORER_ENV = "SPELLCAST_NO_EXPLORER"
 # export_worker.py's result. A bake's FBX as src is saved again as one under the name, the map files it names renamed
 # as the fifth argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}). The placement may hold a "scale" (a
 # prop with a real-world height). extra: what else this save asks of the worker, a keyword only while in use - a
-# DirectX bake's GLB gets normal_directx=<its DirectX normal map>.
+# DirectX bake's GLB gets normal_directx=<its DirectX normal map>; for an engine, flip_normal=True (the FBX's and OBJ's
+# normal map turned to DirectX) and maps=[<map>, ...] (those written beside the FBX, among its files).
 Converter = Callable[..., dict[str, Any]]
 # repaint(bake folder, raw RGBA file, width, height, where to keep the bake's own map first or None, the map:
 # projects.PAINTED_MAPS) -> export_worker.py's result: {"files": [...]}.
@@ -171,8 +179,8 @@ def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
     in every file, and "glb" may be asked for too. A bake's FBX is saved again as `name`.fbx ({"fbx": folder}
     alone), the map files it names renamed as `files` says. `extra` goes into the request as it is (paths as
     strings): `normal_directx` (a DirectX bake's map) is the normal map of the FBX and OBJ instead of the GLB's OpenGL
-    one. Blocking (run it in a thread). Raises ProjectError with
-    the worker's words."""
+    one, `flip_normal` turns that one to DirectX, `maps` names the maps written beside the FBX. Blocking (run it in a
+    thread). Raises ProjectError with the worker's words."""
     first = next(iter(outputs.values()))
     first.parent.mkdir(parents=True, exist_ok=True)
     request: dict[str, Any] = {"cmd": "convert", "src": str(src), "name": name, "files": files or {},
@@ -309,7 +317,8 @@ class Exporter:
     def save_prop(self, project: str, prop_id: str, stage: Any, fmt: Any) -> Saved:
         """One file (an OBJ with its MTL and maps) of one prop, into the prop's folder, as "glb", "fbx" or "obj":
         the 3D model (stage "mesh") or the high poly ("high", _high_poly) as H_<stem>, or the bake ("projection")
-        as L_<stem>, with its LODs (_save_bakes)."""
+        as L_<stem>, with its LODs (_save_bakes). The project's engine (engines.py) picks no format here, only the
+        normal map's direction and the maps beside an FBX."""
         if stage not in EXPORT_STAGES:
             raise ProjectError('Choose what to save: "mesh" (the 3D model), "high" (the high poly) or "projection" '
                                '(the textured low poly).')
@@ -322,15 +331,16 @@ class Exporter:
         stem = file_stems(data["props"])[prop_id]
         folder = self.store.export_dir(data)
         saved = Saved(folder, folder / stem)
+        what = engines.what(data["export"]).only(fmt)
         if stage == "projection":
             name = LOW + stem
-            self._save_bakes(project, prop, self.store.projection_files(project, prop), stem, (fmt,), saved)
+            self._save_bakes(project, prop, self.store.projection_files(project, prop), stem, what, saved)
         else:
             model = self._high_poly(project, prop) if stage == "high" else self._model(project, prop, "mesh")
             if model is None:
                 raise ProjectError("This prop has no 3D model yet. Make one in the 3D stage first.", 409)
             name = HIGH + stem
-            self._save_model(project, prop, *model, name, (fmt,), saved)
+            self._save_model(project, prop, *model, name, what, saved)
         saved.shown = f"{name}.{fmt}"
         return saved
 
@@ -360,13 +370,17 @@ class Exporter:
         saved.shown = name
         return saved
 
-    def save_all(self, project: str, only: Collection[str] | None = None) -> Saved:
+    def save_all(self, project: str, only: Collection[str] | None = None,
+                 export: dict[str, Any] | None = None) -> Saved:
         """Both versions of every prop - or of the props `only` names -, each prop in its own folder: its low poly
-        (_save_low: the bake, else the retopo OBJ) and its high poly (_save_high), in GLB, FBX and OBJ + MTL + maps.
+        (_save_low: the bake, else the retopo OBJ) and its high poly (_save_high), in GLB, FBX and OBJ + MTL + maps - or
+        as the engine the project is made for wants them (engines.py); `export` says it for this saving, whatever the
+        project says by now (projects.chosen_export).
         A prop with a picture only has nothing to save. A version or a format that cannot be made leaves the rest
         saved, and a warning says why. With nothing saved at all, the props' reasons are the refusal, each after its
         prop's name - or bare, for a prop asked for alone: the page names it itself."""
         data = self.store.get_project(project)
+        what = engines.what(chosen_export(data["export"], export or {}))
         stems = file_stems(data["props"])
         folder = self.store.export_dir(data)
         saved = Saved(folder, folder)
@@ -379,7 +393,7 @@ class Exporter:
             said: set[str] = set()      # this prop's reasons: both versions may meet the same one
             for version in (self._save_low, self._save_high):
                 try:
-                    version(project, prop, stem, saved)
+                    version(project, prop, stem, what, saved)
                 except ProjectError as e:
                     if str(e) not in said:      # (not by name: two props may share theirs)
                         said.add(str(e))
@@ -395,10 +409,10 @@ class Exporter:
         return saved
 
     # ---- the parts ----------------------------------------------------------------------------------
-    def _save_low(self, project: str, prop: dict[str, Any], stem: str, saved: Saved) -> None:
-        """The prop's low poly as L_<stem>: its bake (GLB, FBX, OBJ + MTL + maps) with its LODs, else its clean mesh
-        alone (L_<stem>_retopo.obj, no maps). Nothing while its retopology is skipped (projects.retopo_skipped) or it
-        has neither."""
+    def _save_low(self, project: str, prop: dict[str, Any], stem: str, what: Save, saved: Saved) -> None:
+        """The prop's low poly as L_<stem>: its bake with its LODs as `what` says, else its clean mesh alone
+        (L_<stem>_retopo.obj, no maps, for every engine). Nothing while its retopology is skipped
+        (projects.retopo_skipped) or it has neither."""
         if retopo_skipped(prop):
             return
         try:
@@ -406,16 +420,16 @@ class Exporter:
         except ProjectError:
             baked = None
         if baked is not None:
-            self._save_bakes(project, prop, baked, stem, EXPORT_FORMATS, saved)
+            self._save_bakes(project, prop, baked, stem, what, saved)
         elif (low := self.store.result_file(project, prop, "retopo", "obj")) is not None:
             placement = self._placement(project, prop)
             self._write(saved, f"{LOW}{stem}_retopo.obj", lambda tmp: _copy_obj(low, tmp, None, placement))
 
-    def _save_high(self, project: str, prop: dict[str, Any], stem: str, saved: Saved) -> None:
-        """The prop's high poly (_high_poly) as H_<stem>: GLB, FBX, OBJ + MTL + maps. Nothing without a 3D model."""
+    def _save_high(self, project: str, prop: dict[str, Any], stem: str, what: Save, saved: Saved) -> None:
+        """The prop's high poly (_high_poly) as H_<stem>, as `what` says. Nothing without a 3D model."""
         model = self._high_poly(project, prop)
         if model is not None:
-            self._save_model(project, prop, *model, HIGH + stem, EXPORT_FORMATS, saved)
+            self._save_model(project, prop, *model, HIGH + stem, what, saved)
 
     def _high_poly(self, project: str, prop: dict[str, Any]) -> tuple[str, Path] | None:
         """(stage, GLB) of the model the prop's bake reads its colours from (projects.high_poly): its Omni-Texture
@@ -449,24 +463,27 @@ class Exporter:
         return {**placement, "scale": height / tall}
 
     def _save_model(self, project: str, prop: dict[str, Any], stage: str, glb: Path, name: str,
-                    formats: Iterable[str], saved: Saved, extra: dict[str, Any] | None = None) -> None:
-        """A GLB as <name>.glb (copied) and/or converted to <name>.fbx / <name>.obj + .mtl + maps. A prop with a
+                    what: Save, saved: Saved, extra: dict[str, Any] | None = None) -> None:
+        """A GLB as <name>.glb (copied) and/or converted to <name>.fbx / <name>.obj + .mtl + maps, as `what` says;
+        `extra`: what the worker is asked for that (None: _asked, right for a GLB that is all there is). A prop with a
         placement (projects.check_placement) is saved where the artist put it: its GLB is made by the worker too,
         with the placement in its vertices. So is one with a height (_placement)."""
-        formats = list(formats)
         placement = self._placement(project, prop)
-        if "glb" in formats and placement is None:
+        if "glb" in what.formats and placement is None:
             self._place(glb, saved, f"{name}.glb")
-        converted = [fmt for fmt in formats if fmt in CONVERTED or (fmt == "glb" and placement is not None)]
+        converted = [fmt for fmt in what.formats if fmt in CONVERTED or (fmt == "glb" and placement is not None)]
         if converted:
-            self._place_converted(project, prop, stage, glb, name, converted, saved, extra=extra)
+            self._place_converted(project, prop, stage, glb, name, converted, saved,
+                                  extra=_asked(what) if extra is None else extra)
 
     def _save_bakes(self, project: str, prop: dict[str, Any], baked: dict[str, Any], stem: str,
-                    formats: Iterable[str], saved: Saved) -> None:
+                    what: Save, saved: Saved) -> None:
         """The prop's bake as L_<stem>, then its LODs as L_<stem>_LOD1 ... (lods.to_save: none unless it asks for them).
-        A LOD that cannot be saved leaves the rest saved, and a warning says which and why."""
-        self._save_bake(project, prop, baked, LOW + stem, formats, saved)
+        A LOD that cannot be saved leaves the rest saved, and a warning says which and why. So does a bake made for
+        another tangent basis than the engine's, which is saved all the same."""
+        self._save_bake(project, prop, baked, LOW + stem, what, saved)
         before = len(saved.files)
+        per_vertex = _per_vertex(baked)
         for lod in lods.to_save(prop):
             name, size = f"{LOW}{stem}_LOD{lod.number}", retopo_size_name(lod.size)
             files, why = None, lod.why
@@ -479,35 +496,58 @@ class Exporter:
                 saved.warnings.append(f"{prop['name']}: {name} ({size} vertices) was not saved. {why}")
                 continue
             try:
-                self._save_bake(project, prop, files, name, formats, saved, f"projection_{size}")
+                self._save_bake(project, prop, files, name, what, saved, f"projection_{size}")
+                per_vertex = per_vertex or _per_vertex(files)
             except ProjectError as e:
                 saved.warnings.append(f"{prop['name']}: {name} ({size} vertices) was not saved whole. {e}")
         if len(saved.files) > before and prop["projection"].get("painted"):
             saved.warnings.append(f"{prop['name']}: What you painted is on {LOW}{stem} alone. Its LODs have textures of "
                                   f"their own, without your painting.")
+        if what.engine and per_vertex:
+            saved.warnings.append(f"{prop['name']}: Its normal map was baked per vertex, but "
+                                  f"{engines.NAMES[what.engine]} reads normal maps as MikkTSpace, so it will look "
+                                  f"slightly off there. Set “Tangent basis” to MikkTSpace in the Projection stage and "
+                                  f"bake it again.")
 
     def _save_bake(self, project: str, prop: dict[str, Any], baked: dict[str, Any], name: str,
-                   formats: Iterable[str], saved: Saved, stage: str = "projection") -> None:
+                   what: Save, saved: Saved, stage: str = "projection") -> None:
         """The bake's own files as `name`, flat in the prop's folder: its GLB copied, its FBX saved again under the
         name (the map files it names renamed with it), its OBJ with the MTL and maps (_place_baked_obj); what it was
         baked without is converted from its GLB. A prop with a placement: the GLB and the FBX made from the bake's
         GLB with the placement in them, the bake's own OBJ with its points moved (its maps and MTL are the bake's
-        own either way). `stage`: the folder of export_cache/ for what is converted."""
-        formats = list(formats)
+        own either way). For an engine that wants the other direction of the normal map than the bake was made for
+        (`what`), its FBX and OBJ are converted too, and an OBJ still comes with all of the bake's maps; the maps an
+        engine gets beside the FBX are the bake's own. `stage`: the folder of export_cache/ for what is converted."""
+        formats = what.formats
         placement = self._placement(project, prop)
-        own_fbx = baked["fbx"] if "fbx" in formats and placement is None else None
-        made = [fmt for fmt in formats if not (fmt == "fbx" and own_fbx) and not (fmt == "obj" and baked["obj"])]
+        directx = next((path for map_id, path in baked["maps"] if map_id == "normal_directx"), None)
+        turned = what.normal is not None and (what.normal == "directx") != (directx is not None)
+        own_fbx = baked["fbx"] if "fbx" in formats and placement is None and not turned else None
+        own_obj = baked["obj"] if "obj" in formats and not turned else None
+        made = tuple(fmt for fmt in formats if not (fmt == "fbx" and own_fbx) and not (fmt == "obj" and own_obj))
         if made:        # from the bake's GLB, whose normal map is OpenGL: a DirectX bake's own map goes with it
-            directx = next((path for map_id, path in baked["maps"] if map_id == "normal_directx"), None)
-            extra = {"normal_directx": directx} if directx is not None else None
-            self._save_model(project, prop, stage, baked["glb"], name, made, saved, extra)
+            if directx is None:         # (the one map such a bake lacks)
+                extra = _asked(replace(what, maps=tuple(m for m in what.maps if m == "normal_directx")))
+            else:
+                extra = {} if turned else {"normal_directx": directx}
+            self._save_model(project, prop, stage, baked["glb"], name, replace(what, formats=made), saved, extra)
         if own_fbx is not None:
             # The map files it names, relative to the bake folder (maps/basecolor.png), by their names beside it.
             files = {os.path.relpath(path, baked["dir"]).replace("\\", "/"): file
                      for path, file in _flat_maps(baked, name)}
             self._place_converted(project, prop, stage, own_fbx, name, ["fbx"], saved, files)
-        if "obj" in formats and baked["obj"] is not None:
+        if own_obj is not None:
             self._place_baked_obj(baked, name, saved, placement)
+        elif "obj" in formats and baked["obj"] is not None:
+            self._place_maps(baked, name, None, saved)
+        if what.maps:
+            self._place_maps(baked, name, what.maps, saved)
+
+    def _place_maps(self, baked: dict[str, Any], name: str, only: Collection[str] | None, saved: Saved) -> None:
+        """The bake's maps `only` names, of those it has (None: all), flat beside its files saved as `name`."""
+        maps = [(map_id, path) for map_id, path in baked["maps"] if only is None or map_id in only]
+        for path, file in _flat_maps({**baked, "maps": maps}, name):
+            self._place(path, saved, file)
 
     def _place_baked_obj(self, baked: dict[str, Any], name: str, saved: Saved,
                          placement: dict[str, Any] | None = None) -> None:
@@ -523,8 +563,7 @@ class Exporter:
             flat = {os.path.normcase(str(path.resolve())): file for path, file in maps}
             text = _flat_mtl(mtl.read_text(encoding="utf-8", errors="replace"), mtl.parent, flat)
             self._write(saved, f"{name}.mtl", lambda tmp: tmp.write_text(text, encoding="utf-8", newline="\n"))
-        for path, file in maps:
-            self._place(path, saved, file)
+        self._place_maps(baked, name, None, saved)
 
     def _place_converted(self, project: str, prop: dict[str, Any], stage: str, src: Path, name: str,
                          formats: list[str], saved: Saved, files: dict[str, str] | None = None,
@@ -614,6 +653,26 @@ def _cached(folder: Path, source: dict[str, Any]) -> list[str] | None:
     if not all(isinstance(f, str) and Path(f).name == f and (folder / f).is_file() for f in files):
         return None
     return files
+
+
+def _asked(what: Save) -> dict[str, Any]:
+    """What the worker is asked, beside the formats, of a GLB for `what`: its normal map is OpenGL, and it has all the
+    maps there are. Nothing without an engine."""
+    asked: dict[str, Any] = {}
+    if what.normal == "directx":
+        asked["flip_normal"] = True
+    if what.maps:
+        asked["maps"] = list(what.maps)
+    return asked
+
+
+def _per_vertex(baked: dict[str, Any]) -> bool:
+    """The bake's normal map was made for the per-vertex tangent basis (its bake.json says so)."""
+    try:
+        made = json.loads((baked["dir"] / "bake.json").read_text(encoding="utf-8"))
+        return made["settings"]["tangent_basis"] == "per_vertex"
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def _flat_maps(baked: dict[str, Any], name: str) -> list[tuple[Path, str]]:

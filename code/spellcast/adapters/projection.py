@@ -92,8 +92,8 @@ def bake_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     if hard != -1 and not 0 <= hard <= MAX_HARD_EDGE_ANGLE:
         raise StageError("Hard edge angle must be between 0° and 180°, or -1 to keep every edge smooth.")
     if s["tangent_basis"] not in TANGENT_BASES:
-        raise StageError("Tangent basis must be MikkTSpace (Blender, Unreal, Unity HDRP) or per vertex "
-                         "(three.js, Unity URP, Godot).")
+        raise StageError("Tangent basis must be MikkTSpace (Blender, Unreal, Unity, Godot 4.4 or newer) or per "
+                         "vertex (three.js, xNormal).")
     if s["normal_y"] not in NORMAL_Y:
         raise StageError("The normal map must be made for OpenGL (Blender, Unity, Godot, glTF) or DirectX "
                          "(Unreal, 3ds Max).")

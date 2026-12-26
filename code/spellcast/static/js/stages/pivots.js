@@ -10,6 +10,7 @@ import { toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
+import { madeFor } from './exportopts.js';
 import { DEFAULT_VIEW, modelPane } from './preview.js';
 
 const PLACING = 'A model is made centred on its middle. Move or turn it with the handles on the left of the view (W, E), '
@@ -75,8 +76,9 @@ function buildProp(prop) {
   });
   const heading = boxHeading();
   const height = heightField(prop.id);
+  const made = madeFor();
   const side = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING), height));
+    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING), height, made));
   const el = h('div', { class: 'sv sv-pivots' }, h('div', { class: 'sv-media' }, pane.el), side);
 
   let shown = null;
@@ -84,6 +86,7 @@ function buildProp(prop) {
     heading.set(p, '', thumbUrl(p, 'projection') || thumbUrl(p, 'mesh')
       || (p.images?.chosen ? thumbUrl(p, 'images') || boxFile(p, p.images.chosen, 'images') : null));
     height.sync();
+    made.sync();
     const model = finishedModel(p);
     const key = model ? model.url : 'none';
     if (key === shown) return;

@@ -116,7 +116,7 @@ const NONE_CLAY = { ...CLAY, color: 0x9ea6b5 };
 // 3D model's triangles are small and many (and each edge is drawn by both triangles that share it).
 const TRI_WIRE = { color: 0x12151c, opacity: 0.4 };
 
-// Per-fragment MikkTSpace (Blender, Unreal, Unity HDRP, Substance): the baker encodes its normal maps
+// Per-fragment MikkTSpace (Blender, Unreal, Unity, Godot 4.4+, Substance): the baker encodes its normal maps
 // for the decoder of mikktspace.h, n = normalize(x T + y B + z N) with B = w cross(N, T) built per
 // fragment from the UNnormalised interpolated T and N. three.js builds B per vertex and normalises all
 // three per fragment, which is a different basis wherever the vertex tangents differ across a

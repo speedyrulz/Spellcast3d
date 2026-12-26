@@ -16,6 +16,8 @@ and instant_meshes_brush, never the hub. The request is one of
      may then ask for "glb" too - the model's own GLB with the placement in it
      ... and optionally "normal_directx": <a DirectX bake's maps/normal_directx.png>, the normal map of the FBX
      and OBJ made from its GLB (spellbake.convert.convert)
+     ... and optionally "flip_normal": true (the FBX and OBJ get the model's normal map turned to DirectX) and "maps":
+     [<map>, ...] (those of them the model has are written beside the FBX as <name>_<map>.png, among its files)
     {"cmd": "repaint", "dir": <bake folder>, "rgba": <raw file>, "width": W, "height": H,
      "map": "basecolor" (default) | "orm" | "normal" | "emissive", "unpainted": <file> (optional)}
     {"cmd": "repaint_model", "models": [<glb>, ...], "rgba", "width", "height", "map"}
@@ -63,7 +65,7 @@ from PIL import Image
 
 from spellbake import BakeError, fbx, glb, replace_files
 from spellbake.bake import PNG_COMPRESS_LEVEL
-from spellbake.convert import FORMATS, PLACED_FORMATS, convert, placement_of
+from spellbake.convert import FORMATS, LOOSE_MAPS, PLACED_FORMATS, convert, placement_of
 
 PROGRESS_INTERVAL = 0.25
 # A just-written folder can be held briefly by a virus scanner or the search indexer.
@@ -128,13 +130,18 @@ def run_convert(request: dict[str, Any], out: Output) -> dict[str, Any]:
     directx = request.get("normal_directx")
     if directx is not None and (not isinstance(directx, str) or not directx):
         raise RequestError("'normal_directx' must be a path")
+    flip_normal, maps = request.get("flip_normal", False), request.get("maps", [])
+    if not isinstance(flip_normal, bool):
+        raise RequestError("'flip_normal' must be true or false")
+    if not isinstance(maps, list) or not all(isinstance(m, str) and m in LOOSE_MAPS for m in maps):
+        raise RequestError(f"'maps' must list some of {', '.join(LOOSE_MAPS)}")
     finals = {fmt: Path(folder) for fmt, folder in outputs.items()}
     temporary = {fmt: folder.with_name(folder.name + ".tmp") for fmt, folder in finals.items()}
     try:
         for folder in temporary.values():
             shutil.rmtree(folder, ignore_errors=True)
         result = convert(Path(src), temporary, name=name, progress=out.progress, placement=placement, files=files,
-                         normal_directx=directx)
+                         normal_directx=directx, flip_normal=flip_normal, maps=maps)
         for fmt, folder in temporary.items():
             _replace_folder(folder, finals[fmt])
     finally:

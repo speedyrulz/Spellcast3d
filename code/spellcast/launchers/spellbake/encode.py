@@ -4,13 +4,13 @@ A baked texel stores the unit vector (x, y, z) that the consumer's shader turns 
 into the world normal n_w. Two consumers exist, and each encoder is the exact inverse of
 its decoder:
 
-- ``mikk`` (per-fragment MikkTSpace: Blender, Unreal, Unity HDRP, Substance). The shader
+- ``mikk`` (per-fragment MikkTSpace: Blender, Unreal, Unity, Godot 4.4+, Substance). The shader
   interpolates vN and vT without normalising them and builds vB = w * (vN x vT); the
   world normal is normalize(x vT + y vB + z vN). With M = [vT | vB | vN] the encoder is
   normalize(adj(M) n_w / det M): the rows of adj(M) are vB x vN, vN x vT, vT x vB. Dividing
   by det keeps mirrored charts (w = -1) right, and normalising is allowed because the
   decoder normalises too.
-- ``per_vertex`` (three.js r169/r186, Unity URP, xNormal). Per vertex n = normalize(N),
+- ``per_vertex`` (three.js r169/r186, xNormal). Per vertex n = normalize(N),
   t = normalize(T), b = normalize(w * (n x t)); these three are interpolated and each
   renormalised per fragment into T', B', N', and the world normal is
   normalize(x T' + y B' + z N'). The frame is not orthogonal, so the encoder solves the

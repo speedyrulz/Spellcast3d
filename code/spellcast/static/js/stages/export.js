@@ -3,29 +3,34 @@
 // files, the hub's exports.Exporter.save_all - saved into its own folder of the project's exports folder, ready to drag
 // into a game engine. The call to action that leads here ("Export all") moves the page
 // at once and starts the saving (exportAll): the props are saved one after another (POST .../export-all
-// {props: [one]}), each tile saying where its prop is and the panel how many are done; a toast says what came of it.
+// {props: [one], export}), each tile saying where its prop is and the panel how many are done; a toast says what came of it.
 // The workbench shows the prop's finished model where it stands in its saved files (placed in All Pivots); the side
-// panel has that page's height box.
+// panel has that page's height box, and "Made for" (exportopts.js): which files are saved. A change there saves
+// nothing by itself; the panel says to export again.
 // Rigging (skeletons for characters) is to come.
 
 import { api, projectApi } from '../api.js';
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
-import { boxesOf, emit, getProp, projectId } from '../store.js';
-import { placementsSaved } from '../actions.js';
+import { boxesOf, emit, getProp, projectId, store } from '../store.js';
+import { engineSaved, placementsSaved } from '../actions.js';
 import { progressBar } from '../controls.js';
 import { attempt, toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
 import { DEFAULT_VIEW, modelPane, rereadLods, toastSaved } from './preview.js';
+import { choiceOf, engineOf, holdMadeFor, madeFor } from './exportopts.js';
 import { heightField } from './pivots.js';
 import { finishedStage } from './rules.js';
 
-// What Export all saves, under its buttons.
-export const SAVES = 'Each prop is saved in both versions, into its own folder of the project’s exports folder: L_ '
-  + 'files are the low poly (the clean mesh with its baked textures), H_ files the high poly (the detailed 3D model). '
-  + 'Sorted by name, each version’s files stay together. Rigging (skeletons for characters) is coming later.';
+/** What Export all saves, under its buttons, for a project made for `engine`. */
+export const savesWords = (engine) => 'Each prop is saved in both versions, into its own folder of the project’s '
+  + 'exports folder: L_ files are the low poly (the clean mesh with its baked textures) and its LODs (_LOD1, _LOD2 and '
+  + `so on), H_ files the high poly (the detailed 3D model), each ${choiceOf(engine).models}. A clean mesh that is not `
+  + 'baked yet is saved as a plain .obj. Sorted by name, each version’s files stay together. Rigging (skeletons for '
+  + 'characters) is coming later.';
+export const SAVES = savesWords(null);
 const NOTHING = 'Nothing to save yet: it has no 3D model';
 
 /**
@@ -41,12 +46,15 @@ export function savedVersions(files) {
 /** Opens the project's exports folder in File Explorer (the saving never opens it). */
 const openExports = () => attempt(() => api('POST', '/api/open-folder', { which: 'exports', project: projectId() }));
 
-// The saving under way, or the one done last: {project, ids (the props, in order), at (the one being saved; null once
-// all are through), results (prop id -> {saved, words: the versions saved, or why not}), files (every file saved),
-// warnings, answer (the hub's last: the folder)}.
+// The saving under way, or the one done last: {project, engine (what it saves for), ids (the props, in order), at
+// (the one being saved; null once all are through), results (prop id -> {saved, words: the versions saved, or why
+// not}), files (every file saved), warnings, answer (the hub's last: the folder)}.
 let run = null;
 const runHere = () => (run?.project === projectId() ? run : null);
 const saving = () => !!runHere() && runHere().at !== null;
+holdMadeFor(saving);
+// {project, engine}: what "Made for" was before it was first picked on this page since the last saving.
+let pickedFrom = null;
 
 /** The tiles and the panel follow the saving (the shell draws the page again). */
 const changed = () => emit('export');
@@ -60,16 +68,23 @@ export async function exportAll() {
   const project = projectId();
   const ids = boxesOf().filter(finishedStage).map((b) => b.id);
   if (!ids.length) return;
-  const mine = { project, ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null };
+  const mine = {
+    project, engine: engineOf(), ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null,
+  };
   run = mine;
+  pickedFrom = null;
   changed();
   await placementsSaved();
+  await engineSaved();
+  // (A pick the hub did not take is gone again.) Every prop is saved for this one, whatever another tab picks meanwhile.
+  const { export: made } = store.project || {};
+  if (projectId() === project) mine.engine = engineOf();
   for (const id of ids) {
     if (projectId() !== project) break;           // another project opened: this one's saving stops
     mine.at = id;
     changed();
     try {
-      const answer = await api('POST', `${projectApi(project)}/export-all`, { props: [id] });
+      const answer = await api('POST', `${projectApi(project)}/export-all`, { props: [id], export: made });
       mine.answer = answer;
       mine.warnings.push(...(answer?.warnings || []));
       mine.files.push(...(answer?.files || []));
@@ -111,10 +126,13 @@ function savingBox() {
   const bar = progressBar(0);
   const problems = h('ul', { class: 'ex-problems' });
   const againWords = h('span', null, 'Export all');
+  const stale = h('span');
+  const staleBox = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), stale);
   const again = h('button', { class: 'btn primary', onclick: () => exportAll() }, icon('folder'), againWords);
   const open = h('button', { class: 'btn ghost', onclick: openExports }, icon('folder'), 'Open the exports folder');
-  const el = h('div', { class: 'ex-box' }, title, now, bar, problems,
-    h('div', { class: 'ex-buttons' }, again, open), h('p', { class: 'hint' }, SAVES));
+  const saves = h('p', { class: 'hint' });
+  const el = h('div', { class: 'ex-box' }, title, now, bar, problems, staleBox,
+    h('div', { class: 'ex-buttons' }, again, open), saves);
   el.sync = () => {
     const mine = runHere();
     const through = mine ? mine.results.size : 0;
@@ -134,6 +152,13 @@ function savingBox() {
     problems.hidden = !notes.length;
     again.disabled = working || !boxesOf().some(finishedStage);
     againWords.textContent = mine ? 'Export all again' : 'Export all';
+    saves.textContent = savesWords(engineOf());
+    // "Made for" is not what the saving was for, or (none yet on this page) not what it was before a pick here:
+    // a pick saves nothing.
+    const before = mine || (pickedFrom?.project === projectId() ? pickedFrom : null);
+    const changedSince = !working && !!before && before.engine !== engineOf();
+    staleBox.hidden = !changedSince;
+    stale.textContent = changedSince ? `Press “${againWords.textContent}” to save the files this way.` : '';
   };
   return el;
 }
@@ -149,8 +174,13 @@ function buildProp(prop) {
   const heading = boxHeading();
   const box = savingBox();
   const height = heightField(prop.id);     // All Pivots' box: that stage may be skipped
+  const made = madeFor({
+    onPick: () => {
+      if (pickedFrom?.project !== projectId()) pickedFrom = { project: projectId(), engine: engineOf() };
+    },
+  });
   const el = h('div', { class: 'sv sv-exporting' }, h('div', { class: 'sv-media' }, pane.el),
-    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, height, box)));
+    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, height, made, box)));
 
   let shown = null;
   const update = (p) => {
@@ -158,6 +188,7 @@ function buildProp(prop) {
       || (p.images?.chosen ? thumbUrl(p, 'images') || boxFile(p, p.images.chosen, 'images') : null));
     box.sync();
     height.sync();
+    made.sync();
     const model = finishedModel(p);
     const key = model ? `${model.url}|${JSON.stringify(p.placement || null)}` : 'none';
     if (key === shown) return;
@@ -197,7 +228,9 @@ export default {
   // The call to action that leads here starts the saving and moves on at once: the page shows how far it is.
   enter: {
     label: 'Export all',
-    hover: 'Saves every prop’s high poly (H_ files) and low poly (L_ files), each prop in its own folder of the project’s exports folder, ready to drag into your game engine.',
+    hover: () => 'Saves every prop’s high poly (H_ files) and low poly (L_ files, its LODs with them), each prop in '
+      + 'its own folder of the project’s exports folder, ready to drag into your game engine. Made for '
+      + `${choiceOf(engineOf()).label}: ${choiceOf(engineOf()).saves}.`,
     gate: () => (boxesOf().some(finishedStage) ? { enabled: true }
       : { enabled: false, hint: 'Nothing to export yet: make a 3D model first.' }),
     run() {
