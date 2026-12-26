@@ -410,6 +410,8 @@ pre.log {
   min-width: 0; padding: 2px 2px 4px; color: var(--text);
   font: 650 calc(var(--col-w) / 8)/1.1 var(--font-display); letter-spacing: -0.02em; overflow-wrap: break-word;
 }
+.col-all { display: flex; gap: 8px; }
+.col-all .btn { flex: 1 1 0; min-width: 0; }
 /* Back up to the stage before: as big as the call to action at the bottom (its width, height, type and
    corners), but an outline, so the next step stays the one that catches the eye. */
 .btn.col-up {
@@ -784,6 +786,9 @@ dialog.modal[open] { animation: dialog-in 0.2s cubic-bezier(.2, .8, .2, 1); }
 .modal-text { margin: 0; color: var(--text-2); }
 .modal-text + .modal-text { margin-top: 12px; }
 .modal-text b { color: var(--text); font-weight: 650; }
+.forall-dialog .switch, .forall-dialog .hint { margin-top: 12px; }
+.forall-dialog .switch .hint { margin-top: 0; }
+.forall-dialog .modal-actions { flex-wrap: wrap; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; border-top: 1px solid var(--line); }
 
 .boot-error { flex: 1; display: grid; place-items: center; padding: 24px; }

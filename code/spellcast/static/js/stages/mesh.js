@@ -34,6 +34,7 @@ import {
   planCount, planSummary, smallViewsHint, stepsOf, tileable,
 } from './rules.js';
 import { fasterSwitch } from './faster.js';
+import { forAllButton } from './forall.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
@@ -348,6 +349,7 @@ function buildProp(prop) {
   const stepsHint = h('span');
   const more = h('details', { class: 'fold' }, h('summary', null, 'More'),
     h('div', { class: 'sv-group' }, rowField(STEPS_TITLE, steps, stepsHint), faster));
+  const forAll = forAllButton('mesh', id);
   const settingsGroup = h('div', { class: 'sv-group' },
     shapeField,
     hi3dBox,
@@ -355,7 +357,8 @@ function buildProp(prop) {
     detail,
     rowField('Texture size', texture, 'Resolution of the colour texture.'),
     rowField('Seed', seed, 'Change it for a different take on the same picture.'),
-    more);
+    more,
+    forAll);
   const maps = detectedMaps({
     onBusy: (text) => {
       converting.hidden = !text;
@@ -467,6 +470,7 @@ function buildProp(prop) {
     const begun = j?.phase === 'running' || j?.phase === 'resting';
     const canMake = !!p.images?.chosen && !unsupported() && !tileable(p);
     settingsGroup.hidden = !canMake;
+    forAll.sync(p);
     go.sync();
     makeBtn.hidden = !canMake || !forOneShows('mesh', go.offered());
     makeBtn.disabled = starting || !!j || !gateOpen(toolGate('mesh'));

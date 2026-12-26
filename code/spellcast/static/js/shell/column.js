@@ -23,7 +23,7 @@ const HOVER_DELAY = 150;   // ms over the call to action before it explains itse
 const REFUSAL_MS = 4000;   // how long a refusal is shown
 
 /**
- * parts: {list (proplist.js), statusLine}; handlers: {go(stage), cta(), plus(), row()}. Returns
+ * parts: {list (proplist.js), statusLine}; handlers: {go(stage), cta(), plus(), row(), all(on)}. Returns
  * {el, render(view, ctx, shownId), refuse(which, message), busy(which, on), nudgeCta()}.
  */
 export function createColumn(parts, handlers) {
@@ -32,7 +32,14 @@ export function createColumn(parts, handlers) {
     type: 'button', class: 'btn big col-up', hidden: true, onclick: () => upTo && handlers.go(upTo),
   }, icon('up'), upText);
   const heading = h('h2', { class: 'col-heading' });
-  const head = h('header', { class: 'col-head' }, up, heading);
+  // A stage with a choice on each tile (view.allChoice: 3D-Refine, Omni-Texture): that choice for every prop at once.
+  const allBtn = (words, on, title) => h('button', {
+    type: 'button', class: 'btn ghost small', title, onclick: () => handlers.all(on),
+  }, words);
+  const includeAll = allBtn('Include all', true, 'Chooses every prop that can be, as its own tile does. Nothing starts yet.');
+  const skipAll = allBtn('Skip all', false, 'Leaves every prop out, as Skip on its tile does. Nothing already made is deleted.');
+  const allRow = h('div', { class: 'col-all', hidden: true }, includeAll, skipAll);
+  const head = h('header', { class: 'col-head' }, up, heading, allRow);
 
   // Right under the last prop, in the scrolling list: never next to the call to action.
   const plusText = h('span');
@@ -132,6 +139,10 @@ export function createColumn(parts, handlers) {
    */
   function render(view, ctx, shownId = null, callTo = null) {
     renderHead(ctx);
+    const all = view.allChoice?.(ctx) || null;
+    allRow.hidden = !all;
+    includeAll.disabled = !all?.include;
+    skipAll.disabled = !all?.skip;
     const plus = PLUS[view.plus] || null;
     plusBtn.hidden = !plus;
     if (plus) {

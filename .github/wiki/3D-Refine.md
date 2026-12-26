@@ -11,6 +11,7 @@ To pass over the stage, point at **3D-Refine** in the header and press **Skip**.
 1. On each prop's tile, pick **Skip**, **1024** or **1536**. This is the grid the model is refined at. 1536 is finer
    and takes two to four times as long. A model made at High 1.5K offers 1536 only; 1024 is there for models made at
    Standard 1K and for your own.
+   **Include all** and **Skip all**, above the props, do it for every prop at once. Each prop keeps the grid it had.
 2. Press **3D-Refine the chosen** in the viewport's lower-left corner. After a model has been refined once, the button
    reads **3D-Refine the chosen more**.
 

@@ -27,6 +27,7 @@ import {
   focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, stageButton, stageJob, thumbUrl,
   toolGate,
 } from './common.js';
+import { forAllButton } from './forall.js';
 import { modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
   RETOPO_SIZES, planCount, planSummary, retopoBoxes, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
@@ -502,6 +503,8 @@ function buildProp(prop) {
   const changedNote = h('p', { class: 'hint rt-changed', hidden: true }, 'Settings changed: make it again to use them.');
   const sizesNote = h('p', { class: 'hint rt-sizes', hidden: true }, SKIPPED_NOTE);
 
+  const forAll = forAllButton('retopo', id);      // the sizes on this prop's tile, for every tile
+
   let starting = false;    // until the job is queued: a double click must not queue it twice
   const makeLabel = h('span');
   const makeBtn = h('button', { class: 'btn primary big sv-wide', onclick: () => make() }, icon('grid'), makeLabel);
@@ -509,7 +512,7 @@ function buildProp(prop) {
   const error = errorLine('retopo');
   const foot = h('div', { class: 'sv-foot' }, error, gate, changedNote, makeBtn);
   const sidePanel = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, madeNote, infoNote, sizesNote, bounds, lato2, triflow, imesh),
+    h('div', { class: 'sv-side-scroll' }, heading, madeNote, infoNote, sizesNote, bounds, forAll, lato2, triflow, imesh),
     foot);
   const el = h('div', { class: 'sv sv-retopo' }, bar, h('div', { class: 'rt-body' }, media, sidePanel));
 
@@ -549,6 +552,7 @@ function buildProp(prop) {
     bounds.textContent = boundsLine(method, sizes);
     bounds.hidden = !bounds.textContent;
     sizesNote.hidden = sizes.length > 0;
+    forAll.sync(p);
     go.sync();
     makeBtn.hidden = !p.mesh?.glb || !forOneShows('retopo');
     makeBtn.disabled = starting || !!j || !sizes.length || !gateOpen(toolGate('retopo', method));

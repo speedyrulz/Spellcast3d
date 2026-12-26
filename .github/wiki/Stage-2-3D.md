@@ -43,6 +43,12 @@ Pixal3D starts early, as you arrive at the 3D stage, but only takes the graphics
 | **More → Think Steps** | Pixal3D 12, Hi3D 25 | How many steps shape the model (Pixal3D 6 to 32, Hi3D 12 to 50). More take longer. Holds for every model the project makes with that Shape from then on. |
 | **More → Faster 3D generation** | off | Runs Pixal3D's conditioning and coarse stages on their fast paths. Applies to every project. It's there only on RTX 30xx and newer. |
 
+**Use these settings for all props** gives every other prop this Shape, Quality, High-poly detail and Texture size.
+Each prop keeps its own seed. It asks first, and offers to make the 3D models again now; the old models can't be
+brought back. Imported models are never made again. Props you refined, brushed or painted, and props whose clean mesh
+you [shaped by hand](Stage-4-Retopo#shaping-a-mesh-by-hand-instant-meshes), get the settings too, but are made again
+only if you switch them on in the question.
+
 ## Multi-view
 
 If a prop has two or more views (sliced in [Images](Stage-1-Images#slicing-a-sheet-into-views), or imported into the

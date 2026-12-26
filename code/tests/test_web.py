@@ -506,6 +506,23 @@ def test_the_high_poly_detail_of_a_new_prop_is_the_hubs() -> None:
     assert int(run.stdout) == DEFAULT_DETAIL == STAGE_DEFAULTS["mesh"]["settings"]["decimation_target"] == 500_000
 
 
+def test_the_settings_for_all_props_start_from_the_hubs_defaults() -> None:
+    """stages/forall.js SHARED: what a prop with none saved is made with, as projects.DEFAULT_STAGE_SETTINGS has it."""
+    from spellcast import projects
+
+    forall = RULES.parent / "forall.js"
+    script = ("globalThis.addEventListener = () => {};\n"
+              "globalThis.document = { addEventListener() {}, createElement: () => ({}), documentElement: { dataset: {} } };\n"
+              f"const {{ SHARED }} = await import({json.dumps(forall.as_uri())});\n"
+              "console.log(JSON.stringify(SHARED));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    for stage, shared in json.loads(run.stdout).items():
+        hub = projects.DEFAULT_STAGE_SETTINGS[stage]
+        assert shared == {key: hub[key] for key in shared}
+        assert not {"seed", "refine_chosen", "refine_passes"} & set(shared)
+
+
 def test_the_refiner_and_its_stages_are_the_hubs() -> None:
     """rules.js REFINERS / DEFAULT_REFINER / DIRECT3D_WAYS / direct3dStages / refinedBy == projects.REFINERS /
     DEFAULT_REFINER / DIRECT3D_WAYS / direct3d_stages / refined_by, for each way and grid and for records with and

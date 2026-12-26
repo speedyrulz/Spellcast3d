@@ -554,15 +554,16 @@ function pollJobsNow() {
   pollJobs();
 }
 
-async function pollJobs() {
+/** Reads the project's jobs anew; resolves once the page knows them: false when they could not be read. */
+export async function pollJobs() {
   const project = projectId();
-  if (!project) return;
+  if (!project) return false;
   const seq = ++jobPolls;
   let jobs = null;
   try {
     jobs = await api('GET', `/api/jobs?project=${encodeURIComponent(project)}`);
   } catch { /* the status poll reports connection problems */ }
-  if (projectId() !== project) return;
+  if (projectId() !== project) return !!jobs;
   if (jobs && seq > jobPollHandled) {
     jobPollHandled = seq;
     handleJobs(project, jobs);
@@ -570,6 +571,7 @@ async function pollJobs() {
   const busy = store.jobs.some((j) => ACTIVE_JOB.has(j.status));
   clearTimeout(jobTimer);
   jobTimer = setTimeout(pollJobs, document.hidden ? HIDDEN_POLL : busy ? 1000 : 6000);
+  return !!jobs;
 }
 
 const statesOf = (job) => Object.fromEntries(Object.entries(job.props || {}).map(([id, p]) => [id, p?.state]));

@@ -58,6 +58,16 @@ there.
 *Tangent basis*, the hard edges, *Repack UVs*, the height map and the two *Also write* settings are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
 and the settings fold away.
 
+### The same settings for all props
+
+**Use these settings for all props**, at the end of the bake settings, gives every other prop this prop's settings,
+the ones under *Advanced* too. It asks first and names the props whose settings are replaced. Ctrl+Z does not bring
+those back. If LODs are off here, props that had LODs no longer export them.
+
+New settings don't change a bake that is already made. So the question also offers to **bake these props again now**.
+Props you painted are left out of that unless you switch them on there. Props that are being worked on, and tileable
+textures, are left as they are.
+
 ## Bakes that need a look
 
 A yellow **warning triangle** on a tile, in place of the green check, means the bake is done but worth checking. Point

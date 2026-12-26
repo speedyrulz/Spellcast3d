@@ -28,6 +28,7 @@ import {
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt } from './bakedoubt.js';
+import { forAllButton } from './forall.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
@@ -335,6 +336,7 @@ function buildProp(prop) {
   const foot = h('div', { class: 'sv-foot' }, error, gate, why, made, exports, bakeRow);
   // While the prop has a fresh bake, its settings fold away (open them to bake again differently).
   const settingsTitle = h('summary', null, 'Bake settings');
+  const forAll = forAllButton('projection', id);
   const bakeSettings = h('details', { class: 'fold sv-settings', open: true },
     settingsTitle,
     h('div', { class: 'sv-group' },
@@ -353,7 +355,8 @@ function buildProp(prop) {
         h('div', { class: 'sv-group' },
           field('Tangent basis', basis, 'MikkTSpace matches Blender, Unreal, Unity, Godot 4.4+ and Substance; per '
             + 'vertex matches three.js and xNormal. The preview shows either one correctly.'),
-          hard, hardSlider, repack, height, writeFbx, writeObj))));
+          hard, hardSlider, repack, height, writeFbx, writeObj)),
+      forAll));
   const sidePanel = h('div', { class: 'sv-side' },
     h('div', { class: 'sv-side-scroll' }, heading, stats, bakeSettings),
     foot);
@@ -375,6 +378,7 @@ function buildProp(prop) {
     const reason = notReady(p);
     sides.sync(p, side);
     lods.sync(p);
+    forAll.sync(p);
     toDo = lodsToDo(p);      // (its LODs do not wait for the others' bakes: "Bake again" stays in reach meanwhile)
     bakeRow.hidden = bakeBtn.hidden = !toDo && !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'));
     bakeBtn.disabled = againBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
