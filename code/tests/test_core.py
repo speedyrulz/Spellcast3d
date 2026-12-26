@@ -1197,7 +1197,8 @@ def test_job_flow_errors_and_busy(tmp_path: Path, caplog: pytest.LogCaptureFixtu
             assert "boom" in caplog.text                         # full traceback logged
 
             slow = await queue.submit("images", "Demo", [ids[3]], {"mode": "slow"})
-            await asyncio.sleep(0.5)
+            while not queue.get(slow["id"])["progress"]["fraction"]:
+                await asyncio.sleep(0.02)
             running = queue.get(slow["id"])
             assert running["status"] == "running" and running["current_prop"] == ids[3]
             assert 0 < running["progress"]["fraction"] < 1 and running["progress"]["message"].startswith("step")
@@ -1266,7 +1267,7 @@ def test_a_prop_deleted_during_its_job_ends_cancelled_and_can_come_back(tmp_path
             queue.start()
             job = await queue.submit("images", "Demo", ids)
             deadline = time.monotonic() + 30
-            while queue.get(job["id"])["props"][working]["state"] != "working" and time.monotonic() < deadline:
+            while not forge.calls and time.monotonic() < deadline:
                 await asyncio.sleep(0.05)
             names = [await asyncio.to_thread(store.delete_prop, "Demo", prop_id) for prop_id in (working, waiting)]
             final = await _wait_job(queue, job["id"])
@@ -1365,6 +1366,42 @@ def test_a_prop_saved_in_full_after_a_cancel_counts_as_finished(tmp_path: Path) 
             assert _states(final) == ["done", "cancelled", "cancelled"]
             assert store.get_prop("Demo", ids[0])["images"]["result"] == "images/out.txt"
             await queue.close()
+
+    asyncio.run(main())
+
+
+def test_a_hub_that_closes_asks_again_when_the_first_ask_was_lost(tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """A cancel can be lost in a request that connects just then (anyio): JobQueue.close goes on asking, so the hub
+    ends all the same, with the tool's own clean-up done."""
+    store, ids = _project_with_props(tmp_path, 2)
+    monkeypatch.setattr(jobs_mod, "CLOSE_AGAIN", 0.2)
+    lost: list[str] = []
+
+    class Deaf(FakeAdapter):
+        async def run_stage(self, ctx: Any, prop: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+            self.calls.append((ctx.prop_id, dict(params)))
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                lost.append("the first")
+            try:
+                await asyncio.sleep(60)
+            finally:
+                lost.append("cleaned up")
+            return {}
+
+    async def main() -> None:
+        forge = Deaf("forge", "images", True, tmp_path)
+        async with manager(tmp_path, {"forge": forge}) as pm:
+            queue = JobQueue(pm, store, pm.settings, {"forge": forge}, pm.client)
+            queue.start()
+            job = await queue.submit("images", "Demo", ids)
+            while not forge.calls:
+                await asyncio.sleep(0.02)
+            await asyncio.wait_for(queue.close(), 20)
+            assert lost == ["the first", "cleaned up"] and len(forge.calls) == 1
+            assert queue.get(job["id"])["status"] == "cancelled"
 
     asyncio.run(main())
 

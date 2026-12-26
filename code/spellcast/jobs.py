@@ -172,6 +172,7 @@ def commit_short_words() -> str | None:
 JOB_HISTORY = 50
 _ENDED = itertools.count(1)      # Job.end_order
 IDLE_POLL = 1.0     # seconds between looks at the queued jobs while some wait for an installation
+CLOSE_AGAIN = 3.0           # seconds the job at work gets to end as the hub closes, before it is asked again
 WAITING = "Waiting for the jobs before it…"
 WORK_DIR_RETRY = 2.0    # seconds before a job's scratch folder is removed a second time (a file was still open)
 # What a job says from a cancel until it ends (the page shows it while the job's "stopping" is true).
@@ -357,7 +358,11 @@ class JobQueue:
             if job.status == QUEUED:
                 self._finish(job, CANCELLED, "Cancelled because Spellcast3D was closed.")
         if self._worker:
-            self._worker.cancel()
+            # Asked again until it ends: a cancel that comes just as a request to the tool connects can be lost
+            # (anyio's connect_tcp takes it for its own), and the job would go on following its tool.
+            while not self._worker.done():
+                self._worker.cancel()
+                await asyncio.wait({self._worker}, timeout=CLOSE_AGAIN)
             await asyncio.gather(self._worker, return_exceptions=True)
 
     # ---- API --------------------------------------------------------------------------------
