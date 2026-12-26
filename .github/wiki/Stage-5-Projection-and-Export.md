@@ -58,6 +58,17 @@ there.
 *Tangent basis*, the hard edges, *Repack UVs*, the height map and the two *Also write* settings are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
 and the settings fold away.
 
+## Bakes that need a look
+
+A yellow **warning triangle** on a tile, in place of the green check, means the bake is done but worth checking. Point
+at the tile to read why. It shows when, in the bake or one of its [LODs](#lods):
+
+- more than 0.5 % of the texture was missed. If you can see the spots, raise **Ray distance** and bake again.
+- some triangles have no UVs and got no texture. Run [Retopo](Stage-4-Retopo) again, then bake.
+
+The prop still counts as done and can be saved. Painting over the spots doesn't remove the triangle; only a new bake
+does. Bakes from old versions that saved no such numbers are not marked.
+
 ## LODs
 
 LODs (levels of detail) are smaller versions of a prop that a game engine shows from further away.
