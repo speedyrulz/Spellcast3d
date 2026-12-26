@@ -14,7 +14,7 @@ the Khronos glTF-Validator passes with no errors and no warnings (tests/bake/tes
 
 set_texture_image swaps the image a material's texture slot shows in a written GLB for another (the
 artist's painting on a bake) and leaves every other byte of meaning as it was. placed moves and turns
-a GLB's model (the prop's placement, for the export folder).
+a GLB's model (the prop's placement, for the export folder), and with_parts adds its collision.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import hashlib
 import json
 import os
 import struct
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -400,6 +400,31 @@ def _pack_glb(gltf: dict[str, Any], binary: bytes, rest: bytes) -> bytes:
     total = 12 + 8 + len(document) + 8 + len(binary) + len(rest)
     return b"".join([struct.pack("<III", _GLB_MAGIC, 2, total), struct.pack("<II", len(document), _CHUNK_JSON),
                      document, struct.pack("<II", len(binary), _CHUNK_BIN), binary, rest])
+
+
+def with_parts(data: bytes, parts: Sequence[tuple[str, np.ndarray, np.ndarray]]) -> bytes:
+    """The GLB ``data`` with plain meshes (node name, vertices, triangles; no material) added to its scene, a node each
+    beside the model's own: collision, which Godot tells by the node's name. Everything else stays as it was."""
+    gltf, binary, rest = _read_glb(data)
+    nodes, meshes = gltf.setdefault("nodes", []), gltf.setdefault("meshes", [])
+    accessors, views = gltf.setdefault("accessors", []), gltf.setdefault("bufferViews", [])
+    if not gltf.get("scenes"):
+        children = {child for node in nodes for child in node.get("children") or []}
+        gltf["scenes"], gltf["scene"] = [{"nodes": [k for k in range(len(nodes)) if k not in children]}], 0
+    roots = gltf["scenes"][gltf.get("scene", 0)].setdefault("nodes", [])
+    for name, vertices, triangles in parts:
+        points, corners = np.asarray(vertices, "<f4"), np.asarray(triangles, "<u4").reshape(-1)
+        binary, view = _append_view(binary, points.tobytes(), views)
+        binary, corner_view = _append_view(binary, corners.tobytes(), views)
+        views[view]["target"], views[corner_view]["target"] = _ARRAY_BUFFER, _ELEMENT_ARRAY_BUFFER
+        accessors.append({"bufferView": view, "componentType": _FLOAT, "count": len(points), "type": "VEC3",
+                          "min": points.min(axis=0).tolist(), "max": points.max(axis=0).tolist()})
+        accessors.append({"bufferView": corner_view, "componentType": _UINT32, "count": len(corners), "type": "SCALAR"})
+        meshes.append({"name": name, "primitives": [{"attributes": {"POSITION": len(accessors) - 2},
+                                                     "indices": len(accessors) - 1, "mode": 4}]})
+        nodes.append({"mesh": len(meshes) - 1, "name": name})
+        roots.append(len(nodes) - 1)
+    return _pack_glb(gltf, binary, rest)
 
 
 # ---------------------------------------------------------------------- a GLB moved and turned

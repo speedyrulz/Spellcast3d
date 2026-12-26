@@ -48,6 +48,11 @@
 .switch input:focus-visible + .switch-track { outline: 2px solid var(--accent); outline-offset: 2px; }
 .switch-text { display: flex; flex-direction: column; gap: 2px; }
 .switch-title { font-weight: 600; font-size: 13.5px; }
+/* A switch that cannot be picked now: dimmed; its hint, which says why, stays as readable as any. */
+.switch:has(input:disabled) { cursor: default; }
+.switch input:disabled ~ .switch-track, .switch input:disabled ~ .switch-text > .switch-title { opacity: 0.45; }
+/* "Add collision" (exportopts.js) stands clear of what "Made for" says above it. */
+.field > .switch.sv-collision { margin-top: 5px; }
 
 .seed { display: flex; gap: 6px; }
 .count-input { display: flex; align-items: center; gap: 8px; }

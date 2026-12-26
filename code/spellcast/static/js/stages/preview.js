@@ -15,7 +15,7 @@ import { projectId } from '../store.js';
 import { engineSaved, reloadProject } from '../actions.js';
 import { toast } from '../ui.js';
 import { discordCorner, donateCorner, emptyState } from './common.js';
-import { engineOf, saveTitle } from './exportopts.js';
+import { engineOf, saveTitle, savedWithCollision } from './exportopts.js';
 import { placeBar } from './placebar.js';
 
 // The main moves (viewer3d.js dragAction has them all: Blender's and 3ds Max's modifiers work too).
@@ -230,7 +230,8 @@ export function exportButtons(stage, { before = null } = {}) {
       + 'File Explorer opens there with the file selected: drag it into your game engine from there.'
       + (version === 'low' ? ' A prop\u2019s LODs are saved with its low poly, as _LOD1, _LOD2 and so on.' : '');
     for (const b of buttons) {
-      b.title = saveTitle(b.dataset.format, engineOf());      // (they follow "Made for")
+      // (they follow "Made for" and "Add collision")
+      b.title = saveTitle(b.dataset.format, engineOf(), savedWithCollision(stageNow(), prop));
       b.disabled = !!saving || !enabled;
       b.classList.toggle('working', b.dataset.format === saving);
     }

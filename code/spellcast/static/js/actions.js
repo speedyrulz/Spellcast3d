@@ -1036,71 +1036,87 @@ export async function downloadModel(model) {
   pollStatusSoon(1500);
 }
 
-// ---- "Made for" (project.export.engine; stages/exportopts.js) -----------------------------------------------
+// ---- "Made for" and "Add collision" (project.export {engine, collision}; stages/exportopts.js) -------------
 
-// project id -> {had: the hub's engine, latest: {engine}, picked last} until the hub has answered
+// project id -> {had: the hub's choice, latest: the keys picked since, each as picked last} until the hub has answered
 const engineAsked = {};
 let engineSent = Promise.resolve();   // the picks on their way to the hub, one after the other
 let engineTurns = 0;      // picks made here: what was asked of the hub before the newest one says nothing
 let rereading = null;
+// What the artist reads when the hub does not take a pick of a key.
+const UNSAVED_PICK = { engine: 'What the models are made for', collision: 'Whether the models get collision' };
 
 /**
- * Resolves once every pick of "Made for" is with the hub and what the hub was asked for is here (before the props are
- * saved as it says: the click that saves may be the one that turned to this window).
+ * Resolves once every pick of "Made for" and "Add collision" is with the hub and what the hub was asked for is here
+ * (before the props are saved as it says: the click that saves may be the one that turned to this window).
  */
 export const engineSaved = () => Promise.all([engineSent, rereading]);
 
-function showEngine(id, engine) {
-  if (projectId() !== id || (store.project.export?.engine ?? null) === engine) return;
-  store.project.export = { ...store.project.export, engine };
+/** A project's choice, both keys of it. */
+const exportOf = (project) => ({
+  engine: project?.export?.engine ?? null, collision: project?.export?.collision === true,
+});
+
+/** Shows `choice` (the keys it holds) on the page, when project `id` is the open one. */
+function showExport(id, choice) {
+  if (projectId() !== id) return;
+  const shown = exportOf(store.project);
+  if (Object.entries(choice).every(([key, value]) => shown[key] === value)) return;
+  store.project.export = { ...store.project.export, ...choice };
   emit('project', { hard: false });
 }
 
 /** Keeps on a project just read what was picked here and the read cannot know (`turn`: engineTurns when asked for). */
 function keepEngine(project, turn = engineTurns) {
   const asked = engineAsked[project.id];
-  if (asked) project.export = { ...project.export, engine: asked.latest.engine };
+  if (asked) project.export = { ...project.export, ...asked.latest };
   else if (turn !== engineTurns) project.export = store.project.export;
 }
 
 /**
- * The hub's engine of a project, asked by a change of nothing, which writes nothing: reading the project would count as
+ * The hub's choice of a project, asked by a change of nothing, which writes nothing: reading the project would count as
  * opening it.
  */
-const hubEngine = async (id) => (await api('PATCH', projectApi(id), { export: {} }))?.export?.engine ?? null;
+const hubExport = async (id) => exportOf(await api('PATCH', projectApi(id), { export: {} }));
 
 /**
- * Makes the open project's models for `engine` (null: all formats): shown at once, saved in the project, the picks one
- * after the other. One the hub does not take goes back to what the hub has.
+ * Changes one key of the open project's choice: shown at once, saved in the project, the picks one after the other.
+ * Only that key is sent, so that the other stays what the hub has. A pick the hub does not take goes back to that.
  */
-export function setEngine(engine) {
+function pickExport(key, value) {
   const id = projectId();
-  const asked = (engineAsked[id] ||= { had: store.project.export?.engine ?? null });
-  const mine = (asked.latest = { engine });
+  const asked = (engineAsked[id] ||= { had: exportOf(store.project), latest: {} });
+  const mine = (asked.latest = { ...asked.latest, [key]: value });
   engineTurns++;
-  showEngine(id, engine);
+  showExport(id, { [key]: value });
   engineSent = engineSent.then(async () => {
     let now;
     try {
-      now = asked.had = (await api('PATCH', projectApi(id), { export: { engine } }))?.export?.engine ?? null;
+      now = asked.had = exportOf(await api('PATCH', projectApi(id), { export: { [key]: value } }));
     } catch (e) {
-      toast(`What the models are made for could not be saved: ${e.message || e}`, 'error');
-      now = await hubEngine(id).catch(() => asked.had);
+      toast(`${UNSAVED_PICK[key]} could not be saved: ${e.message || e}`, 'error');
+      now = await hubExport(id).catch(() => asked.had);
     }
     if (asked.latest !== mine) return;     // a later pick follows: it says how this ends
     delete engineAsked[id];
-    showEngine(id, now);
+    showExport(id, now);
   });
   return engineSent;
 }
+
+/** Makes the open project's models for `engine` (null: all formats). */
+export const setEngine = (engine) => pickExport('engine', engine);
+
+/** Whether the open project's models get collision, where their engine takes it. */
+export const setCollision = (on) => pickExport('collision', on);
 
 /** Takes what the hub has, which another tab may have changed. */
 export function rereadEngine() {
   const id = projectId();
   if (!id || engineAsked[id] || rereading) return rereading || Promise.resolve();
   const turn = engineTurns;
-  rereading = hubEngine(id)
-    .then((engine) => { if (turn === engineTurns) showEngine(id, engine); })
+  rereading = hubExport(id)
+    .then((choice) => { if (turn === engineTurns) showExport(id, choice); })
     .catch((e) => console.warn('Could not read what the models are made for:', e.message))
     .finally(() => { rereading = null; });
   return rereading;

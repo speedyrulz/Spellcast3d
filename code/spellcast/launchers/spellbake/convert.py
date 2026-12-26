@@ -22,7 +22,8 @@ value. An object-space normal map has no slot in either format and is left out (
 With several materials the map files are <name>_<material>_<map>.png.
 
 For a game engine (the hub's engines.py) the normal map can be turned to DirectX, and maps can be written beside the
-FBX as well: AO, which it has no slot for, and the packed ORM map some engines read.
+FBX as well: AO, which it has no slot for, and the packed ORM map some engines read. Its collision (collision.py: a few
+convex hulls) goes in the way the engine takes it: in the FBX for Unreal, in the GLB for Godot, a second FBX for Unity.
 
 Everything runs on numpy arrays (no Python loop over vertices or faces) and the maps are encoded on
 a thread pool: a Pixal3D model (300k triangles, two 2048 px maps) takes a few seconds.
@@ -42,11 +43,12 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from instant_meshes_brush.assets import AssetError, load_source
+from instant_meshes_brush.assets import AssetError, SourceMesh, load_source
 from instant_meshes_brush.materials import ImageError, MaterialSpec
 
 from . import BakeError, fbx, glb
-from .fbx import FbxMaterial, write_fbx_materials
+from .collision import convex_parts
+from .fbx import FbxMaterial, write_fbx_materials, write_fbx_parts
 from .objexport import MtlMaps, MtlMaterial, write_obj_materials
 from .sampling import linear_to_srgb8, srgb_to_linear, unorm8
 from .tangents import mikk_tangents, normalize
@@ -54,10 +56,14 @@ from .tangents import mikk_tangents, normalize
 Progress = Callable[[float, str], None]
 
 FORMATS = ("fbx", "obj")
-PLACED_FORMATS = ("glb",)       # ... and, for a model with a placement, its own format with the placement in it
+PLACED_FORMATS = ("glb",)       # ... and, for a model with a placement (or Godot's collision), its own with that in it
 # The maps convert() can write beside the FBX. Height is a bake's alone: no material of a model has one.
 LOOSE_MAPS = ("basecolor", "normal", "normal_directx", "orm", "roughness", "metallic", "ao", "emissive", "opacity",
               "height")
+# Whose collision convert() can make: the format it goes with, and how the engine wants each part called - Unreal knows
+# "UCX_<mesh>_<number>" in the mesh's own file, Godot a node's "-convcolonly"; Unity has no name for it.
+COLLISION = {"unreal": ("fbx", "UCX_{name}_{number:02}"), "unity": ("fbx", "{name}_collision_{number:02}"),
+             "godot": ("glb", "{name}_collision_{number:02}-convcolonly")}
 PNG_COMPRESS_LEVEL = 6
 BAND_ROWS = 256                 # map rows converted at a time: float temporaries stay small at 4096 px
 _MTL_UNSAFE = re.compile(r"[^\w\-.]+")
@@ -263,6 +269,33 @@ def placement_of(value: Any) -> Placement | None:
     return rotation, move, scale
 
 
+def _read(src: Path) -> SourceMesh:
+    try:
+        return load_source(src)
+    except AssetError as exc:
+        raise BakeError(f"The 3D model {src.name} could not be read: {exc}.") from exc
+
+
+def _collision(source: SourceMesh, engine: str, name: str, placement: Placement | None,
+               warn: Callable[[str], None]) -> list[fbx.Part]:
+    """The model's collision parts, named as the engine wants them. They are worked out on the model as it was made and
+    placed like its vertices then, so turning a prop does not change them."""
+    parts = convex_parts(source.vertices, source.faces)
+    if not parts:
+        warn(f"{name} is saved without collision: the model is completely flat, and collision needs some thickness.")
+    out = []
+    for number, (vertices, triangles) in enumerate(parts):
+        if placement is not None:
+            vertices = (vertices @ placement[0].T + placement[1]) * placement[2]
+        out.append((COLLISION[engine][1].format(name=name, number=number), vertices, triangles))
+    return out
+
+
+def output_formats(placement: Placement | None, collision: str | None) -> tuple[str, ...]:
+    """What a GLB can be saved as: "glb" too, once something is done to it."""
+    return FORMATS if placement is None and collision != "godot" else FORMATS + PLACED_FORMATS
+
+
 def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files: Mapping[str, str],
                  placement: Placement | None, report: Progress, started: float) -> dict[str, Any]:
     """convert's answer for an FBX of ours (a bake's): the same file as <name>.fbx, its map files named as `files`
@@ -285,7 +318,7 @@ def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files:
 def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
             progress: Progress | None = None, placement: Placement | None = None,
             files: Mapping[str, str] | None = None, normal_directx: str | Path | None = None,
-            flip_normal: bool = False, maps: Collection[str] = ()) -> dict[str, Any]:
+            flip_normal: bool = False, maps: Collection[str] = (), collision: str | None = None) -> dict[str, Any]:
     """Save the model ``src`` as each of ``outputs`` ({"fbx" | "obj": folder}), named ``name``:
     <name>.fbx (maps embedded), <name>.obj + <name>.mtl + <name>_<map>.png. The folders are created.
     ``src`` may also be an FBX written by spellbake.fbx (a bake's): it is saved as <name>.fbx alone, the map files it
@@ -302,40 +335,46 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
     ``placement`` (placement_of): the model is turned, moved and scaled by it in every file (normals only turned) -
     and ``outputs`` may then ask for "glb" too, the model's own GLB with the same done to it (glb.placed).
 
+    ``collision``: the engine (COLLISION) to add collision for, up to 8 convex parts: "unreal" gets them in the FBX,
+    "unity" as <name>_collision.fbx among the FBX's files, "godot" in the GLB (which may be asked for without a
+    placement then). The other formats are as without it. A completely flat model has none; a warning says so.
+
     Returns {"<format>": {"files": [names written in its folder]}, "stats": {"vertices", "triangles",
     "materials", "seconds"}, "warnings": [...]}. Raises BakeError, with a message for the artist, when
     the model cannot be read or written."""
     started = time.perf_counter()
     report = progress or (lambda fraction, message: None)
-    unknown = set(outputs) - set(FORMATS if placement is None else FORMATS + PLACED_FORMATS)
+    if collision is not None and collision not in COLLISION:
+        raise ValueError(f"collision must be for one of {', '.join(COLLISION)}, not {collision!r}")
+    unknown = set(outputs) - set(output_formats(placement, collision))
     if unknown or not outputs:
         raise ValueError(f"outputs must be some of {FORMATS}, not {sorted(outputs)}")
     src = Path(src)
     if src.suffix.lower() == ".fbx":
-        if flip_normal or maps:
-            raise ValueError("an FBX is only saved again as it is: its maps are not made anew")
+        if flip_normal or maps or collision:
+            raise ValueError("an FBX is only saved again as it is: its maps are not made anew, nor collision")
         return _renamed_fbx(src, outputs, name, files or {}, placement, report, started)
     result: dict[str, Any] = {}
+    warnings: list[str] = []
     if "glb" in outputs:
         report(0.0, "Placing the 3D model…")
+        added = _collision(_read(src), collision, name, placement, warnings.append) if collision == "godot" else []
         folder = Path(outputs["glb"])
         folder.mkdir(parents=True, exist_ok=True)
         try:
-            (folder / f"{name}.glb").write_bytes(glb.placed(src.read_bytes(), *placement))
+            data = src.read_bytes() if placement is None else glb.placed(src.read_bytes(), *placement)
+            (folder / f"{name}.glb").write_bytes(glb.with_parts(data, added) if added else data)
         except (OSError, ValueError) as exc:
             raise BakeError(f"The 3D model {src.name} could not be read: {exc}.") from exc
         result["glb"] = {"files": [f"{name}.glb"]}
         if set(outputs) == {"glb"}:
             report(1.0, "Saved.")
             result["stats"] = {"seconds": round(time.perf_counter() - started, 2)}
-            result["warnings"] = []
+            result["warnings"] = warnings
             return result
     report(0.0, "Reading the 3D model…")
-    try:
-        source = load_source(src)
-    except AssetError as exc:
-        raise BakeError(f"The 3D model {src.name} could not be read: {exc}.") from exc
-    warnings = list(source.warnings)
+    source = _read(src)
+    warnings += source.warnings
     positions = source.vertices.astype(np.float64)
     normals = source.normals.astype(np.float64)
     if placement is not None:       # the tangents are worked out from these below, so they turn with them
@@ -362,6 +401,8 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
         report(0.45, "Writing the FBX…")
         folder = Path(outputs["fbx"])
         folder.mkdir(parents=True, exist_ok=True)
+        hulls = _collision(source, collision, name, placement, warnings.append) \
+            if collision is not None and COLLISION[collision][0] == "fbx" else []
         if any(m.tangent_normals for m in materials):
             mesh = _tangents(positions, normals, uv, faces)
         else:
@@ -370,10 +411,13 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
             write_fbx_materials(folder / f"{name}.fbx", name=name, positions=mesh[0], normals=mesh[1],
                                 tangents=mesh[3], uvs=mesh[2], indices=mesh[4],
                                 materials=[_fbx_material(m) for m in materials], map_files=map_files,
-                                face_materials=face_materials)
+                                face_materials=face_materials, parts=hulls if collision == "unreal" else ())
         except ValueError as exc:       # nothing left to write (every triangle degenerate), or over 4 GB
             raise BakeError(f"{src.name} cannot be saved as FBX: {exc}") from exc
         written = [f"{name}.fbx"]
+        if hulls and collision == "unity":
+            write_fbx_parts(folder / f"{name}_collision.fbx", hulls)
+            written.append(f"{name}_collision.fbx")
         for material, files_of in zip(materials, map_files):
             for key, data in material.pngs.items():
                 if ("normal_directx" if directx and key == "normal" else key) in maps:

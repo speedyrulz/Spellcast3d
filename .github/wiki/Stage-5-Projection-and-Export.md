@@ -150,6 +150,27 @@ switching needs no new bake.
 
 The engine rules come from the engines' documentation and source code. Tell us if an import looks wrong.
 
+### Collision
+
+**Add collision**, under *Made for*, also saves simple shapes that the engine uses for physics. It is off at first, is
+kept with the project, and needs no new bake.
+
+| Made for | Where the shapes go |
+|---|---|
+| **Unreal** | inside the `.fbx`, as `UCX_` parts, which Unreal takes as the mesh's simple collision |
+| **Unity** | in a second file, `L_<Prop>_collision.fbx`: use its parts in Mesh Colliders with *Convex* on |
+| **Godot** | inside the `.glb`, as `-convcolonly` nodes, which Godot turns into a static body |
+| **All formats**, **Blender** | none: the switch is greyed out, and your choice is kept for the next engine |
+
+- A prop gets 1 to 8 convex shapes. A chair's legs and an arch's opening stay free; small holes are closed.
+- They go with the low poly, never with its LODs. A prop without a bake, or whose retopology is skipped, gets them with
+  its high poly.
+- The save buttons follow the switch too: **.fbx** for Unreal and Unity, **.glb** for Godot.
+- A completely flat model is saved without collision, and a message says so.
+- A prop that leans over as it was made gets shapes that fit less closely. Turning it in All Pivots changes nothing.
+- Making the shapes takes a few seconds per prop, and for Godot it needs the retopology tool installed.
+- After you turn it off, a `_collision.fbx` from an earlier save stays in the folder.
+
 ## Export all
 
 **Export all**, the call to action on the [All Pivots](All-Pivots) page (on Projection if All Pivots is skipped), saves
@@ -160,8 +181,8 @@ The engine rules come from the engines' documentation and source code. Tell us i
 
 A prop without a clean mesh, or whose retopology is skipped, gets the high poly only.
 
-With an engine picked under [Made for](#made-for-your-game-engine), only that engine's files are saved. A change of it on
-the Export page saves nothing by itself: press **Export all again**.
+With an engine picked under [Made for](#made-for-your-game-engine), only that engine's files are saved. A change of it, or
+of *Add collision*, on the Export page saves nothing by itself: press **Export all again**.
 
 The page goes to the **Export All** stage at once and saves the props one after another. Each tile says how its prop
 did, and the panel lists anything that could not be saved.
