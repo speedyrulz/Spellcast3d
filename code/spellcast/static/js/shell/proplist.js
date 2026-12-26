@@ -12,7 +12,7 @@
 // reaching it with the keyboard, shows its views next to it, each with its side. Hovering a tile says its
 // status (hovering its check says what the check means); a click selects it and the workbench shows it,
 // the pencil after its name (or a double click on the name) renames it, the bin on its right deletes it (asked first;
-// Ctrl+Z in the stage it was deleted in brings it back).
+// Ctrl+Z in the stage it was deleted in brings it back, and so does the project menu's list of deleted props).
 // Tiles are kept per prop and only touched where something changed, so a long list stays smooth; their
 // pictures are the smallest there are (cropped.propPicture: the hub's thumbnail while it shows the prop's
 // picture, else that picture itself, cut to its Front slice), loaded as they scroll into view.
@@ -20,7 +20,7 @@
 import { fileUrl } from '../api.js';
 import { h, isTextField, plural } from '../dom.js';
 import { icon } from '../icons.js';
-import { bustFor, projectId } from '../store.js';
+import { bustFor, on, projectId } from '../store.js';
 import { deleteProp, renameProp, restoreProp } from '../actions.js';
 import { attempt, confirmDialog, dialogOpen } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
@@ -445,6 +445,11 @@ export function createPropList(handlers) {
   const deletions = [];   // {project, stage, name: its folder in the project's "deleted" one, at: its undo stamp}
   const lastDeletion = () => deletions.findLast((d) => d.project === shownProject && d.stage === shownStage);
   undoList(() => lastDeletion()?.at);
+  // Restored or removed for good in the project menu's dialog (space.js): nothing for Ctrl+Z to bring back.
+  on('deleted-gone', (name) => {
+    const i = deletions.findIndex((d) => d.name === name);
+    if (i >= 0) deletions.splice(i, 1);
+  });
 
   /** The bin on a tile: the prop goes after a question (its files are kept in the project's "deleted" folder). */
   async function deleteTile(t) {
@@ -452,7 +457,7 @@ export function createPropList(handlers) {
     hidePeek();
     const ok = await confirmDialog({
       title: `Delete “${t.propName}”?`,
-      message: 'The prop and everything made for it are moved to the project’s “deleted” folder. Ctrl+Z brings it back.',
+      message: 'The prop and everything made for it are moved to the project’s “deleted” folder. Ctrl+Z brings it back, or restore it later from the project menu.',
       ok: 'Delete prop', danger: true,
     });
     if (!ok) return;

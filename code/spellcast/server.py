@@ -28,8 +28,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, promptlib, propfiles,
-               toolwatch)
+from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, projectroutes, promptlib,
+               propfiles, toolwatch)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
 from .install import sdcpp as engine_pin
@@ -225,6 +225,20 @@ class Hub:
         again (fading): their files must stay where they are (no rename, no tidying away)."""
         return (self.jobs.active_projects() | {p for p, n in self.importing.items() if n}
                 | {p for p, _prop_id in list(self.fading)})
+
+    def busy_reason(self, project: str, importing: bool = True) -> str | None:
+        """PROJECT_BUSY while the project is one of busy_projects(), else None (in any letter case: Windows opens
+        "Demo" for "demo" too). importing=False: imports and saves aside, for work that counts as one itself
+        (importing_into)."""
+        busy = self.busy_projects() if importing else \
+            self.jobs.active_projects() | {p for p, _prop_id in list(self.fading)}
+        return PROJECT_BUSY if project.casefold() in {p.casefold() for p in busy} else None
+
+    def check_not_busy(self, project: str, importing: bool = True) -> None:
+        """409 with busy_reason, when there is one: before files of the project are removed for good."""
+        reason = self.busy_reason(project, importing)
+        if reason:
+            raise ProjectError(reason, 409)
 
     def check_omnitexture_idle(self, project: str, prop_id: str) -> None:
         """409 while the prop's steps may change (check_steps_stay) or a hand painting of it is being saved: before
@@ -1800,4 +1814,5 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                                      f"File Explorer.") from e
         return {"ok": True, "opened": opened}
 
+    projectroutes.register(app, hub)
     return app

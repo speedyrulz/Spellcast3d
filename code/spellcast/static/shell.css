@@ -813,3 +813,32 @@ dialog.modal[open] { animation: dialog-in 0.2s cubic-bezier(.2, .8, .2, 1); }
   .col-head { gap: 8px; }
   .btn.row-action { height: 34px; }
 }
+
+/* ---- deleted props and disk space (shell/space.js) ---------------------------------------------------- */
+
+.space-dialog h3 { margin: 16px 0 6px; font-size: 14px; font-weight: 620; }
+.space-dialog .hint { margin: 0; }
+.space-total { margin: 0; color: var(--text-2); }
+.space-total b { color: var(--text); }
+/* It stays in sight wherever the dialog is scrolled to: the button it answers can be at the bottom. */
+.space-note {
+  position: sticky; top: -8px; z-index: 2; margin: 0 0 12px; padding: 9px 12px; border-radius: 12px;
+  border: 1px solid rgba(240, 107, 107, 0.4); background: var(--surface-2); color: #ffc9c9; overflow-wrap: anywhere;
+}
+.space-left { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.space-left .hint { flex: 1; }
+.space-busy { margin: 14px 0 0; color: var(--warn); font-size: 13px; }
+.space-list { margin: 0; padding: 0; list-style: none; max-height: 240px; overflow-y: auto; }
+.space-row { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 0; }
+.space-row + .space-row { border-top: 1px solid var(--line); }
+.space-words { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.space-words b, .space-words small { display: block; }
+.space-words small { color: var(--text-3); font-size: 12.5px; }
+.space-size { flex: none; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.space-pic {
+  position: relative; flex: none; width: 64px; aspect-ratio: 4 / 3; overflow: hidden; display: grid; place-items: center;
+  border-radius: 8px; background: var(--field); color: var(--text-3);
+}
+.space-img { position: absolute; inset: 0; }
+.space-foot { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.space-foot .hint { flex-basis: 100%; }

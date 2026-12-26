@@ -13,7 +13,7 @@ spellcast3d/
       project.json                  the project: its props, their settings and results
       project.json.bak              the version before the last save
       props/<prop_id>/              one folder per prop (below)
-      deleted/<prop_id>_<time>/     deleted props, so Ctrl+Z can restore them
+      deleted/<prop_id>_<time>/     deleted props, until you remove them for good
       temp/                         the tools' scratch space during a job; cleared afterwards
   exports/
     <project name>/<Prop_name>/     the files you save (see Projection and Export)
@@ -23,6 +23,19 @@ spellcast3d/
 ```
 
 None of these are tracked by git, so updates never touch them.
+
+### Deleted props and disk space
+
+The project menu's **Deleted props and disk space…** shows what each prop uses and lists the deleted props.
+
+- **Restore** brings a deleted prop back, whenever it was deleted.
+- **Remove for good** (the bin) and **Remove all deleted props** free their space. They ask first and can't be undone.
+- **Clear the export cache** removes the `export_cache/` folders. They are made again the next time you save; the files
+  in `exports/` stay.
+
+Nothing is removed by itself. While the project is being worked on, or while one of a prop's files is open in another
+program, the removal is refused. Folders in `deleted/` that end in `-orphan` are leftovers, not whole props; **Remove
+what is left** takes them.
 
 ### Project names
 
