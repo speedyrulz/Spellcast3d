@@ -39,7 +39,11 @@ class FakeEl extends FakeNode {
     }
   }
 
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  replaceChildren(...nodes) {
+    for (const old of this.children) if (old instanceof FakeEl) old.parentNode = null;    // or its late remove() takes a newer one
+    this.children = [];
+    this.append(...nodes);
+  }
   insertBefore(node, before) {
     if (!before) { this.append(node); return; }
     node.remove();
@@ -202,7 +206,7 @@ test('the amount done, the unit said once', () => {
 });
 
 test('the project menu has the two items after "Open project folder"', async () => {
-  const header = await readFile(new URL('shell/header.js', STATIC), 'utf8');
+  const header = (await readFile(new URL('shell/header.js', STATIC), 'utf8')).replaceAll('\r', '');    // (git's, on Windows)
   assert.match(header, /label: 'Open project folder'.*\n\s*\{ label: 'Back up as a zip…'.*backUp\(\).*\n\s*\{ label: 'Open a backup…'.*openBackup\(\)/);
 });
 
@@ -427,12 +431,14 @@ test('no file window here: the hub says what to do instead', async () => {
 
 // ---- another tab, while the project is backed up ----
 
-test('what is typed while the project is backed up is kept, and saved once that is done', async () => {
+test('what is typed while the project is backed up is kept, and saved once that is done', async (t) => {
   const PATCH = `PATCH /api/projects/Demo/props/${CRATE}`;
   const VIEWS = `PUT /api/projects/Demo/props/${CRATE}/images/views`;
   const busy = [409, 'This project is being backed up, and nothing in it can change meanwhile.'];
   refuses = { [PATCH]: busy, [VIEWS]: busy };
-  toasts.replaceChildren();
+  const said = [];    // every toast there was: one goes by itself after a while, which can be before the test ends
+  toasts.append = (el) => { said.push(el.textContent); FakeEl.prototype.append.call(toasts, el); };
+  t.after(() => { delete toasts.append; });
   queueSettings(CRATE, 'images', { prompt: 'a barrel', seed: 1 });
   await flushSettings();
   queueSettings(CRATE, 'images', { prompt: 'an old barrel' });
@@ -440,8 +446,8 @@ test('what is typed while the project is backed up is kept, and saved once that 
   saveHeight(CRATE, 1.5);
   await until(() => asked.filter((what) => what === PATCH).length > 5 && asked.includes(VIEWS));
   assert.equal(hasUnsaved(), true);
-  assert.equal(toasts.children.length, 1, 'said once');
-  assert.match(toasts.textContent, /^Not saved yet: this project is being backed up\. Your changes are kept/);
+  assert.equal(said.length, 1, 'said once');
+  assert.match(said[0], /^Not saved yet: this project is being backed up\. Your changes are kept/);
   assert.equal(store.project.props[0].images.settings.prompt, 'an old barrel');
   assert.equal(store.project.props[0].height_m, 1.5);
   await assert.rejects(startJob('images', [CRATE]), /because this project is being backed up\..*Nothing was started\./);
@@ -453,7 +459,7 @@ test('what is typed while the project is backed up is kept, and saved once that 
   await placementsSaved();
   assert.deepEqual(sent.filter((body) => body.images), [{ images: { settings: { prompt: 'an old barrel', seed: 1 } } }]);
   assert.deepEqual(sent.filter((body) => !body.images), [{ height_m: 1.5 }]);
-  assert.equal(toasts.children.length, 1);
+  assert.equal(said.length, 1);
 });
 
 test('what the hub refuses for another reason is not sent again', async () => {
