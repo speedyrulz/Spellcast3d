@@ -193,3 +193,33 @@ def test_a_launcher_whose_port_is_taken_can_say_so() -> None:
     for name in ("qwen_server", "lato2_server", "triflow_server"):
         source = (paths.LAUNCHERS / f"{name}.py").read_text(encoding="utf-8")
         assert "except (OSError, SystemExit):" in source, name
+
+
+def test_a_job_that_ended_stays_listed_however_long_the_queue_is(tmp_path: Path) -> None:
+    """The page reads how a job ended at its next poll: only ended jobs count towards the ones kept, not the queue."""
+    queue = jobs.JobQueue(None, projects.ProjectStore(tmp_path / "projects"), None, {}, None)
+
+    def add(name: str, status: str) -> None:
+        queue._jobs[name] = jobs.Job(name, "mesh", "pixal3d", "P", [], {}, status=status)
+
+    add("failed", jobs.ERROR)
+    for n in range(jobs.JOB_HISTORY + 10):
+        add(f"waiting{n}", jobs.QUEUED)
+    queue._prune()
+    assert queue.get("failed")["status"] == jobs.ERROR and len(queue.list()) == jobs.JOB_HISTORY + 11
+    for n in range(jobs.JOB_HISTORY):
+        add(f"done{n}", jobs.DONE)
+    queue._prune()                                  # the oldest ended one goes, and nothing that waits
+    listed = {job["id"] for job in queue.list()}
+    assert "failed" not in listed and "done0" in listed and len(listed) == 2 * jobs.JOB_HISTORY + 10
+
+
+def test_a_long_job_stays_listed_when_many_later_ones_ended_before_it(tmp_path: Path) -> None:
+    """The artist cancels a long queue while its first job runs: that one ends last, so it is the last to go."""
+    queue = jobs.JobQueue(None, projects.ProjectStore(tmp_path / "projects"), None, {}, None)
+    for n in range(jobs.JOB_HISTORY + 11):
+        queue._jobs[f"j{n}"] = jobs.Job(f"j{n}", "mesh", "pixal3d", "P", [], {}, status=jobs.QUEUED)
+    for n in (*range(1, jobs.JOB_HISTORY + 11), 0):
+        queue._finish(queue._jobs[f"j{n}"], jobs.CANCELLED, "")
+    queue._prune()
+    assert queue.get("j0") and len(queue.list()) == jobs.JOB_HISTORY and "j1" not in {j["id"] for j in queue.list()}
