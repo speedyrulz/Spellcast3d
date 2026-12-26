@@ -21,7 +21,7 @@ PATH_KEYS = frozenset({
     "glb", "obj", "fbx", "path", "file", "folder", "src", "picture", "layer", "under", "shown", "mask",
     "source", "source_mesh", "source_detail", "source_retopo", "session_source",
     "chosen", "candidates", "reference", "references", "sketch", "from_viewport", "viewport_mask_of",
-    "unsculpted", "unrefined", "kept",
+    "unsculpted", "unrefined", "kept", "of",
     "views", "projected", "layers", "steps",
 })
 # {anything: a path}: the pictures given to Omni-Texture, by the side they show.

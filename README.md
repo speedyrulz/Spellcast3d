@@ -123,7 +123,7 @@ Keep the models on the same drive as Spellcast3D.
 
 Finished assets are saved into the `exports` folder, one folder per project and asset.
 
-- Files starting with `L_` are the low poly (the clean mesh with its baked textures).
+- Files starting with `L_` are the low poly (the clean mesh with its baked textures), and `_LOD1`, `_LOD2` its smaller versions if you turned LODs on.
 - Files starting with `H_` are the high poly (the detailed 3D model).
 - So sorting by name keeps each version together.
 

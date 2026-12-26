@@ -7,7 +7,9 @@ python fake_tool.py --port P [--delay S] [--crash-after S] [--exit-now] [--never
 
 Besides /health and /echo it answers like launchers/imesh_server.py: /spellcast/health, the bake task
 API (/spellcast/bake...) and /spellcast/import, writing small placeholder files. A low-poly file or a
-model file whose text contains "FAKE_ERROR:<message>" makes the bake / import fail with that message.
+model file whose text contains "FAKE_ERROR:<message>" makes the bake / import fail with that message. A low-poly
+file with "FAKE_HOLD" is baked until it is cancelled; "FAKE_BAKE_DIE" in it ends the process (exit code 3) when its bake
+is asked for, "FAKE_BAKE_DIE_ONCE" the first time only.
 GET /fake/bakes and /fake/imports list what was asked for.
 
 It also answers like launchers/pixal3d_server.py (class Batches): POST /spellcast/batch takes all the props of
@@ -121,8 +123,12 @@ def faults_now(mark: str, prompt: str, out_dir: Path) -> bool:
     return mark in prompt
 
 
+def fake_text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8", "replace")
+
+
 def fake_error(path: Path) -> str | None:
-    text = path.read_bytes().decode("utf-8", "replace")
+    text = fake_text(path)
     return text.split("FAKE_ERROR:", 1)[1].strip() if "FAKE_ERROR:" in text else None
 
 
@@ -138,13 +144,17 @@ class Bakes:
         high, low, out_root = Path(body["high"]), Path(body["low"]), Path(body["out_root"])
         if not high.is_file() or not low.is_file():
             return 400, {"detail": "The high-poly mesh or the low-poly model does not exist."}
+        if faults_now("FAKE_BAKE_DIE", fake_text(low), low):
+            print("crashing now (fake)", flush=True)
+            os._exit(3)
         with self.lock:
             if any(t["state"] == "running" for t in self.tasks.values()):
                 return 409, {"detail": "Instant Meshes is already baking."}
-            number = 1 + sum(1 for t in self.tasks.values() if t["out_root"] == out_root)
+            number = 1 + max((int(d.name[5:]) for d in out_root.glob("bake_[0-9]*")), default=0)   # (as the real one)
             task_id = f"t{len(self.tasks) + 1}"
             self.tasks[task_id] = {"id": task_id, "request": body, "out_root": out_root, "state": "running",
-                                   "started": time.monotonic(), "number": number, "error": fake_error(low)}
+                                   "started": time.monotonic(), "number": number, "error": fake_error(low),
+                                   "hold": "FAKE_HOLD" in fake_text(low)}
         return 200, {"task_id": task_id}
 
     def status(self, task_id: str) -> tuple[int, dict[str, Any]]:
@@ -153,6 +163,8 @@ class Bakes:
             if task is None:
                 return 404, {"detail": "This bake is not known."}
             fraction = (time.monotonic() - task["started"]) / self.seconds
+            if task["hold"]:            # FAKE_HOLD in the low poly: baked until it is cancelled
+                fraction = min(fraction, 0.5)
             if task["state"] == "running" and fraction >= 1:
                 self._finish(task)
             if task["state"] == "running":
@@ -181,6 +193,9 @@ class Bakes:
             return
         folder = task["out_root"] / f"bake_{task['number']:03d}"
         settings = task["request"]["settings"]
+
+        folder.mkdir(parents=True)
+        (folder / "bake.json").write_text(json.dumps({"version": 1, "settings": settings, "stats": {}}), encoding="utf-8")
 
         def write(rel: str, data: bytes) -> str:
             path = folder / rel

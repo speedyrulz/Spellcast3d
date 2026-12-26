@@ -133,6 +133,11 @@ def not_made(adapter: ToolAdapter, stops: int, fault: toolwatch.Fault | None, tr
     return NOT_REACHED.format(name=adapter.display_name)
 
 
+def _with(words: str, lacks: str | None) -> str:
+    """Why a prop failed, and what it lacks for that (StageContext.lacks)."""
+    return f"{words} {lacks}" if lacks else words
+
+
 def card_shared_words() -> str | None:
     """SHARED_CARD for the tools' card as it is now, or None: other programs hold less, or it cannot be told."""
     which = gpu.nvml_card()
@@ -238,6 +243,10 @@ class Job:
     # prop lets go of the tool or ends. `previews` counts them: each one gets a URL of its own (to_dict).
     preview: tuple[bytes, int, list[float] | None] | None = None
     previews: int = 0
+    # The props of which a part of the result is saved (StageContext.save), and what each of those cut short lacks
+    # (StageContext.lacks): said when it ends without it
+    saved: set[str] = field(default_factory=set)
+    lacks: dict[str, str] = field(default_factory=dict)
     # A job whose tool takes all its props at once (ToolAdapter.batch_stages), from the moment it runs: where each
     # prop is, as the adapter reports it ({prop id: {"state", "fraction", "message"}}); the step the props are taken
     # through ({"key", "label", "position", "of"}); what the tool reads from disk meanwhile, in the artist's words;
@@ -477,6 +486,13 @@ class JobQueue:
         return {prop_id for job in list(self._jobs.values()) if job.status in ACTIVE and job.project == project
                 and stage in (None, job.stage) for prop_id in job.prop_ids}
 
+    def bakes_replaced(self, project: str) -> set[str]:
+        """Ids of the project's props whose bake a waiting or running job may still replace: not those it bakes the
+        LODs of alone (its "only_lods"), nor those whose new bake it has saved and is baking the LODs of (Job.saved)."""
+        return {prop_id for job in list(self._jobs.values()) if job.status in ACTIVE and job.project == project
+                and job.stage == "projection" for prop_id in job.prop_ids
+                if prop_id not in job.params.get("only_lods", ()) and prop_id not in job.saved}
+
     def work_dir_in_use(self, project: str) -> str | None:
         """The name of the scratch folder (projects/<project>/temp/<name>) a running job of the project works
         in, or None: a sweep of the project's leftovers (ProjectStore.clear_work_dirs) keeps that one."""
@@ -668,7 +684,8 @@ class JobQueue:
                         job.ended[prop_id] = base.PROP_CANCELLED    # deleted meanwhile: nothing failed (_run_prop)
                         job.done += 1
                         continue
-                    job.errors[prop_id] = not_made(adapter, stops, fault, tried.get(prop_id))
+                    job.errors[prop_id] = _with(not_made(adapter, stops, fault, tried.get(prop_id)),
+                                                job.lacks.get(prop_id))
                     job.ended[prop_id] = base.PROP_FAILED
                     job.done += 1
                     continue
@@ -692,6 +709,9 @@ class JobQueue:
                 if released.is_set() or job.ended.get(prop_id) == base.PROP_DONE:
                     stops = 0                       # the tool made something
             restart = await settle() or restart or given_up
+            if waiting and job.lacks.get(waiting[0]) \
+                    and not await asyncio.to_thread(self.store.prop_deleted, job.project, waiting[0]):
+                job.warn(waiting[0], job.lacks[waiting[0]])     # cancelled before its second try
         except asyncio.CancelledError:          # the hub closes: no prop's task is left behind
             left = [t for t in (*behind, task) if t is not None and not t.done()]
             for t in left:
@@ -1056,6 +1076,7 @@ class JobQueue:
 
         finished = False
         restart = False
+        ctx: StageContext | None = None
         try:
             prop, prop_dir, params = await self._prop_input(job, prop_id)
 
@@ -1085,11 +1106,19 @@ class JobQueue:
                     return None
                 return nxt, nxt_dir
 
+            def write(patch: dict[str, Any]) -> dict[str, Any]:
+                after = self.store.apply_stage_patch(job.project, prop_id, job.stage, patch)
+                job.saved.add(prop_id)      # (here, in the thread: it is saved even if the prop is cut short meanwhile)
+                return after
+
+            async def save(patch: dict[str, Any]) -> dict[str, Any]:
+                return await asyncio.to_thread(write, patch)
+
             ctx = StageContext(project=job.project, prop_id=prop_id, prop_dir=prop_dir, base_url=tp.base_url,
                                client=self.client, settings=self.settings.get(), report=report,
                                cancelled=lambda: job.cancel_requested, stage=job.stage, unwrapper=unwrapper,
                                warn=lambda text: job.warn(prop_id, text), preview=preview,
-                               release=release, upcoming=upcoming)
+                               release=release, upcoming=upcoming, save=save, saved=prop_id in job.saved)
             job.message = f"Working on {prop.get('name') or prop_id}…"
             patch = await self._unless_faulted(tp, faulted, adapter.run_stage(ctx, prop, params), released)
             # A tool that can't stop in the middle of a prop made it in full after a cancel (ctx.completed): it is
@@ -1115,18 +1144,27 @@ class JobQueue:
                                        str(e) if isinstance(e, (StageError, ProjectError)) else
                                        self._friendly(adapter, tp, e))
         finally:
+            if ctx is not None:
+                job.lacks[prop_id] = ctx.lacks
             if job.current_prop == prop_id:
                 job.preview = None  # done, failed or cancelled: the prop's preview picture goes with it
             job.behind.pop(prop_id, None)
         # The artist deleted the prop while it was worked on, or before its turn: whatever went wrong with it then
         # (its folder gone, its result with no prop to go to) is nobody's concern - it ends cancelled, as one
         # deleted while a batch makes it does (adapters/pixal3d.py). What the tool wrote for it is set aside when
-        # the job ends (_tidy_deleted). Told by the project itself, never by the kind of error.
-        gone = prop_id in job.errors and await asyncio.to_thread(self.store.prop_deleted, job.project, prop_id)
+        # the job ends (_tidy_deleted). Told by the project itself, never by the kind of error. One that saved a part of
+        # its result (StageContext.save) before it was deleted need not have failed: what it lacks is a warning then.
+        gone = (prop_id in job.errors or prop_id in job.saved or bool(job.lacks.get(prop_id))) \
+            and await asyncio.to_thread(self.store.prop_deleted, job.project, prop_id)
         if gone:
-            del job.errors[prop_id]
+            job.errors.pop(prop_id, None)
+            job.warnings.pop(prop_id, None)
             log.info("Job %s: prop %s was deleted while it was worked on: it is cancelled", job.id, prop_id)
         cut = job.cancel_requested and not finished and not gone
+        if prop_id in job.errors:
+            job.errors[prop_id] = _with(job.errors[prop_id], job.lacks.get(prop_id))
+        elif cut and job.lacks.get(prop_id):
+            job.warn(prop_id, job.lacks[prop_id])
         if cut:
             job.cut_short += 1
         job.ended[prop_id] = (base.PROP_CANCELLED if cut or gone else

@@ -380,6 +380,39 @@ def test_the_sizes_a_prop_lacks_are_the_hubs() -> None:
     assert page == [[], [22, 6], [], [2, 4], [2, 4], [9], [0.3]]
 
 
+def test_the_lods_a_prop_lacks_and_has_are_the_hubs() -> None:
+    """The sizes a prop has no LOD of yet (rules.js lodsMissing == lods.lods_missing), for every case the hub's own tests
+    have: what "Bake the LODs" shows for and what a job then bakes. And those that are saved, with their numbers
+    (rules.js lodsBaked == what lods.to_save finds an entry for): the page's switch names them as the files are named."""
+    from spellcast import lods
+    from test_lods import CASES
+
+    boxes = [box for box, _missing in CASES]
+    # The bake is of the 22k mesh, another one was picked since; and a prop set to another method, its meshes kept.
+    picked = copy.deepcopy(next(box for box in boxes if len(box["projection"]["lods"]) == 2))
+    picked["retopo"]["obj"] = picked["retopo"]["variants"][1]["obj"]
+    kept = copy.deepcopy(picked)
+    kept["retopo"].update(obj=None, variants=[], kept={"another": {"variants": picked["retopo"]["variants"]}})
+    # The clean mesh the bake was made from was replaced by one of another size with the same file name.
+    replaced = copy.deepcopy(picked)
+    replaced["retopo"]["variants"] = [{**v, "size": 3 if v["size"] == 22 else v["size"]}
+                                      for v in picked["retopo"]["variants"]]
+    replaced["projection"]["source_size"] = 22
+    boxes += [replaced, picked, kept]
+    script = (f"import {{ lodsBaked, lodsMissing }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify({json.dumps(boxes)}.map((b) => [lodsMissing(b),\n"
+              "  lodsBaked(b).map((lod) => [lod.number, lod.size, lod.entry.glb])])));")
+    run = _node("--input-type=module", "-e", script)
+    assert run.returncode == 0, run.stderr
+    page = json.loads(run.stdout)
+    assert [missing for missing, _baked in page] == [lods.lods_missing(box) for box in boxes]
+    assert [missing for missing, _baked in page][:len(CASES)] == [missing for _box, missing in CASES]
+    assert [baked for _missing, baked in page] == [
+        [[lod.number, lod.size, lod.entry["glb"]] for lod in lods.to_save(box) if lod.entry] for box in boxes]
+    assert [len(baked) for _missing, baked in page][-3:] == [2, 2, 2]
+    assert [lod[0] for lod in page[-3][1]] == [1, 2]
+
+
 # 2.01 and 4.07: a thousand times them is no whole number in floating point (2009.9999999999998, 4070.0000000000005).
 RETOPO_SIZES_SEEN = [0.1, 0.15, 0.2, 0.24, 0.25, 0.3, 0.74, 1, 2, 2.01, 4.07, 5.2, 9.99, 10, 10.01, 12.25, 22, 98.99,
                      99]

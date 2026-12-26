@@ -18,7 +18,7 @@ import { attempt, toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
-import { DEFAULT_VIEW, modelPane, toastSaved } from './preview.js';
+import { DEFAULT_VIEW, modelPane, rereadLods, toastSaved } from './preview.js';
 import { heightField } from './pivots.js';
 import { finishedStage } from './rules.js';
 
@@ -80,7 +80,9 @@ export async function exportAll() {
   }
   mine.at = null;
   changed();
-  if (projectId() === project) tell(mine);
+  if (projectId() !== project) return;
+  tell(mine);
+  if (mine.warnings.length) rereadLods();
 }
 
 /** "3 props (high and low poly)": what a saving saved, for its result line and its toast. */

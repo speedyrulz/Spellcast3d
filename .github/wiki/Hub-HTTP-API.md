@@ -78,7 +78,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | POST | `…/duplicate` | copy the prop, with its files, right after it; answers with the new prop. 409 while a job of it waits or runs, or when it changed meanwhile; 507 when the disk is full |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
-| POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj` |
+| POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj`; a bake with its LODs. `warnings` names each one that is missing |
 | POST | `…/images/upload`, `…/images/select`, `…/images/remove`, `…/images/restore`, `…/images/save` | pictures |
 | PUT | `…/images/views` | the slices (front / back / left / right) |
 | POST / DELETE | `…/images/references` | example pictures |
@@ -87,7 +87,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | PUT / DELETE | `…/mesh/shape` | save the shape the Smooth and Sharpen brushes gave the model / get the shape as made back |
 | POST | `…/mesh/refinement?glb=…&use=N` | make a kept version the prop's model (`0` the one as made, `N` the N-th refinement) |
 | POST | `…/retopo/pick` | pick a clean mesh variant |
-| PUT | `…/projection/paint` | save painting on a bake |
+| PUT | `…/projection/paint` | save painting on a bake; 409 while a job may still replace it |
 | PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint |
 | POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
 | GET | `…/omnitexture/examples` | the pictures Omni-Texture goes by, one a side |
@@ -113,6 +113,10 @@ A job's state is one of `queued`, `starting_tool`, `running`, `done`, `error` or
 `refine_faces`.
 
 A `mesh` job, making or refining, also takes `"textured": false` in `params`: the shape alone, with no texture made on it.
+
+A `projection` job takes two optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
+prop with LODs on and an up-to-date bake gets only the LODs it lacks. `"only_lods": [prop ids]` lists props whose own
+bake is never replaced: only their missing LODs are baked.
 
 In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
 409 while a mistake in `spellcast3d-config.ini` leaves no image generator. Omni-Texture jobs fail with 409 unless the image generator is

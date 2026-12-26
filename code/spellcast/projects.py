@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-from . import glbshape, paths, projectpaths
+from . import glbshape, lods, paths, projectpaths
 from .settings import atomic_write_json
 
 log = logging.getLogger(__name__)
@@ -224,10 +224,12 @@ STAGE_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
         # Checked by adapters/projection.py; keep in sync with launchers/spellbake/settings.py.
         "settings": {"texture_size": TEXTURE_SIZE, "quality": 2, "ray_distance": None, "ao": True, "height": False,
                      "hard_edge_angle": 60, "tangent_basis": "mikk", "normal_y": "opengl",
-                     "repack_uvs": True, "export_obj": True, "export_fbx": True},
+                     "repack_uvs": True, "export_obj": True, "export_fbx": True, "lods": False},
         # source_detail: the model's detail surface the bake took its shape from (projects.model_detail), or None.
+        # source_size: the size of the clean mesh it was made from (lods.note_size), or None: not known.
+        # lods: the prop's smaller clean meshes baked beside this bake, while settings.lods asks for them (lods.py).
         "outputs": {"glb": None, "fbx": None, "obj": None, "maps": [], "source_mesh": None, "source_detail": None,
-                    "source_retopo": None, "stale": False, "stats": None},
+                    "source_retopo": None, "source_size": None, "stale": False, "stats": None, "lods": []},
     },
 }
 EDITABLE_STAGES: tuple[str, ...] = tuple(STAGE_DEFAULTS)
@@ -1673,7 +1675,7 @@ def _new_prop(prop_id: str, name: str, previous: dict[str, Any] | None, geometry
     retopology method or clean-mesh sizes and not its geometry: every prop starts with `retopo` (the method the
     artist picked last, in any project: ProjectStore.retopo_default), the default size and `geometry` (the project's
     Shape: ProjectStore._geometry), whatever the one before it has. Nor its Tileable tick: a prop after a texture is
-    an object again (a tileable one gets no 3D model: tileable_prop)."""
+    an object again (a tileable one gets no 3D model: tileable_prop). Nor its LODs, each of which takes a bake more."""
     prop: dict[str, Any] = {"id": prop_id, "name": name, "created": now_iso(), "draft": False, "thumbs": {}}
     for stage in EDITABLE_STAGES:
         settings = copy.deepcopy(DEFAULT_STAGE_SETTINGS[stage])
@@ -1690,6 +1692,7 @@ def _new_prop(prop_id: str, name: str, previous: dict[str, Any] | None, geometry
     prop["retopo"]["settings"]["method"] = retopo
     prop["retopo"]["settings"]["sizes"] = list(DEFAULT_STAGE_SETTINGS["retopo"]["sizes"])
     prop["retopo"]["settings"].pop("size_boxes", None)
+    prop["projection"]["settings"]["lods"] = False
     prop["mesh"]["settings"]["geometry"] = geometry
     for stage, _tool in paths.STAGES:
         prop.setdefault(stage, {})   # stages without a tool yet (rig)
@@ -1830,6 +1833,9 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
                 for result in kept.values():
                     _normalize_variants(result)
                 _set_kept_retopos(block, kept)
+            if stage == "projection":
+                block["settings"]["lods"] = block["settings"]["lods"] is True
+                block["lods"] = lods.normalized(block["lods"])
             if stage == "images":
                 candidates = block["candidates"] if isinstance(block["candidates"], list) else []
                 block["views"] = _normalize_views(block["views"], candidates)
@@ -1839,6 +1845,7 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
             prop[stage] = block
         for stage, _tool in paths.STAGES:
             prop.setdefault(stage, {})
+        lods.note_size(prop)
         _use_the_only_size(prop)
         _drop_stale_thumb(prop)
     # A draft that has its picture is a prop: the page before auto-pack left that step to the artist.
@@ -1974,7 +1981,7 @@ class ProjectStore:
         """get_project, remembered as the project opened last. The project open before it is moved to
         projects/.trash when it is an empty untitled one (and no job of it is waiting or running)."""
         with self._lock:
-            data = self._read(project)
+            data = self._read_for_page(project, busy)
             previous = self._last_opened()
             if previous != project:
                 self._set_last_opened(project)
@@ -1996,7 +2003,20 @@ class ProjectStore:
             for p in known:                 # tidy_untitled, without reading every project again
                 if p["untitled"] and p["id"] != chosen:
                     self._trash_if_empty_untitled(p["id"], busy)
-            return self._read(chosen)
+            return self._read_for_page(chosen, busy)
+
+    def _read_for_page(self, project: str, busy: Collection[str]) -> dict[str, Any]:
+        """The project without the LODs whose files are gone (lods.forget_lost), so that the page offers to bake those
+        anew. project.json forgets them too, unless the project is `busy`: a backup may be reading it."""
+        data = self._read(project)
+        lost = [prop["id"] for prop in data["props"] if lods.forget_lost(prop, self.prop_dir(project, prop["id"]))]
+        if lost and project not in busy:
+            log.info("Project %s: files of the LODs of %s are gone; they are to be baked again", project, lost)
+            try:
+                self._write(project, data)
+            except OSError as e:
+                log.warning("Could not save project %s without its lost LODs (%s)", project, e)
+        return data
 
     def tidy_untitled(self, keep: str | None = None, busy: Collection[str] = ()) -> None:
         """Move every empty untitled project but `keep` (default: the one opened last) to projects/.trash."""
@@ -2533,7 +2553,9 @@ class ProjectStore:
         A new mesh or low poly makes the prop's projection out of date ("stale") until it is baked
         again, and so does a mesh patch that gives the model another detail surface or none (model_detail: the bake's
         shape); a projection result says itself whether it is (its inputs may change while it bakes), and
-        drops "painted" and "painted_maps" (set_painted): the new bake's textures are unpainted.
+        drops "painted" and "painted_maps" (set_painted): the new bake's textures are unpainted. A projection patch
+        without "glb" is a LOD baked beside the bake (lods.merged): the bake, its painting and whether it is out of
+        date stay as they are. A new bake has no LODs yet, and a clean mesh made again loses its own (lods.without).
         A new mesh also makes an existing retopo and Omni-Texture stale (Pixal3D always writes mesh/mesh.glb, so
         their source path alone cannot tell) until a new one arrives. A new Omni-Texture makes the bake stale too
         while the prop uses it (omnitexture_used), says itself whether it is stale (like a bake), and its older
@@ -2560,7 +2582,13 @@ class ProjectStore:
                 # their views) stay.
                 have = list(block.get("candidates") or [])
                 patch["candidates"] = [*have, *(c for c in patch["candidates"] if c not in have)]
+            if stage == "projection" and "glb" in patch:
+                patch.update(lods=[], source_size=None)     # (its size is noted as the project is read next)
+            elif stage == "projection" and "lods" in patch:
+                patch["lods"] = lods.merged(block, patch["lods"])
+            remade: list[str] = []
             if stage == "retopo" and "variants" in patch:
+                remade = [variant["obj"] for variant in patch["variants"]]
                 patch = _variants_patch(block, patch)
             elif stage == "retopo" and patch.get("obj") \
                     and all(variant.get("obj") != patch["obj"] for variant in block.get("variants") or []):
@@ -2568,6 +2596,9 @@ class ProjectStore:
                 stats = patch.get("stats") if isinstance(patch.get("stats"), dict) else {}
                 patch["variants"] = [{"size": retopo_size_of(stats.get("vertices")), "obj": patch["obj"],
                                       "stats": patch.get("stats")}]
+                remade = [patch["obj"]]
+            if remade:
+                prop["projection"]["lods"] = lods.without(prop["projection"], remade)
             if stage == "retopo" and "obj" in patch:
                 _make_room_for_retopo(block, patch.get("method") if patch.get("method") in RETOPO_METHODS
                                       else FIRST_RETOPO_METHOD)
@@ -2605,9 +2636,10 @@ class ProjectStore:
             if stage == "projection" or (stage == "omnitexture" and "glb" in patch):
                 # A new result says itself whether its inputs changed while it was made. A repaint of a
                 # Omni-Texture, or the fade of one, is no new result: it never makes a stale one fresh (the 3D
-                # model may have been made again while it was put on).
+                # model may have been made again while it was put on). Nor does a LOD, which leaves the bake alone.
                 block["stale"] = bool(patch.get("stale", False)) \
-                    or (stage == "omnitexture" and was_stale and bool(patch.get("steps")))
+                    or (stage == "omnitexture" and was_stale and bool(patch.get("steps"))) \
+                    or (stage == "projection" and was_stale and "glb" not in patch)
             if stage == "projection" and patch.get("source_retopo") not in (None, prop["retopo"].get("obj")):
                 block["stale"] = True       # the artist picked another clean mesh while this one was baked
             if stage == "projection" and "glb" in patch:
@@ -3013,10 +3045,11 @@ class ProjectStore:
             raise ProjectError(MODEL_IN_USE, 423) from e
 
     # ---- results, for saving them (exports.py) ----------------------------------------------------
-    def projection_files(self, project: str, prop: dict[str, Any]) -> dict[str, Any]:
+    def projection_files(self, project: str, prop: dict[str, Any], lod: dict[str, Any] | None = None) -> dict[str, Any]:
         """A baked prop's files: {"dir": the bake folder, "glb", "fbx" (or None), "obj" (or None), "maps":
-        [(map id, file)]}, every one checked to exist inside the project. 404 when it is not baked."""
-        block = prop["projection"]
+        [(map id, file)]}, every one checked to exist inside the project. 404 when it is not baked. `lod`: those of
+        one of its LODs (an entry of projection.lods) instead."""
+        block = lod or prop["projection"]
         if not block.get("glb"):
             raise ProjectError("This prop has not been baked yet. Project its textures in the Projection "
                                "stage first.", 404)

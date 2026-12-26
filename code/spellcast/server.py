@@ -462,9 +462,10 @@ class Hub:
         self.check_model_stays(project, prop_id, 423, "The shape is saved once that is done.")
 
     def check_paint(self, project: str, prop_id: str) -> None:
-        """409 while a projection job of the prop waits or runs (its bake replaces the textures), or while the
-        program that saves the painting (in the Instant Meshes venv) cannot run."""
-        if prop_id in self.jobs.active_props(project, "projection"):
+        """409 while a projection job of the prop waits or runs and may replace its bake (one that bakes its LODs
+        alone does not: the strokes made just before the click are saved), or while the program that saves the
+        painting (in the Instant Meshes venv) cannot run."""
+        if prop_id in self.jobs.bakes_replaced(project):
             raise ProjectError(BEING_BAKED, 409)
         try:
             self.procman.check_available(paths.IMESH, installing_ok=False)
@@ -1232,8 +1233,8 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         projection.glb). It goes into the bake's map files, GLB and FBX (exports.run_repaint_worker; the first
         painting of a map keeps the bake's own beside it, maps/<map>.unpainted.png) -> the prop, with the map
         among projection.painted_maps, projection.painted a new stamp and no projection thumbnail. 404 not baked, 409 baked again meanwhile or a
-        bake of the prop waiting or running, 413 too big, 422 no map to paint, not the map's size, or an alpha that
-        is not the map's (not painted on this bake's maps: the page lost them)."""
+        bake that may replace this one waiting or running, 413 too big, 422 no map to paint, not the map's size, or
+        an alpha that is not the map's (not painted on this bake's maps: the page lost them)."""
         await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
         hub.check_paint(project, prop_id)           # both before the body is read
         data = await _read_painting(request, width, height)

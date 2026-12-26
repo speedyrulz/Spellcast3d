@@ -165,6 +165,7 @@
 .sv-with-btn { display: flex; gap: 6px; }
 .sv-with-btn > .input { flex: 1; min-width: 0; }
 .sv-row-btns { display: flex; gap: 8px; }
+.sv-foot > .sv-row-btns > .sv-wide { flex: 1; width: auto; min-width: 0; }
 
 /* The shown prop: its picture, name and a line under it (3D, Projection, All Pivots). */
 .sv-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
@@ -245,6 +246,9 @@
 .sv-viewer-tools .seg { background: rgba(15, 18, 23, 0.72); backdrop-filter: blur(6px); }
 .sv-viewer-tools .seg .seg-btn { white-space: nowrap; }   /* a short neighbour must not fold a name in two */
 .sv-stagebox:has(.sv-viewer-tools .seg) .sv-badges { max-width: calc(100% - 200px); }
+/* High | LOD0 22k | LOD1 4k | LOD2 2k (js/stages/lods.js): the badges keep clear of it, under it in a narrow window. */
+.sv-stagebox:has(.lod-sides.many) .sv-badges { max-width: calc(100% - 370px); }
+@media (max-width: 1359px) { .sv-stagebox:has(.lod-sides.many) .sv-badges { top: 56px; max-width: calc(100% - 20px); } }
 /* The Move / Rotate bar of a model that can be placed in its saved files (placebar.js): down the view's left edge,
    clear of the badges above it and the corner buttons below. */
 .sv-place {

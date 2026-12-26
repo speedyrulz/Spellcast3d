@@ -8,20 +8,25 @@
 // is fresh, those lead and its settings fold away. The Export stage saves both of every prop there.
 // The baked low poly can be painted in the viewport (paintbar.js): a marker and a clone stamp, saved into the
 // bake's map the view shows; baking again starts from new textures, so it asks first when the prop was painted.
+// A prop can have LODs (lods.js): its smaller clean meshes, baked beside its own bake. Baking those alone leaves that
+// bake and its painting as they are; they can be looked at here, never painted.
 
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { boxesOf, getProp, jobFor, projectId } from '../store.js';
+import { boxesOf, emit, getProp, jobFor, projectId } from '../store.js';
 import { queueSettings, startForAll, startJob } from '../actions.js';
 import { field, segmented, sliderField, toggle } from '../controls.js';
 import { attempt, confirmDialog } from '../ui.js';
 import {
-  afterMove, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn,
+  afterMove, bakeFile, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn,
   focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, rowAction, rowUnfinished, stageJob, statsBlock, thumbUrl,
   toolGate,
 } from './common.js';
-import { bakeFresh, carryPlan, highPoly, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSkipped } from './rules.js';
-import { createPaintBar } from './paintbar.js';
+import {
+  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
+} from './rules.js';
+import { lodAt, lodsToggle, sideSwitch } from './lods.js';
+import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
 // The ray distance slider, in % of the model's size (the hub takes 0.05-20: typed values stay valid).
@@ -37,7 +42,7 @@ let ctx = null;
 let view = null;          // the prop view on screen: {key, el, update(prop, auto), destroy()}
 let shownId = null;       // the prop shown last, kept while nobody picks another
 // Kept while going from prop to prop: which model is shown, and the map picked last (the base colour
-// until the artist picks another).
+// until the artist picks another). side: 'high', 'low' or a LOD's (lods.js: 'low' on a prop without that LOD).
 let side = 'low';
 let lastView = DEFAULT_VIEW;
 
@@ -52,10 +57,11 @@ const percent = (v, digits = 1) => `${(v * 100).toFixed(digits)} %`;
  * What the panel says of a prop's bake: {model, projection: [label, value] rows, warnings}. The model first - its
  * vertices as Retopo counts them, how many the saved files hold when that is more (a point on a UV seam or a hard edge
  * is one vertex per side there, in every file format) and its texture -, then how the projection went. A bake made
- * before the clean mesh's own count was kept says the files' alone.
+ * before the clean mesh's own count was kept says the files' alone. `lod`: those of this LOD of the prop
+ * (an entry of projection.lods) instead.
  */
-export function bakeFacts(p) {
-  const st = p.projection?.glb ? p.projection.stats || {} : {};
+export function bakeFacts(p, lod = null) {
+  const st = p.projection?.glb ? (lod || p.projection).stats || {} : {};
   const count = (n) => (typeof n === 'number' ? n.toLocaleString('en-US') : null);
   const own = count(st.vertices);
   const split = count(st.render_vertices);
@@ -78,6 +84,8 @@ export function bakeFacts(p) {
 
 /** What the save buttons ask the hub for while `shown` ('high' | 'low') is on screen: the high poly or the bake. */
 export const savedStage = (shown) => (shown === 'high' ? 'high' : 'projection');
+/** The prop's own bake is up to date and it lacks LODs: "Bake the LODs" makes those alone. */
+const lodsToDo = (p) => bakeFresh(p) && lodsMissing(p).length > 0;
 /** Whether the save buttons show for `p` while `shown` is on screen: it has that model. */
 export const savable = (p, shown) => !!(shown === 'high' ? p.mesh?.glb : p.projection?.glb);
 
@@ -108,21 +116,20 @@ function buildProp(prop) {
   const s = settings();
 
   // ---- left: preview -------------------------------------------------------------------------
-  const sides = segmented([
-    { value: 'high', label: 'High', title: 'The detailed 3D model (or its Omni-Texture), which the bake reads' },
-    { value: 'low', label: 'Low', title: 'The clean mesh with the baked textures' },
-  ], side, (v) => {
+  const sides = sideSwitch((v) => {
     side = v;
     renderMedia(cur());
+    renderStats(cur());
     sync(cur());          // the save buttons save what is shown
   });
+  sides.sync(prop, side);
   const pane = modelPane({ tools: [sides], onView: (mode) => { lastView = mode; }, discord: true });
   const busy = busyLayer('projection');
   const paint = createPaintBar();
   pane.stage.append(busy, paint.el);
   const media = h('div', { class: 'sv-media' }, pane.el);
 
-  /** What the preview shows now: {url, kind, extraMaps, snapshot, note} or {empty: <node>}. */
+  /** What the preview shows now: {url, kind, extraMaps, snapshot, note, glb: a bake's own file} or {empty: <node>}. */
   function target(p) {
     if (side === 'high') {
       if (!p.mesh?.glb) return { empty: emptyState('cube', 'No 3D model yet', 'This prop becomes 3D in the 3D stage first.') };
@@ -133,12 +140,15 @@ function buildProp(prop) {
       }
       return { url: boxFile(p, p.mesh.glb, 'mesh'), kind: 'glb', snapshot: thumbUrl(p, 'mesh') };
     }
-    const baked = p.projection?.glb;
-    if (baked) {
-      const height = (p.projection.maps || []).find((m) => m.id === 'height');
+    if (p.projection?.glb) {
+      const lod = lodAt(p, side);
+      const bake = lod ? lod.entry : p.projection;
+      const file = (rel) => (lod ? boxFile(p, rel, 'projection') : bakeFile(p, rel));
+      const height = (bake.maps || []).find((m) => m.id === 'height');
       return {
-        url: boxFile(p, baked, 'projection'), kind: 'glb', baked: true, snapshot: thumbUrl(p, 'projection'),
-        extraMaps: height ? { height: { url: boxFile(p, height.path, 'projection'), colorspace: height.colorspace } } : {},
+        url: file(bake.glb), kind: 'glb', glb: bake.glb, snapshot: thumbUrl(p, 'projection'),
+        extraMaps: height ? { height: { url: file(height.path), colorspace: height.colorspace } } : {},
+        note: lod ? `LOD${lod.number}, ${retopoSizeName(lod.size)} vertices: only LOD0 can be painted` : null,
       };
     }
     if (!p.retopo?.obj) {
@@ -151,12 +161,14 @@ function buildProp(prop) {
   }
 
   let shown = null;
-  let shownBake = null;     // the bake's GLB while the baked low poly is on screen (it can be painted then)
+  // The prop's own bake (projection.glb) while that very file is on screen: it can be painted then. Never while a LOD is:
+  // a stroke is saved into the bake, and a LOD has other UVs.
+  let shownBake = null;
   // After the first model, High / Low (and a new bake) keep the camera: the artist compares up close.
   let framed = false;
   async function renderMedia(p) {
     const t = target(p);
-    const stale = side === 'low' && !!t.baked && !bakeFresh(p) && !retopoSkipped(p);
+    const stale = !!t.glb && !bakeFresh(p) && !retopoSkipped(p);
     pane.badges(
       t.note ? h('span', { class: 'chip' }, icon('info'), t.note) : null,
       stale ? h('span', { class: 'chip warn', title: 'The 3D model, its Omni-Texture or the clean mesh changed after this bake. Bake again to update the textures.' },
@@ -179,9 +191,15 @@ function buildProp(prop) {
     }
     pane.maps.offerWireframe(wireframeOn('projection', false), (on) => rememberWireframe('projection', on));   // off until asked
     const opts = { extraMaps: t.extraMaps, keepView: framed, view: lastView, ...afterMove(ctx, t.snapshot) };
+    // Back on the bake while a painting is still on its way into its files, and the viewer has let go of the model
+    // (it keeps two): read before that, it would come without those strokes, and the next one would save it so.
+    if (t.glb && t.glb === p.projection.glb && paintingNow() && !pane.viewer?.cache?.has(t.url)) {
+      opts.after = Promise.all([opts.after, savePaintings()]);
+      opts.snapshot = t.snapshot;
+    }
     if (await pane.show(t.url, t.kind, opts)) {
       framed = true;
-      if (shown === key && t.baked) shownBake = p.projection.glb;
+      if (shown === key && t.glb && t.glb === p.projection.glb) shownBake = t.glb;
       syncPaint(cur());
     }
   }
@@ -259,6 +277,11 @@ function buildProp(prop) {
     'Also bakes how far the detailed surface stands out from the clean mesh (16-bit PNG).');
   const writeFbx = toggle(s.export_fbx ?? true, (v) => set({ export_fbx: v }), 'Also write FBX',
     'For Unity, Unreal, 3ds Max and Maya.');
+  const lods = lodsToggle(s.lods === true, (v) => {
+    set({ lods: v });
+    update(cur());        // the button, the switch ...
+    emit('prop', cur());  // ... and what the stage's own button and the tiles say
+  });
   const writeObj = toggle(s.export_obj ?? true, (v) => set({ export_obj: v }), 'Also write OBJ',
     'An OBJ with its MTL and the maps, for programs that read neither GLB nor FBX.');
 
@@ -267,27 +290,45 @@ function buildProp(prop) {
   const exports = exportButtons(() => savedStage(side), { before: () => paint.flush() });
 
   let starting = false;   // until the job is queued: a double click must not queue it twice
+  async function start(params) {
+    if (starting) return;
+    starting = bakeBtn.disabled = againBtn.disabled = true;
+    await attempt(() => startJob('projection', [id], { params }));
+    starting = false;
+    sync(cur());
+  }
+  /** Bakes the prop itself (with its LODs, if it is to have some): its painting goes, so it asks first. */
+  async function bake() {
+    if (starting) return;
+    const has = !!cur().projection?.glb;
+    const painted = cur().projection?.painted || paint.painted() || paint.pending();
+    if (painted && has && !(await confirmDialog({
+      title: 'Bake again?', ok: 'Bake again', danger: true,
+      message: 'Baking again makes new textures from the 3D model, so the painting on this prop is replaced.',
+    }))) return;
+    await start(has ? { again: true } : null);
+  }
+  /** Bakes the LODs the prop lacks and nothing else: strokes made a moment ago reach the bake's files first. */
+  async function bakeLods() {
+    if (starting) return;
+    starting = bakeBtn.disabled = againBtn.disabled = true;
+    await paint.flush();
+    starting = false;
+    await start({ only_lods: [id] });
+  }
+  let toDo = false;       // the button says "Bake the LODs", and does that alone
   const bakeLabel = h('span');
-  const bakeBtn = h('button', {
-    class: 'btn primary big sv-wide',
-    onclick: async () => {
-      if (starting) return;
-      const painted = cur().projection?.painted || paint.painted() || paint.pending();
-      if (painted && cur().projection?.glb && !(await confirmDialog({
-        title: 'Bake again?', ok: 'Bake again', danger: true,
-        message: 'Baking again makes new textures from the 3D model, so the painting on this prop is replaced.',
-      }))) return;
-      if (starting) return;
-      starting = bakeBtn.disabled = true;
-      await attempt(() => startJob('projection', [id]));
-      starting = false;
-      sync(cur());
-    },
-  }, icon('sun'), bakeLabel);
+  const bakeBtn = h('button', { class: 'btn primary big sv-wide', onclick: () => (toDo ? bakeLods() : bake()) },
+    icon('sun'), bakeLabel);
+  // Beside "Bake the LODs" alone: else the button itself bakes again.
+  const againBtn = h('button', {
+    class: 'btn ghost big', title: 'Bakes this prop itself again with the settings above, then all its LODs', onclick: bake,
+  }, 'Bake again');
+  const bakeRow = h('div', { class: 'sv-row-btns' }, bakeBtn, againBtn);
   const why = h('div', { class: 'sv-why', hidden: true });
   const gate = gateLine('projection');
   const error = errorLine('projection');
-  const foot = h('div', { class: 'sv-foot' }, error, gate, why, exports, bakeBtn);
+  const foot = h('div', { class: 'sv-foot' }, error, gate, why, exports, bakeRow);
   // While the prop has a fresh bake, its settings fold away (open them to bake again differently).
   const settingsTitle = h('summary', null, 'Bake settings');
   const bakeSettings = h('details', { class: 'fold sv-settings', open: true },
@@ -300,6 +341,7 @@ function buildProp(prop) {
         + 'empty or smeared; lower it when a neighbouring part shows through.'),
       ao,
       field('Normal map for', normalY, 'OpenGL: Blender, Unity, Godot, glTF. DirectX: Unreal, 3ds Max.'),
+      lods,
       h('details', { class: 'fold' },
         h('summary', null, 'Advanced'),
         h('div', { class: 'sv-group' },
@@ -311,9 +353,9 @@ function buildProp(prop) {
     foot);
   const el = h('div', { class: 'sv sv-projection' }, media, sidePanel);
 
-  /** The bake's numbers under their headings: the model it made, then how the projection went. */
+  /** The numbers of the bake (the LOD on screen's own) under their headings: the model it made, then how the projection went. */
   function renderStats(p) {
-    const facts = bakeFacts(p);
+    const facts = bakeFacts(p, lodAt(p, side)?.entry);
     const group = (title, rows, warnings = []) => {
       const block = statsBlock(rows, warnings);
       return block ? [h('div', { class: 'field-label' }, h('span', null, title)), block] : [];
@@ -325,17 +367,23 @@ function buildProp(prop) {
   function sync(p, auto = false) {
     const j = jobFor('projection', id);
     const reason = notReady(p);
-    bakeBtn.hidden = !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'));
-    bakeBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
+    sides.sync(p, side);
+    lods.sync(p);
+    toDo = lodsToDo(p);      // (its LODs do not wait for the others' bakes: "Bake again" stays in reach meanwhile)
+    bakeRow.hidden = bakeBtn.hidden = !toDo && !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'));
+    bakeBtn.disabled = againBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
     bakeBtn.classList.toggle('working', !!j);
     bakeLabel.textContent = j ? (j.phase === 'running' ? 'Baking…' : 'Waiting…')
-      : p.projection?.glb ? 'Bake again' : 'Bake textures';
+      : toDo ? 'Bake the LODs' : p.projection?.glb ? 'Bake again' : 'Bake textures';
+    bakeBtn.title = toDo && !j ? 'Bakes only the LODs that are missing. The bake itself and what you painted on it stay as they are.' : '';
+    againBtn.hidden = !toDo || !!j;
     // A fresh bake: its export buttons lead, baking again is there quietly, the settings fold away.
     const fresh = !j && bakeFresh(p);
     exports.sync(savable(p, side) ? p : null, !j);
-    bakeBtn.classList.toggle('primary', !fresh);
-    bakeBtn.classList.toggle('big', !fresh);
-    bakeBtn.classList.toggle('ghost', fresh);
+    const quiet = fresh && !toDo;
+    bakeBtn.classList.toggle('primary', !quiet);
+    bakeBtn.classList.toggle('big', !quiet);
+    bakeBtn.classList.toggle('ghost', quiet);
     settingsTitle.hidden = !fresh;
     if (fresh !== wasFresh) bakeSettings.open = !fresh;
     wasFresh = fresh;
@@ -382,7 +430,8 @@ function status(prop) {
   if (job) return job;
   if (retopoSkipped(prop)) return { state: 'skipped', message: SKIPPED };
   if (prop.projection?.glb) {
-    return bakeFresh(prop) ? { state: 'done', message: 'Has its baked textures' } : { state: 'stale', message: STALE };
+    if (!bakeFresh(prop)) return { state: 'stale', message: STALE };
+    return lodsToDo(prop) ? { state: 'idle', message: 'Its LODs are not baked yet' } : { state: 'done', message: 'Has its baked textures' };
   }
   if (!prop.retopo?.obj || !prop.mesh?.glb) {
     return ['images', 'mesh', 'retopo'].some((s) => jobFor(s, prop.id)) ? { state: 'waiting', message: 'Waiting for its clean mesh' }
@@ -400,7 +449,7 @@ function status(prop) {
 
 function render() {
   if (!host) return;
-  const { box: prop, auto } = focusBox(ctx, 'projection', { needsWork: (b) => !notReady(b) && !bakeFresh(b), previousId: shownId });
+  const { box: prop, auto } = focusBox(ctx, 'projection', { needsWork: (b) => !notReady(b) && (!bakeFresh(b) || lodsToDo(b)), previousId: shownId });
   shownId = prop?.id ?? null;
   if (view?.key !== (prop ? prop.id : 'empty')) {
     view?.destroy();
@@ -451,6 +500,6 @@ export default {
   /** Before the call to action's work: the painting still on its way into the bake's files gets there first. */
   leave: () => view?.flush?.(),
 
-  /** "Bake 4 props": every clean mesh without a fresh bake, baked right here. */
-  rowAction: () => rowAction('projection', shownId, 'Bake', 'sun'),
+  /** "Bake 4 props": every clean mesh without a fresh bake, or whose LODs are not baked yet, baked right here. */
+  rowAction: () => rowAction('projection', shownId, 'Bake', 'sun', forOneShows('projection') || lodsToDo(getProp(shownId) || {})),
 };

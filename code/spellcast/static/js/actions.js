@@ -604,6 +604,12 @@ function handleJobs(project, jobs) {
         } else if (state === 'failed' && job.errors?.[id] && !taken.has(key)) {
           store.jobErrors[key] = job.errors[id];
         }
+        if (state === 'failed' && !first && job.stage === 'projection') {
+          // Its own bake may be a new one all the same (only a LOD failed): the brushes must not get the old one back.
+          bump(job.stage, id);
+          shown.add(id);
+          reload = true;
+        }
       }
     }
     if (!finished) for (const id of Object.keys(states)) taken.add(`${job.stage}:${id}`);
@@ -721,12 +727,15 @@ export async function startJob(stage, propIds, { tool = null, params = null } = 
 let runsForAll = [];   // [{stage, ids}]: the jobs of each press of a stage's own button, until they have ended
 
 /**
- * The work of `stage`'s own button, the one for every prop: queues `plan` ([[the hub's stage, prop ids, tool], ...])
- * and remembers its jobs, which complete the stage once they have run to their end (completeStages).
+ * The work of `stage`'s own button, the one for every prop: queues `plan` ([[the hub's stage, prop ids, tool, the job's
+ * own params if it has any], ...]) and remembers its jobs, which complete the stage once they have run to their end
+ * (completeStages).
  */
 export async function startForAll(stage, plan, params = null) {
   const ids = [];
-  for (const [work, propIds, tool] of plan) ids.push((await startJob(work, propIds, { tool, params })).id);
+  for (const [work, propIds, tool, own] of plan) {
+    ids.push((await startJob(work, propIds, { tool, params: own ? { ...params, ...own } : params })).id);
+  }
   if (ids.length) runsForAll.push({ stage, ids });
 }
 

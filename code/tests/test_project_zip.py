@@ -50,6 +50,9 @@ FILES = {
     "retopo/2k/retopo.obj": b"v 0 0 0\n" * 50, "retopo/lato2/retopo.obj": b"v 1 0 0\n",
     "projection/bake_001/projection.glb": b"bake", "projection/bake_001/projection.fbx": b"bake",
     "projection/bake_001/projection.obj": b"bake", "projection/bake_001/maps/basecolor.png": PNG,
+    "retopo/1k/retopo.obj": b"v 2 0 0\n", "projection/lods/1k/bake_002/projection.glb": b"LOD",
+    "projection/lods/1k/bake_002/projection.fbx": b"LOD", "projection/lods/1k/bake_002/export/projection.obj": b"LOD",
+    "projection/lods/1k/bake_002/maps/basecolor.png": PNG,
     "thumbs/images.webp": WEBP, "thumbs/mesh.webp": WEBP,
 }
 # In the project's folder and never in a backup.
@@ -127,14 +130,22 @@ def _entry() -> dict[str, dict[str, Any]]:
                                    "hidden": True, "shown": second}]},
         "retopo": {"obj": "retopo/2k/retopo.obj", "source": "mesh/mesh.glb", "method": "triflow",
                    "session_id": "viewer1", "session_source": "mesh/mesh.glb",
-                   "variants": [{"size": 2, "obj": "retopo/2k/retopo.obj", "stats": {"vertices": 2000}}],
+                   "variants": [{"size": 1, "obj": "retopo/1k/retopo.obj", "stats": {"vertices": 1000}},
+                                {"size": 2, "obj": "retopo/2k/retopo.obj", "stats": {"vertices": 2000}}],
                    "kept": {"lato2": {"obj": "retopo/lato2/retopo.obj", "source": "mesh/mesh.glb", "method": "lato2",
                                       "variants": [kept]}}},
         "projection": {"glb": "projection/bake_001/projection.glb", "fbx": "projection/bake_001/projection.fbx",
                        "obj": "projection/bake_001/projection.obj", "source_mesh": "mesh/mesh.glb",
                        "source_detail": "mesh/mesh.detail.npz", "source_retopo": "retopo/2k/retopo.obj",
                        "maps": [{"id": "basecolor", "label": "Base color",
-                                 "path": "projection/bake_001/maps/basecolor.png"}]},
+                                 "path": "projection/bake_001/maps/basecolor.png"}],
+                       "lods": [{"size": 1, "of": "projection/bake_001/projection.glb",
+                                 "source_retopo": "retopo/1k/retopo.obj", "stats": {},
+                                 "glb": "projection/lods/1k/bake_002/projection.glb",
+                                 "fbx": "projection/lods/1k/bake_002/projection.fbx",
+                                 "obj": "projection/lods/1k/bake_002/export/projection.obj",
+                                 "maps": [{"id": "basecolor", "label": "Base color",
+                                           "path": "projection/lods/1k/bake_002/maps/basecolor.png"}]}]},
     }
 
 
@@ -1208,7 +1219,7 @@ def _strings(value: Any) -> Iterator[str]:
 def test_every_key_of_a_result_is_known_to_be_a_path_or_not() -> None:
     """A stage's result key that is new belongs into projectpaths.PATH_KEYS when it holds a file's path, else here."""
     no_path = {"imported", "geometry", "textured", "sheets", "repaints", "bases", "stale", "stats", "painted", "method",
-               "session_id", "accepted", "variants", "maps"}
+               "session_id", "accepted", "variants", "maps", "lods", "source_size"}
     for stage, outputs in projects._STAGE_OUTPUTS.items():
         assert not set(outputs) - no_path - projectpaths.PATH_KEYS, stage
 

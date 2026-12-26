@@ -28,6 +28,8 @@ The small boxes along the bottom of each prop's tile set its **sizes**, in thous
 vertices and `0.25` is 250. A prop can ask for up to **three** sizes (0.1 to 99), and gets one clean mesh per size.
 The default is a single 2k mesh.
 
+The sizes smaller than the picked one can become the prop's [LODs](Stage-5-Projection-and-Export#lods).
+
 If a size is outside what a method can make, the nearest count it can make is used, and the page says so:
 
 | Method | Vertices |

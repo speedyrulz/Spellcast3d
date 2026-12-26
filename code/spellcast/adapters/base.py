@@ -86,6 +86,15 @@ class StageContext:
     # upcoming(): the job's next prop as its run_stage will get it, (prop, prop_dir), or None after the last one; for
     # work a prop can start for the next one while its tool is busy. None: nobody tells.
     upcoming: Callable[[], Awaitable[tuple[dict[str, Any], Path] | None]] | None = None
+    # save(patch): merges a part of the prop's result into prop[stage] NOW, as run_stage's own patch is at its end ->
+    # the prop as it is then. For a prop whose result comes in parts that must not be lost with the later ones (a bake,
+    # then its LODs): whatever becomes of the rest, what is saved stays. None: nobody can (tests).
+    save: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]] | None = None
+    # An earlier try of this job, cut short by a fault of the tool, saved a part already (save): it is not made again.
+    saved: bool = False
+    # Set by run_stage as it goes: what the prop still lacks, in the artist's words. The job says it with the reason
+    # when the prop fails or is cancelled before run_stage is through.
+    lacks: str = ""
 
     def rel(self, p: Path) -> str:
         """Path relative to the prop dir, forward slashes - the form stored in project.json."""
