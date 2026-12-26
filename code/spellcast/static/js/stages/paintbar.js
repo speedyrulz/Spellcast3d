@@ -116,11 +116,13 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
   let saves = Promise.resolve();   // the saves asked for, one after another ...
   let due = 0;                     // ... and how many of them are not done
   let gaveUp = false;
+  let changes = 0;
   let release = null;
   const dirty = () => !gaveUp && session.unsaved().length > 0;
 
   async function saveNow() {
     if (dirty()) {
+      const before = changes;
       const running = (async () => {
         try {
           for (const layer of session.unsaved()) {
@@ -134,7 +136,7 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
           // The texture went with the graphics card (paint3d.js): nothing of it is sent or tried again - the model
           // shows the painting saved last once the card is back, and the painter told the artist.
           if (e?.lost) return;
-          if (e instanceof ApiError && (e.status === 404 || e.status === 409 || e.status === 422)) gaveUp = true;
+          if (e instanceof ApiError && (e.status === 404 || e.status === 409 || e.status === 422)) gaveUp = changes === before;
           else waiting.add(flush);   // tried again with the next change, or when the page closes
           toast(e?.message || String(e), 'error');
         }
@@ -165,6 +167,7 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
 
   return {
     schedule() {
+      changes++;
       gaveUp = false;   // a new change is worth a try: what refused the last one may be over
       clearTimeout(timer);
       waiting.add(flush);

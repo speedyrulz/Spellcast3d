@@ -21,7 +21,7 @@ from spellbake.raster import sample_bands
 SMOOTHING = 8                # rounds of neighbour averaging of the normals the FACING rule reads: a generated
                              # model's surface is bumpy, and by its own normals the masks come out speckled
 RASTER_PARTS = 8             # the UV raster runs on this many parts of the triangle list at once (threads)
-MOST_REPEATS = 16            # UVs outside the texture (an imported model's) may cover it this many times over at most
+MOST_REPEATS = 8             # UVs outside the texture (an imported model's) may cover it this many times over at most
 
 
 @dataclass
@@ -125,18 +125,20 @@ def _samples(uv: np.ndarray, faces: np.ndarray, res: int, lo: int, hi: int,
     return texel, tri.astype(np.int64) + lo, bary
 
 
-def _repeats(uv: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+def _repeats(uv: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The UV triangles of a tiled model moved into the texture as its REPEAT wrap reads them: one copy per tile a
     triangle's UV box touches (what lies outside the texture is not rastered) -> (the copies' corners, (3 x n, 2),
-    and the triangle each is of, in triangle order); None when that is too much to raster (MOST_REPEATS): only what
-    lies inside the texture is painted then."""
+    and the triangle each is of, in triangle order). A triangle over very many tiles gets the copy of its first
+    tile alone, and so do all when their copies would cover the texture more than MOST_REPEATS times."""
     corners = uv[faces]
     low = np.floor(corners.min(axis=1))
     across, up = np.maximum(np.ceil(corners.max(axis=1)) - low, 1).astype(np.int64).T
     (ax, ay), (bx, by) = (corners[:, 1] - corners[:, 0]).T, (corners[:, 2] - corners[:, 0]).T
     each = across * up
-    if np.abs(ax * by - ay * bx).sum() / 2.0 > MOST_REPEATS or each.max() > 2 * MOST_REPEATS:
-        return None
+    alone = each > 2 * MOST_REPEATS
+    if (np.abs(ax * by - ay * bx) / 2.0)[(each > 1) & ~alone].sum() > MOST_REPEATS:
+        alone = each > 1
+    across, up, each = (np.where(alone, 1, n) for n in (across, up, each))
     tri = np.repeat(np.arange(len(faces)), each)
     nth = np.arange(len(tri)) - np.repeat(np.cumsum(each) - each, each)
     tile = low[tri] + np.stack([nth % across[tri], nth // across[tri]], axis=1)
@@ -176,10 +178,8 @@ def texels(mesh: Model, res: int,
     faces = mesh.faces
     uv, rastered, source = mesh.uv, faces, None
     if mesh.tiled:
-        copies = _repeats(mesh.uv, faces)
-        if copies:
-            uv, source = copies
-            rastered = np.arange(len(uv)).reshape(-1, 3)
+        uv, source = _repeats(mesh.uv, faces)
+        rastered = np.arange(len(uv)).reshape(-1, 3)
     split = 2 if mesh.tiled else RASTER_PARTS           # repeats: each part may hold the whole texture's samples
     cuts = np.unique(np.linspace(0, len(rastered), split + 1).astype(np.int64))
     parts = [pool.submit(_samples, uv, rastered, res, int(lo), int(hi), mesh.tiled)

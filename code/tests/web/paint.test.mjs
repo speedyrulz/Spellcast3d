@@ -524,6 +524,11 @@ test('a save the hub refused is tried again with the next change, with what it h
   const saver = createSaver({ project: 'Demo', propId: 'p_1', glb: 'g', session, save: async (b, image) => {
     sent.push(image.version);
     if (sent.length === 1) throw new ApiError(422, 'Close other programs and try again.');
+    if (sent.length === 3) {              // refused, but another stroke ended meanwhile
+      session.version = 4;
+      saver.schedule();
+      throw new ApiError(409, 'Busy.');
+    }
     return null;
   } });
   const warn = console.warn;
@@ -536,17 +541,23 @@ test('a save the hub refused is tried again with the next change, with what it h
     saver.schedule();
     await saver.flush();
     await saver.flush();
+    assert.deepEqual(sent, [1], 'not sent over and over');
+    session.version = 2;
+    saver.schedule();
+    await saver.flush();
+    assert.deepEqual(sent, [1, 2]);
+    assert.equal(session.saved, 2);
+    session.version = 3;
+    saver.schedule();
+    await saver.flush();
+    await saver.flush();
   } finally {
     console.warn = warn;
     globalThis.setTimeout = realTimeout;
     delete document.getElementById;
   }
-  assert.deepEqual(sent, [1], 'not sent over and over');
-  session.version = 2;
-  saver.schedule();
-  await saver.flush();
-  assert.deepEqual(sent, [1, 2]);
-  assert.equal(session.saved, 2);
+  assert.deepEqual(sent, [1, 2, 3, 4], 'the stroke made while a save was refused goes too');
+  assert.equal(session.saved, 4);
   assert.equal(session.holds, 0);
 });
 

@@ -328,7 +328,7 @@ def test_opening_the_last_project_reads_each_project_once(store: ProjectStore,
     monkeypatch.setattr(projects, "_normalize", lambda data, name: (read.append(name), real(data, name))[1])
     assert ProjectStore(store.root).open_last()["id"] == "P0"
     assert not (store.root / empty).exists()                # tidied away all the same
-    assert len(read) <= projects.READ_CACHE_PROJECTS + 6    # each once, and the one that opens once more
+    assert len(read) <= projects.READ_CACHE_PROJECTS + 7    # each once, and the two it uses once more
 
 
 def test_a_bake_of_a_clean_mesh_that_is_no_longer_picked_is_out_of_date(store: ProjectStore) -> None:

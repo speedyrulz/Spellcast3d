@@ -87,16 +87,27 @@ def test_a_face_that_crosses_tiles_covers_all_of_the_texture(tmp_path: Path, mon
         tiled.close()
 
 
+@pytest.mark.parametrize("away", [0.0, 2.0], ids=["the rest in the texture", "the rest two tiles away"])
 def test_a_part_that_repeats_the_texture_very_often_leaves_the_rest_paintable(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A trim or a floor tiled 100 times: too much to raster tile by tile, so what lies in the texture is painted."""
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, away: float) -> None:
+    """A trim or a floor tiled 100 times: too much to raster tile by tile, so its first tile alone is."""
     plain = moved_box(tmp_path, monkeypatch, "plain", {})
-    tiled = moved_box(tmp_path, monkeypatch, "tiled", {"-Z": (0.0, 0.0, 100.0, 1.0)})
+    tiled = moved_box(tmp_path, monkeypatch, "tiled", {
+        **{face: offset(face, away, 0.0) for face in FACES}, "-Z": (away, 0.0, away + 100.0, 0.02)})
     try:
-        assert np.isin(plain.texel, tiled.texel).all()
+        assert np.isin(centre_texels(plain, "+Z"), tiled.texel).all()
         assert tiled.project(0, solid(tmp_path / "red.png", RED), agree=False)["painted"] > 0
     finally:
         plain.close()
+        tiled.close()
+
+
+def test_a_model_that_repeats_too_often_as_a_whole_is_still_painted(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    tiled = moved_box(tmp_path, monkeypatch, "tiled", {face: (1.0, 1.0, 6.0, 6.0) for face in FACES})
+    try:
+        assert tiled.project(0, solid(tmp_path / "red.png", RED), agree=False)["painted"] > 0
+    finally:
         tiled.close()
 
 
