@@ -3,8 +3,9 @@
 // screen as a small, quiet overlay: a check (done here; never in Images, where every prop has its
 // picture), a clock (queued), an orange progress bar and a pulse (being made), the same bar standing still
 // (begun, waiting for its next step), a red "!" (failed), an amber dot (made from older input), a hollow
-// dot (ready to review), dimmed (not reachable yet). A stage view may put a row of small number boxes on each tile's
-// picture, along its bottom edge (view.tileSizes: Retopo's sizes): what is typed there goes to the view alone
+// dot (ready to review), dimmed (not reachable yet); in the check's place a yellow warning triangle: done, but worth
+// a look (the view's status says `warning`, its message why). A stage view may put a row of small number boxes on each
+// tile's picture, along its bottom edge (view.tileSizes: Retopo's sizes): what is typed there goes to the view alone
 // (handlers.sizes), and neither selects the prop nor reaches the page's keys - or, in the same place, a row of buttons to
 // pick one of (view.tileChoice: 3D-Refine's passes, Omni-Texture's Skip | Include; a click goes to handlers.choose,
 // and the prop is not selected). A prop with
@@ -207,10 +208,10 @@ export function createPropList(handlers) {
       onclick: (e) => e.stopPropagation(), ondblclick: (e) => e.stopPropagation(),
       onmouseenter: offTile, onmouseleave: (e) => backOnTile(e),
     });
-    // The pointer on the tile: its tooltip and a deck's views. (A failed prop's words are no tooltip: they show also
-    // for a viewer who turned tooltips off.) On the view's controls over its picture neither shows, and they come
-    // back as the pointer goes from those onto the picture - the way into a tile from below.
-    const onTile = () => { showTip(pic, t.tip, 'right', t.badgeKind === 'error' ? 'problem' : ''); peekNow(t); };
+    // The pointer on the tile: its tooltip and a deck's views. (The words of a failed prop, or of a warning, are no
+    // tooltip: they show also for a viewer who turned tooltips off.) On the view's controls over its picture neither
+    // shows, and they come back as the pointer goes from those onto the picture - the way into a tile from below.
+    const onTile = () => { showTip(pic, t.tip, 'right', ['error', 'doubt'].includes(t.badgeKind) ? 'problem' : ''); peekNow(t); };
     function offTile() {
       hideTip(pic);
       hidePeek();
@@ -376,13 +377,13 @@ export function createPropList(handlers) {
       for (const s of STATES) t.el.classList.toggle(`st-${s}`, s === state);
       t.state = state;
     }
-    const kind = badgeOf(stage, state);
+    const kind = state === 'done' && st.warning ? 'doubt' : badgeOf(stage, state);
     if (kind !== t.badgeKind) {
       t.badgeKind = kind;
       if (kind) t.el.dataset.badge = kind;
       else delete t.el.dataset.badge;
       t.badge.replaceChildren(kind === 'done' || kind === 'skipped' ? icon('check') : kind === 'waiting' ? icon('clock')
-        : kind === 'error' ? '!' : '');
+        : kind === 'doubt' ? icon('alert') : kind === 'error' ? '!' : '');
       if (kind !== 'done') hideTip(t.badge);
     }
     const f = barOf(st);
@@ -399,7 +400,7 @@ export function createPropList(handlers) {
       t.el.setAttribute('aria-label', label);
     }
     // The tooltip only adds what the tile does not say: what is wrong or still to come, and a deck's views.
-    const tip = state && state !== 'done' && !(stage === 'images' && state === 'idle') ? label : deck;
+    const tip = state && (state !== 'done' || st.warning) && !(stage === 'images' && state === 'idle') ? label : deck;
     if (tip !== t.tip) {
       t.tip = tip;
       retip(t.pic, tip);
@@ -626,7 +627,7 @@ export function createPropList(handlers) {
       paintStatus(t, st, stage);
       // A check earned while the artist looks (a job finished, a result accepted) pops in; after a
       // stage change, the checks of that stage pop in one after another.
-      if (known && t.badgeKind === 'done' && had !== 'done') {
+      if (known && (t.badgeKind === 'done' || t.badgeKind === 'doubt') && had !== t.badgeKind) {
         if (restage) earned.push(t);
         else pop(t.badge);
       }

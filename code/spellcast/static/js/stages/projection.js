@@ -27,6 +27,7 @@ import {
   bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
+import { bakeDoubt } from './bakedoubt.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
@@ -439,7 +440,9 @@ function status(prop) {
   if (retopoSkipped(prop)) return { state: 'skipped', message: SKIPPED };
   if (prop.projection?.glb) {
     if (!bakeFresh(prop)) return { state: 'stale', message: STALE };
-    return lodsToDo(prop) ? { state: 'idle', message: 'Its LODs are not baked yet' } : { state: 'done', message: 'Has its baked textures' };
+    if (lodsToDo(prop)) return { state: 'idle', message: 'Its LODs are not baked yet' };
+    const doubt = bakeDoubt(prop);     // (done all the same: its tile alone says so)
+    return doubt ? { state: 'done', message: doubt, warning: true } : { state: 'done', message: 'Has its baked textures' };
   }
   if (!prop.retopo?.obj || !prop.mesh?.glb) {
     return ['images', 'mesh', 'retopo'].some((s) => jobFor(s, prop.id)) ? { state: 'waiting', message: 'Waiting for its clean mesh' }
