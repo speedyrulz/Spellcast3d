@@ -504,3 +504,23 @@ def test_a_pixal3d_model_is_saved_in_seconds(tmp_path: Path) -> None:
     assert result["stats"]["triangles"] > 200_000 and result["warnings"] == []
     assert seconds < 60, seconds            # about 3 s on the development PC
     assert "map_Kd H_Wooden_barrel_basecolor.png" in (tmp_path / "obj" / "H_Wooden_barrel.mtl").read_text()
+
+
+def test_the_worker_converts_a_directx_bake_with_its_own_normal_map(tmp_path: Path) -> None:
+    """A bake's GLB always holds the OpenGL normal map: converted (a prop that was moved, a format the bake did not
+    write) for a DirectX engine, the FBX and the OBJ take the bake's maps/normal_directx.png."""
+    bake_dir = _bake_box(tmp_path, alpha=False, normal_y="directx")
+    directx = (bake_dir / "maps" / "normal_directx.png").read_bytes()
+    request = {"cmd": "convert", "src": str(bake_dir / "projection.glb"), "name": "L_Box",
+               "outputs": {fmt: str(tmp_path / fmt) for fmt in ("glb", "fbx", "obj")},
+               "placement": {"move": [0, 1, 0], "turn": [0, 0, 0, 1]},
+               "normal_directx": str(bake_dir / "maps" / "normal_directx.png")}
+    result = export_worker.run_convert(request, export_worker.Output(io.StringIO()))
+    assert _contents(tmp_path / "fbx" / "L_Box.fbx")["normal"] == directx
+    assert b"L_Box_normal_directx.png" in (tmp_path / "fbx" / "L_Box.fbx").read_bytes()
+    assert (tmp_path / "obj" / "L_Box_normal_directx.png").read_bytes() == directx
+    assert "L_Box_normal_directx.png" in result["obj"]["files"] and "L_Box_normal.png" not in result["obj"]["files"]
+    assert "L_Box_normal_directx.png" in (tmp_path / "obj" / "L_Box.mtl").read_text(encoding="utf-8")
+    document, binary = parse(tmp_path / "glb" / "L_Box.glb")      # glTF's normal maps are OpenGL's
+    assert image_bytes(document, binary, document["materials"][0]["normalTexture"]["index"]) \
+        == (bake_dir / "maps" / "normal.png").read_bytes()

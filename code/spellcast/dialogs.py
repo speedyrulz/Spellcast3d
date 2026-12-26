@@ -16,8 +16,10 @@ from . import exports
 
 # The modern file dialog used as a folder picker (Windows Forms' FolderBrowserDialog is the old tree on .NET
 # Framework): the artist steps into the folder and presses Open; the "file" named is never checked, its folder is
-# the answer. The owner form, topmost and invisible, brings the dialog in front of the browser.
+# the answer. The owner form, topmost and invisible, brings the dialog in front of the browser. The answer is written
+# as UTF-8, which pick_folder reads: the console's own code page lacks most letters.
 _SCRIPT = r"""
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $owner = New-Object System.Windows.Forms.Form

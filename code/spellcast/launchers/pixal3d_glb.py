@@ -1344,8 +1344,8 @@ class _Glb:
 
     def export(self, state: dict) -> None:
         """CPU: the material, the trimesh turned to face +Z, the streak check and the file at out_path. Reads
-        UNWRAPPED and BAKED (a model without its texture: flat maps in their place, plain_maps); writes "result",
-        what the hub keeps with the mesh."""
+        UNWRAPPED and BAKED, let go once the maps are made of them (a model without its texture: flat maps in their
+        place, plain_maps); writes "result", what the hub keeps with the mesh."""
         import numpy as np
         import trimesh
         import trimesh.visual
@@ -1356,6 +1356,7 @@ class _Glb:
         alpha_mode = 'OPAQUE'
         if self.textured:
             base_rgba, base_webp, metallic_roughness, metallic_roughness_webp = self._maps(state, pool)
+            _drop(state, BAKED)             # the maps are all the file needs: 384 MiB of floats at 4096
         else:
             base_rgba, metallic_roughness = plain_maps(self.texture_size)
             base_webp, metallic_roughness_webp = pool.submit(_webp, base_rgba), pool.submit(_webp, metallic_roughness)

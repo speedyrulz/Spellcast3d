@@ -17,7 +17,7 @@ export async function api(method, path, body) {
   } else if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
-    init.keepalive = init.body.length < 60000;   // lets the last autosave finish while the tab closes
+    init.keepalive = new Blob([init.body]).size < 60000;   // lets the last autosave finish while the tab closes (the limit is in bytes)
   }
   let res;
   try {

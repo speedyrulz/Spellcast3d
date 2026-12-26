@@ -272,6 +272,15 @@
 .sv-foot > .rf-sides .seg-btn { flex: 1 1 auto; height: 34px; }
 /* Its corner with "... again" is wider than the 3D stage's: the brushes' dock leaves it the room. */
 .sv-refine .sv-stagebox:has(> .ms-go-row:not([hidden])) > .pt-layer > .pt-dock { max-width: calc(100% - 450px); }
+/* In a narrower window the corner buttons would lie over the dock's sliders: it stands above them, as wide as the
+   viewport. */
+@media (max-width: 1359px) {
+  .sv-stagebox:has(> .ms-go-row:not([hidden])) > .pt-layer > .pt-dock,
+  .sv-refine .sv-stagebox:has(> .ms-go-row:not([hidden])) > .pt-layer > .pt-dock { bottom: 62px; max-width: calc(100% - 24px); }
+}
+@media (max-width: 1099px) {
+  .sv-stagebox:has(> .ot-go:not([hidden])) > .pt-layer > .pt-dock { bottom: 62px; max-width: calc(100% - 24px); }
+}
 
 /* ---- Omni-Texture (js/stages/omnitexture.js) ------------------------------------------------------------------- */
 

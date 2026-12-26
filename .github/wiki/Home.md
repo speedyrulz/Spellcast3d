@@ -43,7 +43,8 @@ the more time you save.
 - **16 GB** of RAM
 - About **103 GB** of free disk space
 
-Python, git and CUDA are bundled; on Linux you install git and a few system packages yourself (see
+You don't need to install Python or CUDA yourself: they come in the zip or are downloaded into the Spellcast3D
+folder. On Windows that includes git; on Linux you install git and a few system packages yourself (see
 [Installation](Installation#linux)).
 
 ## All pages

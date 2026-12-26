@@ -117,7 +117,8 @@ export function mountHeader(host) {
       value: untitled ? '' : store.project.name, placeholder: 'Name your project, e.g. Pirate tavern props',
     });
     let done = false;
-    const finish = async (save) => {
+    // Enter / Escape give the focus back to the project button; a click elsewhere keeps it where it went.
+    const finish = async (save, refocus = false) => {
       if (done) return;
       done = true;
       const value = input.value.trim();
@@ -127,11 +128,11 @@ export function mountHeader(host) {
         const ok = await attempt(async () => { await renameProject(value); return true; });
         if (!ok) render();
       }
-      trigger.focus();
+      if (refocus) trigger.focus();
     };
     input.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
-      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+      if (e.key === 'Enter') { e.preventDefault(); finish(true, true); }
+      if (e.key === 'Escape') { e.preventDefault(); finish(false, true); }
     });
     input.addEventListener('blur', () => finish(true));
     trigger.replaceWith(input);

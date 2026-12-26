@@ -221,7 +221,7 @@ class Hub:
         return tp
 
     def busy_projects(self) -> set[str]:
-        """Projects with a job waiting or running, or a model import or a save in progress: their files must
+        """Projects with a job waiting or running, or an import or a save in progress: their files must
         stay where they are (no rename, no tidying away)."""
         return self.jobs.active_projects() | {p for p, n in self.importing.items() if n}
 
@@ -1130,7 +1130,8 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         if not isinstance(folder, str) or not folder.strip():
             raise ProjectError("Choose a folder to import.")
         await asyncio.to_thread(hub.store.get_project, project)       # 404 first
-        return await asyncio.to_thread(propfiles.import_prop_folder, hub.store, project, Path(folder.strip()))
+        with hub.importing_into(project):
+            return await asyncio.to_thread(propfiles.import_prop_folder, hub.store, project, Path(folder.strip()))
 
     @app.post("/api/projects/{project}/draft")
     async def ensure_draft(project: str) -> dict[str, Any]:

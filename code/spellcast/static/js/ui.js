@@ -58,12 +58,15 @@ export async function attempt(fn) {
 
 export const dialogOpen = () => !!document.querySelector('dialog[open]');
 
+let modals = 0;   // for each one's heading id
+
 /**
  * Opens a modal. actions: [{label, kind: 'primary'|'danger'|'ghost', value, onclick?}] - an action
  * without onclick closes the dialog with its value. Resolves with the value (undefined on Esc / backdrop).
  */
 export function modal({ title, body, actions = [], wide = false, className = '' }) {
-  const dlg = h('dialog', { class: `modal ${wide ? 'wide' : ''} ${className}` });
+  const titleId = `modal-title-${++modals}`;
+  const dlg = h('dialog', { class: `modal ${wide ? 'wide' : ''} ${className}`, 'aria-labelledby': titleId });
   let result;
   const close = (value) => { result = value; dlg.close(); };
   const buttons = actions.map((a) => h('button', {
@@ -73,7 +76,7 @@ export function modal({ title, body, actions = [], wide = false, className = '' 
   }, a.label));
   dlg.append(h('div', { class: 'modal-inner' },
     h('div', { class: 'modal-head' },
-      h('h2', null, title),
+      h('h2', { id: titleId }, title),
       h('button', { type: 'button', class: 'icon-btn', title: 'Close', onclick: () => close(undefined) }, icon('x'))),
     h('div', { class: 'modal-body' }, body),
     buttons.length ? h('div', { class: 'modal-actions' }, buttons) : null));

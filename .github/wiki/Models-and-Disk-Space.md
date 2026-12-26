@@ -100,19 +100,35 @@ picture. Its weights are for non-commercial use only (see [Licences](Licences)).
 
 ### Hi3D (`models/hi3d`, optional)
 
-Used by 3D-Refine (when picked there) and by the 3D stage's Shape *Hi3D*. The download starts by itself once the
-installer is through, and Spellcast3D then measures Hi3D's convolutions on your graphics card (a few minutes). If
-the download stopped, the 3D and 3D-Refine stages offer to try again. It holds:
+Used by 3D-Refine (when picked there) and by the 3D stage's Shape *Hi3D*.
+
+- The download starts by itself once the installer is through, and Spellcast3D then measures Hi3D's convolutions on
+  your graphics card (a few minutes).
+- If the download stopped, the 3D and 3D-Refine stages offer to try again.
+
+<details><summary>What the folder holds</summary>
+
+It holds:
 `Hi3Dv1.0/` (`huggingface.co/hi3d-official/Hi3Dv1.0`), `dinov2-large/`, `clip-vit-large-patch14/` and
 `trellis2-shape-encoder/ckpts/` (the two `shape_enc_next_dc_f16c32_fp16` files of `huggingface.co/microsoft/TRELLIS.2-4B`).
+
+</details>
 
 ### Direct3D-V3 (`models/direct3d`, optional)
 
 3D-Refine's default refiner. Spellcast3D asks before downloading it, when you first pick it or refine with it, and
-asks again when you first pick its *Bold* way. It holds `stages-w8g32/` (its stages as int8 weights, packaged by
+asks again when you first pick its *Bold* way.
+
+<details><summary>What the folder holds</summary>
+
+It holds `stages-w8g32/` (its stages as int8 weights, packaged by
 @MostAadTech, from `huggingface.co/MostAadTech/Direct3D-V3-int8`) and `dinov3-vith16plus-fp16/` (the picture encoder
-DINOv3 ViT-H+/16, with its `LICENSE.md`). It also reads Hi3D's shape encoder in `models/hi3d`, which its download
+DINOv3 ViT-H+/16, with its `LICENSE.md`).
+
+It also reads Hi3D's shape encoder in `models/hi3d`, which its download
 brings if Hi3D's hasn't yet.
+
+</details>
 
 ### LATO.2 (`models/lato2`) and TriFlow (`models/triflow`)
 

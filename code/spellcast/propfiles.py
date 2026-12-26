@@ -15,6 +15,7 @@ files of the same name without a side word (in two subfolders): the second is "B
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -114,20 +115,21 @@ def import_prop_folder(store: ProjectStore, project: str, folder: Path,
     if not files:
         raise ProjectError(f"The folder {folder} has no pictures (PNG, JPG or WebP).", 400)
     skipped: list[str] = []
-    readable: dict[str, bytes] = {}
+    readable: dict[str, Path] = {}      # (each prop's pictures are read when it is made, not the whole folder's here)
     for path in files:
         rel = str(path.relative_to(folder)).replace("\\", "/")
         try:
-            data = path.read_bytes()
+            with path.open("rb") as file:
+                head, size = file.read(12), os.fstat(file.fileno()).st_size
         except OSError as e:
             skipped.append(f"{rel}: could not be read ({e.strerror or e})")
             continue
-        if not data or len(data) > MAX_UPLOAD_BYTES:
-            skipped.append(f"{rel}: {'empty' if not data else f'bigger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB'}")
-        elif sniff_image(data) is None:
+        if not size or size > MAX_UPLOAD_BYTES:
+            skipped.append(f"{rel}: {'empty' if not size else f'bigger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB'}")
+        elif sniff_image(head) is None:
             skipped.append(f"{rel}: not a PNG, JPG or WebP picture")
         else:
-            readable[rel] = data
+            readable[f"{folder.name}/{rel}"] = path     # "front.png" in the picked folder itself takes its name
     groups = group_prop_files(list(readable))
     made: list[dict[str, Any]] = []
     for name, own in groups:
@@ -137,16 +139,25 @@ def import_prop_folder(store: ProjectStore, project: str, folder: Path,
         if len(own) > MAX_IMAGE_UPLOADS:
             skipped.append(f"{name}: {len(own) - MAX_IMAGE_UPLOADS} pictures more than the {MAX_IMAGE_UPLOADS} a prop takes at once")
             own = own[:MAX_IMAGE_UPLOADS]
-        sides = [side for _, side in own] if any(side for _, side in own) else None
+        pictures: list[tuple[bytes, str | None]] = []
+        shown: list[str | None] = []
+        for key, side in own:
+            try:
+                pictures.append((readable[key].read_bytes(), readable[key].name))
+                shown.append(side)
+            except OSError as e:
+                skipped.append(f"{key.split('/', 1)[1]}: could not be read ({e.strerror or e})")
+        if not pictures:
+            continue
+        sides = shown if any(shown) else None
         prop = store.add_prop(project, name)
         try:
-            store.add_images(project, prop["id"], [(readable[rel], rel.rsplit("/", 1)[-1]) for rel, _ in own],
-                             sides if len(own) > 1 else None)
+            store.add_images(project, prop["id"], pictures, sides if len(pictures) > 1 else None)
         except ProjectError as e:
             skipped.append(f"{name}: {e}")
             store.delete_prop(project, prop["id"])
             continue
-        made.append({"id": prop["id"], "name": name, "sides": [side for _, side in own if side]})
+        made.append({"id": prop["id"], "name": name, "sides": [side for side in shown if side]})
         if say:
-            say(f"imported {name} ({len(own)} picture{'s' if len(own) != 1 else ''})")
+            say(f"imported {name} ({len(pictures)} picture{'s' if len(pictures) != 1 else ''})")
     return {"props": made, "skipped": skipped, "folder": str(folder)}

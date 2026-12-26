@@ -207,17 +207,19 @@ class SettingsStore:
     def _read_user(self) -> tuple[dict[str, Any], str | None]:
         """(overrides, warning). A broken file is backed up and ignored, never fatal."""
         try:
-            text = self.user_file.read_text(encoding="utf-8-sig")
+            text = config._decode(self.user_file.read_bytes())      # (saved by hand: ANSI and UTF-16 too)
         except FileNotFoundError:
             return {}, None
         except OSError as e:
             return {}, f"Could not read {self.user_file} ({e}); using the default settings."
         try:
-            data = json.loads(text) if text.strip() else {}
+            data = json.loads(text) if text and text.strip() else {}
         except json.JSONDecodeError as e:
             data, problem = None, f"error at line {e.lineno}"
         else:
             problem = None if isinstance(data, dict) else "it is not a JSON object"
+        if text is None:
+            problem = "its text cannot be read, save it as UTF-8"
         if problem is None:
             return data, None
         backup = self.user_file.with_name(self.user_file.name + ".broken")

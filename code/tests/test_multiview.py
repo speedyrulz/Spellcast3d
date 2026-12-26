@@ -319,9 +319,10 @@ def test_a_sliced_sheets_thumbnail_is_its_front_and_pictures_imported_meanwhile_
     started = store.get_prop("P", pid)["images"]
     store.add_images("P", pid, [(PNG, "front.png"), (PNG, "back.png")], ["front", "back"])
     imported = store.get_prop("P", pid)["images"]
-    patch = {"candidates": [*started["candidates"], "images/0001.png"], "last_seeds": [1]}
+    patch = results_patch(started, ["images/0001.png"], [1])
+    del patch["chosen"]
     after = store.apply_stage_patch("P", pid, "images", patch)["images"]
-    assert after["candidates"] == [*started["candidates"], "images/0001.png", *imported["candidates"][1:]]
+    assert after["candidates"] == [*imported["candidates"], "images/0001.png"]
     assert after["views"] == imported["views"] and after["chosen"] == imported["chosen"]
 
 

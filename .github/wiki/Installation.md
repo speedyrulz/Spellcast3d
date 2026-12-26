@@ -1,7 +1,8 @@
 # Installation
 
-Spellcast3D ships as a zip that holds everything it needs to start: a portable Python, a portable git (Windows) and
-the launcher scripts. The first start installs the rest, in the background, while the page is already open.
+Spellcast3D ships as a zip with the launcher scripts and, on Windows, a portable Python and git. On Linux the first
+start downloads its Python, and git is the system's. The first start installs the rest, in the background, while the
+page is already open.
 
 ## Requirements
 
@@ -59,10 +60,12 @@ then carries on as on Windows. On Linux, Spellcast3D uses the system's own `git`
    `code/venvs/hub`.
 2. **Your browser opens the page.** You can create a project and start working right away.
 3. **The AI tools install in the background.** This takes 30 to 90 minutes and is mostly downloads (about
-   55 GB). A pill in the page's header shows what is being installed and how far it has got. A job for a tool
-   that is still installing waits in the queue and starts by itself once the tool is ready. When the installer is
-   through, Hi3D's AI models (11.4 GB) download by themselves; only work that uses Hi3D waits for them.
-   Direct3D-V3's models are downloaded the first time you pick or use it, after asking you.
+   55 GB).
+   - A pill in the page's header shows what is being installed and how far it has got.
+   - A job for a tool that is still installing waits in the queue and starts by itself once the tool is ready.
+   - When the installer is through, Hi3D's AI models (11.4 GB) download by themselves; only work that uses Hi3D
+     waits for them.
+   - Direct3D-V3's models are downloaded the first time you pick or use it, after asking you.
 4. **Calibration.** At one point the installer measures your graphics card for Pixal3D. The page and the console
    show a **CALIBRATING** notice. Close heavy programs (games, Blender, videos), click in the console and press Enter.
    3D jobs wait until it's done.
@@ -91,7 +94,7 @@ Only the generator that file picks is downloaded. See [Configuration](Configurat
 | Folder / file | What it is |
 |---|---|
 | `run-browser/` | `run-spellcast3d.bat` (Linux: `.sh`), the script you start |
-| `tools/` | the portable Python and git, and the environment and update scripts |
+| `tools/` | the portable Python and git (Linux: Python alone), and the environment and update scripts |
 | `code/` | Spellcast3D itself, the AI tools, their environments (`code/venvs`) and logs (`code/logs`) |
 | `models/` | every AI model; updates and reinstalls never touch it |
 | `projects/` | your work, one folder per project (made on first use) |

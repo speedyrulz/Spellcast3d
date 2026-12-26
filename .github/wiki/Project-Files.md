@@ -57,7 +57,9 @@ Besides its props, a project keeps the settings that hold for all of it: `geomet
 `omnitexture` (the detail and its boldness) and `ui` (the stage you're on).
 
 Every change is a **read-modify-write under one lock**, written atomically: a temporary file is written and flushed
-to disk, then renamed over the old one. Before each save, the previous version is kept as `project.json.bak`. If
+to disk, then renamed over the old one.
+
+Before each save, the previous version is kept as `project.json.bak`. If
 `project.json` can't be read (a crash or power cut mid-save, a half-written edit), Spellcast3D loads the backup and keeps
 the unreadable file as `project.json.broken`.
 

@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import ctypes
 import datetime
+import errno
 import hashlib
 import http.client
 import json
@@ -1455,6 +1456,9 @@ def _fetch(url: str, part: Path, size: int, log: Log, name: str) -> tuple[bool, 
             if e.code in NOT_SERVED:
                 raise NotServed(f"{name}: the server answered HTTP {e.code} for {url}", e.code) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+            if getattr(e, "errno", None) == errno.ENOSPC:    # a full disk: no other try changes it
+                e.filename = e.filename or str(part)         # (which disk: components._download_error)
+                raise
             _raise_refused(e, url)
             problem, last = str(getattr(e, "reason", e)) or type(e).__name__, e
     got = part.stat().st_size if part.exists() else 0

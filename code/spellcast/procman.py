@@ -385,13 +385,12 @@ class _OutputPump(threading.Thread):
                             finished.append(self.tp.lines[-1])
                 if finished:
                     read_at = time.strftime("%H:%M:%S")
-                    self.log_file.write("".join(f"{read_at} {line}\n" for line in finished))
-                    self.log_file.flush()
+                    self._log("".join(f"{read_at} {line}\n" for line in finished))
                     for line in finished:
                         self.tp.fatal = toolwatch.FatalLines.seen(self.tp.fatal, line)
             if pending:
                 self.tp.add_line(pending)
-                self.log_file.write(f"{time.strftime('%H:%M:%S')} {pending}\n")
+                self._log(f"{time.strftime('%H:%M:%S')} {pending}\n")
         except (OSError, ValueError) as e:
             log.debug("output pump of %s ended: %s", self.tp.tool_id, e)
         finally:
@@ -399,6 +398,15 @@ class _OutputPump(threading.Thread):
                 self.log_file.close()
             except OSError:
                 pass
+
+    def _log(self, text: str) -> None:
+        """Lost when the log cannot be written (a full drive): the output is read on, or the tool would stand still
+        at its next line."""
+        try:
+            self.log_file.write(text)
+            self.log_file.flush()
+        except OSError:
+            pass
 
 
 # ---- one tool ----------------------------------------------------------------------------------

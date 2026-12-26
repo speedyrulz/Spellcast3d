@@ -13,15 +13,25 @@ settings.
 
 ## What the update does
 
+The update downloads the newest version and reinstalls only the components that changed. It **refuses to overwrite a
+file you edited** inside the Spellcast3D folder.
+
+<details><summary>Step by step</summary>
+
 1. Checks that neither Spellcast3D nor an installer is running. If one is, it stops and changes nothing.
-2. Downloads only the newest commit (`git fetch --depth 1`) and moves to it with `git reset --keep`. That works even
-   if the published history was rewritten, but it **refuses to overwrite a file you edited** inside the Spellcast3D
-   folder. Git names the file. Undo the edit or move the file away, and run the update again.
+2. Downloads only the newest commit (`git fetch --depth 1`) and moves to it with `git reset --keep`.
+   - That works even if the published history was rewritten, but it **refuses to overwrite a file you edited** inside
+     the Spellcast3D folder.
+   - Git names the file. Undo the edit or move the file away, and run the update again.
+   - Commits you made in this folder leave the branch. The version from before the update is kept in git as
+     `refs/spellcast/before-update/<commit>`; the update names it when it is done.
 3. Updates the tools (git submodules, shallow) to their pinned commits. A tool your copy doesn't have yet is
    cloned from its pinned line only, not from its repository's default branch. TriFlow is checked out
    byte-for-byte (see [Licences](Licences)). If only TriFlow fails, the other tools are still updated.
 4. Runs the installer, which reinstalls only the components whose fingerprint changed: requirements, wheels, the
    tool's commit, pins.
+
+</details>
 
 If the download fails, nothing is changed. Check your connection and try again.
 

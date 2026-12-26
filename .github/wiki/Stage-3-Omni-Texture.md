@@ -24,24 +24,34 @@ props has done its work).
 ### The pictures it goes by
 
 The top of the right panel has four slots: **Front**, **Back**, **Left** and **Right**. They show the pictures the
-next painting is shown: the prop's own. Click a slot, drop a picture on it or press **Paste** to give another one in
-its place; **x** takes yours out again. The prop's own pictures and 3D model stay as they are. A chosen prop needs at
-least a **Front** picture (an imported model has none until you give it one). [3D-Refine](3D-Refine) shares the Front
-and Back pictures.
+next painting is shown: the prop's own. A chosen prop needs at least a **Front** picture (an imported model has none
+until you give it one).
+
+- Click a slot, drop a picture on it or press **Paste** to give another one in its place; **x** takes yours out again.
+- The prop's own pictures and 3D model stay as they are.
+- [3D-Refine](3D-Refine) shares the Front and Back pictures.
 
 ## How it works
+
+Qwen-Image paints the model's eight views together, the albedo LoRA takes the lighting off, and an optional detail
+pass enlarges the paintings.
+
+<details><summary>The steps in detail</summary>
 
 - **Eight views:** front, back, the four diagonals between them, from above and from below.
 - **Painted together:** the views are laid out by their outlines on one square *sheet*, all at one scale, and
   Qwen-Image paints the sheet in one go, so the views agree with each other. A prop's eight views usually take two
   sheets.
 - **What Qwen-Image sees** for each sheet: the model's depth map from those cameras, and the prop's pictures
-  (front, then back / left / right as far as it has them) as examples. A prop with pictures is never shown the model's
-  existing texture as an example, because it would copy it instead of painting a better one.
+  (front, then back / left / right as far as it has them) as examples.
+  - A prop with pictures is never shown the model's existing texture as an example, because it would copy it instead of
+    painting a better one.
 - **Lighting removed:** each painting goes through Spellcast3D's **albedo LoRA** (trained following
   [Marigold V2](https://github.com/huawei-bayerlab/marigold-v2)'s recipe), which takes the lighting and shading off
   before it goes onto the model. The result is flat base colour that bakes and relights correctly.
 - **Detail pass:** after the last prop is painted, the paintings can be enlarged before they go onto the model.
+
+</details>
 
 ### Detail (Global Render Settings)
 
@@ -55,8 +65,10 @@ props are painted:
 | **Detailed** *(Best, default)* | [SeedVR2-3B](https://huggingface.co/ByteDance-Seed/SeedVR2-3B) | drawn again at twice the size; **Boldness** (0 to 50%, default 25%) sets how freely it redraws |
 
 The detail pass runs once per job: Qwen-Image leaves the graphics card, the network loads once, and every prop's
-paintings are enlarged. If a prop can't be improved, it keeps its result as painted and the job says why. A result
-made with detail has a switch on its **Detail** row that shows it with or without.
+paintings are enlarged.
+
+- If a prop can't be improved, it keeps its result as painted and the job says why.
+- A result made with detail has a switch on its **Detail** row that shows it with or without.
 
 For a chosen prop with an Omni-Texture, **Upscale its original** or **Detail its original** (next to *OmniTex it
 again*, by the Detail you picked) leaves Qwen-Image out: the texture the 3D stage gave the model is made finer and put
@@ -84,19 +96,27 @@ The bottom-right corner of the viewport holds painting tools (see
 - **Marker** and **Clone stamp**: paint directly onto the map the view shows: base colour, roughness, metallic, AO,
   normal or emissive. Your hand paint on the colour is kept as a layer over later repaints.
 - **Mask marker**: paint magenta over what came out wrong. The side panel's button becomes **Render Masked**, with an
-  optional **Explain** field for your own words. Qwen-Image repaints just the masked surface, as the viewport's camera
-  sees it, and the result becomes a new step. While the marker is up, only the square that is sent stays uncovered.
-  The **×** beside the marker discards the mask.
+  optional **Explain** field for your own words.
+  - Qwen-Image repaints just the masked surface, as the viewport's camera sees it, and the result becomes a new step.
+  - While the marker is up, only the square that is sent stays uncovered.
+  - The **×** beside the marker discards the mask.
+
+  <details><summary>No Facets and Inverse perspective</summary>
+
   - **No Facets** (left of *Render Masked*) blurs the depth map Qwen-Image sees until the model's flat faces disappear
     from it.
   - **Inverse perspective** (the lens button under the mask marker) bends the view around the model so surfaces that
     turn away from the camera (a face's cheeks) can be seen, masked and repainted. A slider sets how far.
 
+  </details>
+
 Ctrl+Z / Ctrl+Y walk back and forth through strokes, repaints and removed pictures, each as its own step.
 
-These tools work on **any** prop's 3D model, chosen or not. The first tool you pick makes a copy of the model the
-first step of a result of its own. If that prop is painted by a job later, your work stays on top of the job's views.
-After a new 3D model, you start again on that model.
+These tools work on **any** prop's 3D model, chosen or not.
+
+- The first tool you pick makes a copy of the model the first step of a result of its own.
+- If that prop is painted by a job later, your work stays on top of the job's views.
+- After a new 3D model, you start again on that model.
 
 ## What the later stages use
 

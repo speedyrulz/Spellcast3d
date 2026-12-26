@@ -654,9 +654,11 @@ class Pixal3DAdapter(ToolAdapter):
                 if request.body.get("refine_from"):
                     current = refinements(item.prop.get("mesh") or {})[1]
                     shutil.copy2(request.body["refine_from"], request.out.parent / parked(current))
-                    # ... with its detail surface, where it has one (moved: the new model's takes its place)
-                    _move(detail_of(Path(request.body["refine_from"])), detail_of(request.out.parent / parked(current)))
                 os.replace(request.partial, request.out)
+                if request.body.get("refine_from"):
+                    # ... with its detail surface, where it has one (moved: the new model's takes its place; only
+                    # now, so that a model that could not be replaced keeps its own)
+                    _move(detail_of(Path(request.body["refine_from"])), detail_of(request.out.parent / parked(current)))
                 # The new model's detail surface where Pixal3D wrote one; else none is left of the model before.
                 if not _move(detail_of(request.partial), detail_of(request.out)):
                     _remove(detail_of(request.out))

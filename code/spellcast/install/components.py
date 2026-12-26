@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import abc
 import ast
+import errno
 import functools
 import json
 import os
@@ -20,7 +21,7 @@ from .. import certs, config, forge_config, gpu, paths
 from ..forge_config import forge_version_uid
 from . import layout, models, progress, sdcpp, state, submodules, venv_locks, venvs
 from . import wheels as prebuilt
-from .runner import Ctx, InstallError
+from .runner import Ctx, InstallError, disk_of
 
 # Bump only when a step shared by ALL components changes (venvs.ensure, how pip is run): it reinstalls
 # all of them. For one component's own install() steps, bump that class's `recipe` instead.
@@ -247,11 +248,16 @@ def fetch_wheels(ctx: Ctx, projects: tuple[str, ...], title: str) -> None:
 def _download_error(e: OSError, what: str, words: str) -> InstallError:
     """What a failed download of the installer's own says: a refused certificate its own words (it is no connection
     problem, and starting again changes nothing), a file its server says is not there models.gone_words (about
-    `what`), anything else `words`."""
+    `what`), a full disk that disk, anything else `words`."""
     if isinstance(e, certs.Refused):
         return InstallError(str(e))
     if isinstance(e, models.NotServed) and e.gone:
         return InstallError(f"{models.gone_words(what, str(e))} {LOG_HINT}")
+    if e.errno == errno.ENOSPC and e.filename:
+        # The disk of the file, not runner.disk_full_reason()'s: models/ may be a link to another drive.
+        disk = disk_of(Path(os.path.realpath(e.filename)).parent)
+        return InstallError(f"Downloading {what} stopped because {disk} is full. Free up some space there, then "
+                            f"start Spellcast3D again (finished downloads are kept). {LOG_HINT}")
     return InstallError(words)
 
 
@@ -468,6 +474,10 @@ class Component(abc.ABC):
         """How much of its AI models is on disk already (that part needs no free space)."""
         return 0.0
 
+    def models_folder(self) -> Path | None:
+        """Where its AI models go (preflight: it may be a link to another drive), or None when it has none."""
+        return None
+
     def download_hosts(self) -> set[str]:
         """The servers (besides pypi.org and download.pytorch.org) it must download from now: preflight checks that
         they answer. Must be fast (a few stat calls)."""
@@ -515,14 +525,14 @@ class Component(abc.ABC):
         else:  # an earlier attempt stopped part-way: the rest of a fresh install
             need = max(min(UPDATE_GB, self.size_gb),
                        self.size_gb - self.models_gb - dir_size_gb(paths.venv_dir(self.id)))
-        return need + self._models_missing_gb()
+        return need + self.models_missing_gb()
 
     def disk_kept_gb(self, torch_twin: bool, fresh: bool = False) -> float:
         """Of disk_needed_gb(), what stays used once it is installed: an installed venv updated in place gives back
         what pip held while it replaced packages; a fresh venv that shares its identical files with another venv's
         (torch_twin: one has, or gets in this run, the same torch) gives torch_shared_gb back."""
         if self._updates_in_place(fresh):
-            return min(UPDATE_KEPT_GB, self.size_gb) + self._models_missing_gb()
+            return min(UPDATE_KEPT_GB, self.size_gb) + self.models_missing_gb()
         need = self.disk_needed_gb(fresh)
         if torch_twin and self.torch_shared_gb and (fresh or not paths.venv_python(self.id).exists()):
             return max(0.0, need - self.torch_shared_gb)
@@ -540,7 +550,7 @@ class Component(abc.ABC):
         held = venvs.torch_dist(paths.venv_dir(self.id))
         return held is not None and held != torch_build().dist
 
-    def _models_missing_gb(self) -> float:
+    def models_missing_gb(self) -> float:
         return max(0.0, self.models_gb - self.models_present_gb())
 
     def prepare(self, ctx: Ctx) -> None:
@@ -1240,12 +1250,14 @@ class Pixal3D(Component):
         is not there yet, the big wheels that are not kept in git (DINOv3 and RMBG-2.0 have a second address
         elsewhere). The models are looked for where they will be once the link to models/pixal3d is made: a link that
         is merely missing is no download."""
-        folder = PIXAL3D_MODELS if PIXAL3D_MODELS.is_dir() else paths.MODELS_PIXAL3D
-        missing = set(self._missing_in(folder))
+        missing = set(self._missing_in(self.models_folder()))
         from_hf = {name for name, _repo, _files in _hf_repos()} | {"MoGe-2"}
         fresh = not paths.venv_python(self.id).exists()
         return ({"huggingface.co"} if missing & from_hf else set()) | ({"github.com"} if fresh or "NAF" in missing
                                                                       else set())
+
+    def models_folder(self) -> Path:
+        return PIXAL3D_MODELS if PIXAL3D_MODELS.is_dir() else paths.MODELS_PIXAL3D
 
     def models_present_gb(self) -> float:
         # models/pixal3d, and an older install's real code/pixal3d/MODELS until it is moved there (the multi-view
@@ -1649,6 +1661,9 @@ class _PinnedModels(Component):
 
     def missing_files(self) -> list[str]:
         return models.missing_files(self.models_dir, self.manifest)
+
+    def models_folder(self) -> Path:
+        return self.models_dir
 
     def missing_gb(self) -> float:
         """How much of its AI models is still to be downloaded (the files not there whole, less their .part, and less

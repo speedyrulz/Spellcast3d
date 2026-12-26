@@ -25,6 +25,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -37,7 +38,7 @@ pytest.importorskip("instant_meshes_brush.uv", reason="the fixtures' low OBJs ar
 
 from bakecheck import bakecheck as bc  # noqa: E402
 from bakecheck import fixtures as fx  # noqa: E402
-from spellbake import BakeError, glb  # noqa: E402
+from spellbake import BakeError, glb, importer  # noqa: E402
 from spellbake.bake import BakeCancelled, bake  # noqa: E402
 from spellbake.convert import convert  # noqa: E402
 from spellbake.highpoly import load as load_high  # noqa: E402
@@ -630,6 +631,27 @@ def test_a_model_that_only_says_it_blends_is_baked_and_saved_opaque(tmp_path: Pa
     objects = next(node for node in _parse(tmp_path / "fbx" / "Head.fbx") if node[0] == "Objects")[2]
     kinds = [obj[0] for obj in objects]
     assert kinds.count("Texture") == kinds.count("Video")
+
+
+def test_import_encodes_a_materials_maps_side_by_side(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """4K maps take seconds each to encode: the next one does not wait for the one before it."""
+    src = tmp_path / "model.glb"
+    material = glb.Material("skin", base_color=glb.Texture(solid((230, 140, 60)), "c"),
+                            normal=glb.Texture(solid((128, 128, 255)), "n"),
+                            emissive=glb.Texture(solid((0, 0, 0)), "e"), emissive_factor=(1.0, 1.0, 1.0))
+    glb.write_glb(src, [plane_part(0.0, 1.0, lambda p: p[:, :2], 0)], [material])
+    encode, together = importer._encode, threading.Barrier(2, timeout=20)
+    waiting = iter((True, True))
+
+    def two_at_once(image: np.ndarray, *, jpeg: bool) -> bytes:
+        if next(waiting, False):
+            together.wait()         # broken after its timeout when the maps are encoded one by one
+        return encode(image, jpeg=jpeg)
+
+    monkeypatch.setattr(importer, "_encode", two_at_once)
+    import_model(src, tmp_path / "imported.glb")
+    written = bc.read_glb(tmp_path / "imported.glb").material
+    assert "baseColorTexture" in written["pbrMetallicRoughness"] and "normalTexture" in written
 
 
 # ---------------------------------------------------------------------- speed (real asset)
