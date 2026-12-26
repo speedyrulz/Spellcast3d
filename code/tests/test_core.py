@@ -1390,7 +1390,7 @@ def test_job_validation_tool_failure_and_history(tmp_path: Path) -> None:
                 queue.cancel((await queue.submit("images", "Demo", ids))["id"])
             queue.start()
             job = await queue.submit("images", "Demo", ids)
-            assert len(queue.list()) == 50 and queue.list()[0]["id"] == job["id"]
+            assert len(queue.list()) == 50 + 1 and queue.list()[0]["id"] == job["id"]    # 50 ended, and this one
             final = await _wait_job(queue, job["id"])
             assert final["status"] == "error" and "stopped while starting" in final["progress"]["message"]
             assert set(final["errors"]) == set(ids) and _states(final) == ["failed", "failed"]
