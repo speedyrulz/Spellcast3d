@@ -26,7 +26,7 @@
 - [Editing this Wiki](Editing-this-Wiki)
 
 **Links**
-- [Download 1.1.5](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.5)
+- [Download 1.1.6](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.6)
 - [All releases](https://github.com/speedyrulz/Spellcast3d/releases)
 - [Discord](https://discord.gg/yg4dABJpyZ)
 - [spellcast3d.com](https://spellcast3d.com)
