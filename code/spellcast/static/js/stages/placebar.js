@@ -43,7 +43,7 @@ export function placementOrNone(placement) {
  * The bar of a model pane: [Move] [Rotate] [On the floor] [Back]. stage: the page (its handles are remembered);
  * id: the prop; get(): its placement, or null; set(placement | null): the artist placed it; start: the handles up
  * when the page is first seen ('move' on All Pivots, none on Retopo, where the topology is what is looked at).
- * -> {el, bind(viewer) once a model shows in it, unbind()}.
+ * -> {el, bind(viewer) once a model shows in it, follow(), unbind()}.
  */
 export function placeBar({ stage, id, get, set, start = null }) {
   let viewer = null;
@@ -138,6 +138,11 @@ export function placeBar({ stage, id, get, set, start = null }) {
       if (stopList) return;
       stopList = undoList(() => history().undone.at(-1)?.stamp || 0);
       document.addEventListener('keydown', onKey, true);
+    },
+    /** The prop was placed from outside the view (floorall.js): the model on screen goes where it stands now. */
+    follow() {
+      viewer?.placeAt(get());
+      sync();
     },
     unbind() {
       viewer = null;

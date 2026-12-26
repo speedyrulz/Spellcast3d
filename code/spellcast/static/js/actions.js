@@ -408,6 +408,16 @@ function savePlaced(propId, patch, failed) {
  */
 export const savePlacement = (propId, placement) => savePlaced(propId, { placement }, 'Where the model stands could not be saved');
 
+/**
+ * `change` (-> a promise: the hub's answer) once the placements on their way are with the hub, and before any later one:
+ * it places many props at once (stages/floorall.js), and what waits for the placements waits for it too. -> its answer.
+ */
+export function placeInLine(change) {
+  const done = placing.then(change);
+  placing = done.catch(() => {});
+  return done;
+}
+
 /** How tall the prop is in its saved files, in metres (All Pivots and Export; null: as it was made). */
 export const saveHeight = (propId, height) => savePlaced(propId, { height_m: height }, 'The height could not be saved');
 

@@ -89,6 +89,8 @@ Besides its props, a project keeps the settings that hold for all of it: `geomet
 `omnitexture` (the detail and its boldness), `export` (`{"engine": null | "unreal" | "unity" | "godot" | "blender", "collision": false | true}`:
 what its files are [made for](Stage-5-Projection-and-Export#made-for-your-game-engine), `null` for all formats, and
 whether with [collision](Stage-5-Projection-and-Export#collision), which counts for Unreal, Unity and Godot) and `ui` (the stage you're on).
+After [Stand all props on the floor](All-Pivots#every-prop-at-once) there is also `stood`: for each prop it moved, its
+`placement` `before` the first press and `after` the newest one, for putting them back.
 
 Every change is a **read-modify-write under one lock**, written atomically: a temporary file is written and flushed
 to disk, then renamed over the old one.

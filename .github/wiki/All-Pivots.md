@@ -24,6 +24,27 @@ view:
 The same buttons are on the [Retopo](Stage-4-Retopo) page. There the Move and Rotate handles start put away; on All
 Pivots the Move handles are up from the start.
 
+### Every prop at once
+
+**Stand all props on the floor**, in the panel on the right, does for every prop what the floor button does for the one
+on screen. Spellcast3D measures the props first, then tells you how many will move and asks:
+
+- **Move 12 props** moves all of them. How a prop is turned and how tall it is stay the same.
+- **Only the other 9** shows when some of them were moved before, and leaves those where they are. The window names them.
+- A prop that can't be measured stays where it is, and the window says why.
+- A prop without a 3D model is left out.
+
+A prop meant for a wall or a ceiling goes to the floor too. Select it afterwards and move it again.
+
+**Put 12 props back** then shows beside the button. Every prop returns to where it stood before the button first moved it,
+except those you placed again since. Stand one of those on the floor again, and it can be put back too. The button is
+still there after you reload the page or restart Spellcast3D, until you use it or have placed all of those props anew.
+**Ctrl+Z** on this page does the same after a press, until you reload the page. A project opened from a backup starts
+without it.
+
+Both buttons wait while the props are being saved. The floor is worked out for the model the workbench shows. When you
+make or bake a prop again, its height can change a little: press the button once more.
+
 ## What the placement changes
 
 The placement is stored on the prop and written into the vertices of **every model file saved from then on**: GLB, FBX

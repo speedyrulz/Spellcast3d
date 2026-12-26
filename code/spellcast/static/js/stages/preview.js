@@ -160,6 +160,8 @@ export function modelPane({
     get viewer() {
       return shown && !destroyed ? viewer : null;
     },
+    /** The model on screen goes where its prop stands now, placed from outside the view (`placing`). */
+    follow: () => place?.follow(),
     badges(...nodes) {
       badges.replaceChildren(...nodes.filter(Boolean));
     },

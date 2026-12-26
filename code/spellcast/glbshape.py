@@ -8,12 +8,15 @@ tightly packed 32-bit floats, as Pixal3D's models and the models imported here a
 
 from __future__ import annotations
 
+import io
 import json
 import math
+import os
 import struct
 from array import array
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, BinaryIO
 
 GLB_MAGIC = 0x46546C67
 JSON_CHUNK = 0x4E4F534A
@@ -28,6 +31,8 @@ FLAT = 1e-5
 # A vertex may end up this many times the model's own size away from its box and no further: a shape sent with
 # wild numbers in it (a page gone wrong) is refused rather than written.
 REACH = 2.0
+Axes = tuple[Sequence[float], Sequence[float], Sequence[float]]     # points, as (every x, every y, every z)
+Box = tuple[tuple[float, float, float], tuple[float, float, float]]     # (the lowest corner, the highest)
 
 
 class ShapeError(ValueError):
@@ -151,29 +156,75 @@ def reshaped(raw: bytes, positions: bytes, normals: bytes | None) -> bytes:
                      struct.pack("<II", len(body), BIN_CHUNK), bytes(body)))
 
 
-def height(raw: bytes, turn: list[float] | None = None) -> float:
+def height(raw: bytes, turn: Sequence[float] | None = None) -> float:
     """How tall the model of a GLB stands (its extent along Y, in its own units) once turned by `turn`, a unit
     quaternion (x, y, z, w; None: as made). Every part of the model counts: an imported one has a primitive per
     material. ShapeError when it cannot be measured rightly - nodes that move their mesh, packed or unusual vertices,
     a damaged file - or when it is flat: a size worked out from a wrong height would go unnoticed."""
+    parts = _points(io.BytesIO(raw))
+    made = extent(parts)
+    low, high = made if turn is None else extent(parts, turn, axes=(1,))
+    tall = high[1] - low[1]
+    if not tall > FLAT * max(h - lo for lo, h in zip(*made)):
+        raise ShapeError("The model is flat as it is turned, so it has no height.")
+    return tall
+
+
+def box(file: BinaryIO, turn: Sequence[float] | None = None) -> Box:
+    """The lowest and the highest corner of a GLB's model once turned by `turn` (as height), a flat one's too. `file`
+    is open for reading; of it only the description and the vertices are read, never the pictures. ShapeError as
+    height."""
+    return extent(_points(file), turn)
+
+
+def extent(parts: list[Axes], turn: Sequence[float] | None = None, axes: Sequence[int] = (0, 1, 2)) -> Box:
+    """The lowest and the highest corner of the points `parts` - each (all x, all y, all z) - turned by `turn`: from
+    every point, as the page's viewer does it (viewer3d.js placeOnFloor), never from the box of the model as made.
+    Only along `axes`: the others are not worked out (+-inf)."""
+    low, high = [math.inf] * 3, [-math.inf] * 3
+    turned = turn is not None and any(turn[:3])
+    if turned:
+        x, y, z, w = turn
+        rows = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+                (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+                (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+    for xs, ys, zs in parts:
+        for axis in axes:
+            along = (xs, ys, zs)[axis]
+            if turned:
+                i, j, k = rows[axis]
+                along = array("d", (i * a + j * b + k * c for a, b, c in zip(xs, ys, zs)))
+            low[axis], high[axis] = min(low[axis], min(along)), max(high[axis], max(along))
+    return (low[0], low[1], low[2]), (high[0], high[1], high[2])
+
+
+def _points(file: BinaryIO) -> list[Axes]:
+    """The vertices of every part of a GLB's model. ShapeError as height."""
     try:
-        return _height(raw, turn)
+        return _read_points(file)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError, struct.error) as e:
         if isinstance(e, ShapeError):
             raise
         raise ShapeError("The model file's description does not hold together.") from e
 
 
-def _height(raw: bytes, turn: list[float] | None) -> float:
-    if len(raw) < 28 or struct.unpack_from("<I", raw, 0)[0] != GLB_MAGIC:
+def _read_points(file: BinaryIO) -> list[Axes]:
+    size = file.seek(0, os.SEEK_END)
+
+    def read(at: int, length: int) -> bytes:
+        file.seek(at)
+        return file.read(length)
+
+    head = read(0, 20)
+    if size < 28 or struct.unpack_from("<I", head, 0)[0] != GLB_MAGIC:
         raise ShapeError("The model file is not a GLB.")
-    json_length, json_kind = struct.unpack_from("<II", raw, 12)
-    if json_kind != JSON_CHUNK or 20 + json_length + 8 > len(raw):
+    json_length, json_kind = struct.unpack_from("<II", head, 12)
+    if json_kind != JSON_CHUNK or 20 + json_length + 8 > size:
         raise ShapeError("The model file's first part is not its description.")
-    doc = json.loads(raw[20:20 + json_length])
-    bin_length, bin_kind = struct.unpack_from("<II", raw, 20 + json_length)
+    doc = json.loads(read(20, json_length))
+    bin_length, bin_kind = struct.unpack("<II", read(20 + json_length, 8))
     bin_start = 20 + json_length + 8
-    if bin_kind != BIN_CHUNK or bin_start + bin_length > len(raw):
+    if bin_kind != BIN_CHUNK or bin_start + bin_length > size:
         raise ShapeError("The model file has no data part.")
     nodes = doc.get("nodes") or []
     if doc.get("skins") or any(key in node for node in nodes for key in NODE_TRANSFORMS):
@@ -187,11 +238,7 @@ def _height(raw: bytes, turn: list[float] | None) -> float:
             if primitive.get("targets") or primitive.get("extensions"):
                 raise ShapeError("The model file keeps its vertices packed.")
             used.add(primitive["attributes"]["POSITION"])
-    low, high = [math.inf] * 3, [-math.inf] * 3
-    up = [math.inf, -math.inf]
-    if turn is not None:
-        x, y, z, w = turn
-        row = (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w))     # the turned point's Y
+    parts = []
     for index in used:
         accessor = doc["accessors"][index]
         view = doc["bufferViews"][accessor["bufferView"]]
@@ -203,20 +250,13 @@ def _height(raw: bytes, turn: list[float] | None) -> float:
         if count < 1 or start < 0 or start + (count - 1) * stride + 12 > bin_length:
             raise ShapeError("The model file is cut short.")
         values = array("f")
-        values.frombytes(raw[bin_start + start:bin_start + start + (count - 1) * stride + 12])
+        values.frombytes(read(bin_start + start, (count - 1) * stride + 12))
         if struct.pack("<f", 1.0) != struct.pack("=f", 1.0):
             values.byteswap()
         xs, ys, zs = (values[axis::stride // 4] for axis in range(3))
         if not math.isfinite(sum(xs) + sum(ys) + sum(zs)):
             raise ShapeError("The model file holds numbers that are not positions.")
-        for axis, along in enumerate((xs, ys, zs)):
-            low[axis], high[axis] = min(low[axis], min(along)), max(high[axis], max(along))
-        if turn is not None:
-            turned = array("d", (row[0] * a + row[1] * b + row[2] * c for a, b, c in zip(xs, ys, zs)))
-            up = [min(up[0], min(turned)), max(up[1], max(turned))]
-    if not used:
+        parts.append((xs, ys, zs))
+    if not parts:
         raise ShapeError("The model has no vertices.")
-    tall = up[1] - up[0] if turn is not None else high[1] - low[1]
-    if not tall > FLAT * max(h - lo for lo, h in zip(low, high)):
-        raise ShapeError("The model is flat as it is turned, so it has no height.")
-    return tall
+    return parts
