@@ -813,7 +813,7 @@ def test_waiting_and_stopping_go_by_the_jobs_tool(tmp_path: Path, monkeypatch: p
             assert done["status"] == "done"
             assert queue.get(lato2["id"])["progress"]["message"] == installing[LATO2]
             installing.clear()
-            while queue.get(lato2["id"])["status"] != "running":
+            while not adapters[LATO2].calls:            # (it runs a moment before its first prop is with the tool)
                 await asyncio.sleep(0.05)
             queue.cancel_tool_jobs(IMESH)                          # Instant Meshes' Stop: not LATO.2's job
             queue.cancel_tool_jobs(TRIFLOW)

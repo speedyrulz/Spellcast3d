@@ -263,6 +263,8 @@
 .sv-place .icon-btn[aria-pressed="true"] { background: var(--accent-deep); border-color: var(--accent); color: #fff; }
 .sv-place-gap { height: 6px; }
 .sv-place-hint { margin: 10px 0 0; }
+.sv-floor-all { display: flex; flex-wrap: wrap; gap: 8px; }     /* (every prop to the floor, and back: floorall.js) */
+.sv-floor-all > .btn { max-width: 100%; height: auto; min-height: 38px; white-space: normal; }
 .sv-height-box { display: flex; align-items: center; gap: 8px; }
 .sv-height-box > .input { width: 130px; }
 .sv-height > .hint { margin: 0; }

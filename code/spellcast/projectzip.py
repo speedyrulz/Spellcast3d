@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 
-from . import __version__, projectpaths, projects
+from . import __version__, floor, projectpaths, projects
 from .exports import CACHE_FOLDER
 from .projects import (DELETED_RECORD, MAX_PROJECT_NAME, PROJECT_FILE, PROP_ID_RE, ProjectError, ProjectStore,
                        check_height, check_placement, safe_name)
@@ -668,6 +668,7 @@ def _checked_project(raw: bytes) -> dict[str, Any]:
             raise _unsafe(outside[0])
         data["props"] = [_checked_prop(prop) for prop in entries
                          if isinstance(prop, dict) and PROP_ID_RE.fullmatch(str(prop.get("id", "")))]
+        data.pop(floor.KEY, None)           # (what can be put back, of the other PC)
         # The hub reads it now as it will then: what goes wrong with it does so here, and in words.
         read = projects._normalize(projects._copy(data), "Backup")
         projects._is_empty(read)

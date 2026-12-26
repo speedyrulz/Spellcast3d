@@ -88,6 +88,8 @@ export function normalNote(engine) {
 // not end up with different files.
 let held = () => false;
 export const holdMadeFor = (fn) => { held = fn; };
+/** Whether that is so now (floorall.js waits for it too). */
+export const savingAll = () => !!held();
 
 /**
  * The "Made for" line with what it saves under it, then "Add collision" with where the parts go, or why it cannot be

@@ -25,7 +25,7 @@ from typing import Any, Callable, Iterator
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import dialogs, exports, projectpaths, projects, projectzip, propcopy, server, space, ziproutes
+from spellcast import dialogs, exports, floor, projectpaths, projects, projectzip, propcopy, server, space, ziproutes
 from spellcast.jobs import QUEUED, Job
 from spellcast.projects import (PROJECT_BACKUP, PROJECT_BROKEN, PROJECT_FILE, ProjectError, ProjectStore, mesh_fresh,
                                 omnitexture_fresh, retopo_fresh)
@@ -1328,6 +1328,18 @@ def test_values_that_go_into_saved_files_are_checked(other: ProjectStore, tmp_pa
     assert projects.safe_name(answer["name"]) == answer["name"] and answer["name"] in os.listdir(other.root)
     prop = other.get_prop(answer["project"], "p_abcdef")
     assert prop["placement"] is None and prop["height_m"] is None and prop["retopo"]["session_id"] is None
+
+
+def test_what_can_be_put_back_stays_on_the_pc_it_was_done_on(store: ProjectStore, other: ProjectStore,
+                                                             barrel: str) -> None:
+    """All props stood on the floor (floor.py): where they stood before is written back unchecked, so it is not taken
+    from a zip. The placements themselves are."""
+    with store._editing("Tavern") as data:
+        after = data["props"][0]["placement"]
+        data[floor.KEY] = {barrel: {"before": None, "after": after}}
+    opened = _open(other, _pack(store))["project"]
+    assert floor.KEY not in other.get_project(opened) and floor.KEY in store.get_project("Tavern")
+    assert other.get_prop(opened, barrel)["placement"] == after
 
 
 # ---- opening: cut short -------------------------------------------------------------------------------

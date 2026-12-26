@@ -1,7 +1,8 @@
 // "All Pivots": where each prop's finished model stands in its saved files. The workbench shows the model Export saves
 // (common.finishedModel; the same viewer and navigation as 3D and Projection) with the Move / Rotate handles that put
-// it there (placebar.js: W, E, Ctrl+Z). Nothing is saved here: the call to action, "Export all", goes on to Export,
-// which saves every prop. The stage may be skipped (the header's "Skip"): a model then stands where it was made.
+// it there (placebar.js: W, E, Ctrl+Z), and a button that stands every prop on the floor (floorall.js). Nothing is
+// saved here: the call to action, "Export all", goes on to Export, which saves every prop. The stage may be skipped (the
+// header's "Skip"): a model then stands where it was made.
 
 import { h } from '../dom.js';
 import { getProp } from '../store.js';
@@ -11,6 +12,7 @@ import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
 import { madeFor } from './exportopts.js';
+import { floorAll } from './floorall.js';
 import { DEFAULT_VIEW, modelPane } from './preview.js';
 
 const PLACING = 'A model is made centred on its middle. Move or turn it with the handles on the left of the view (W, E), '
@@ -71,20 +73,34 @@ function buildProp(prop) {
     // Where the prop stands in its saved files, the Move handles up from the start: this is the page for it.
     placing: {
       stage: 'pivots', id: prop.id, start: 'move', get: () => getProp(prop.id)?.placement || null,
-      set: (placement) => savePlacement(prop.id, placement),
+      set: (placement) => {
+        savePlacement(prop.id, placement);
+        floor.sync();                   // (one prop fewer to put back, or one more)
+      },
     },
   });
   const heading = boxHeading();
   const height = heightField(prop.id);
   const made = madeFor();
+  const floor = floorAll({
+    onMoved: () => {
+      if (pane.viewer) pane.follow();
+      else if (shown !== null) {        // (its model still loads: again, where the prop stands now)
+        shown = null;
+        update(getProp(prop.id) || prop);
+      }
+    },
+  });
   const side = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING), height, made));
+    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING),
+      floor, height, made));
   const el = h('div', { class: 'sv sv-pivots' }, h('div', { class: 'sv-media' }, pane.el), side);
 
   let shown = null;
   const update = (p) => {
     heading.set(p, '', thumbUrl(p, 'projection') || thumbUrl(p, 'mesh')
       || (p.images?.chosen ? thumbUrl(p, 'images') || boxFile(p, p.images.chosen, 'images') : null));
+    floor.sync();
     height.sync();
     made.sync();
     const model = finishedModel(p);
@@ -97,7 +113,10 @@ function buildProp(prop) {
     }
     pane.show(model.url, model.kind, { view: lastView, ...afterMove(ctx, model.snapshot) });
   };
-  return { key: prop.id, el, update, destroy: () => pane.destroy() };
+  return { key: prop.id, el, update, destroy: () => {
+    floor.destroy();
+    pane.destroy();
+  } };
 }
 
 function buildEmpty() {

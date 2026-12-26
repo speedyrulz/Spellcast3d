@@ -122,8 +122,8 @@ redoes only those props.
 5. Press **Retopo ↓**, then **Retopo All** in the viewport's lower-left corner. Each prop gets its clean meshes.
    Pick one per prop if you asked for several sizes.
 6. Press **Project textures ↓**. The textures are baked onto the picked clean meshes.
-7. Press **All Pivots ↓**. *Optional:* stand each model on the floor, or move and turn it, as its saved files will
-   have it.
+7. Press **All Pivots ↓**. *Optional:* press **Stand all props on the floor**, or move and turn each model, as its
+   saved files will have it.
 8. Press **Export all**. Every prop's low poly (`L_` files) and high poly (`H_` files) go into
    `exports/<project>/<prop>/`, and your file manager opens there.
 

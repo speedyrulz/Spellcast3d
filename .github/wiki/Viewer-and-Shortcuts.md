@@ -70,7 +70,7 @@ On the 3D and 3D-Refine viewports, the bottom-right corner holds these tools:
 |---|---|---|
 | **↑ / ↓** | anywhere (not while typing) | select the previous / next prop |
 | **Escape** | anywhere | deselect the prop; put down the active tool; stop slicing; cancel a rename |
-| **Ctrl+Z** / **Ctrl+Y** | the stage on screen | undo / redo the newest change *made in this stage*: strokes, removed pictures, deleted props, slices, repaints, placements (Ctrl+Shift+Z also redoes a stroke; Cmd works as Ctrl) |
+| **Ctrl+Z** / **Ctrl+Y** | the stage on screen | undo / redo the newest change *made in this stage*: strokes, removed pictures, deleted props, slices, repaints, placements (Ctrl+Shift+Z also redoes a stroke; Cmd works as Ctrl). On All Pivots, Ctrl+Z also takes back *Stand all props on the floor*; Ctrl+Y doesn't redo that: press the button again |
 | **F** | pointer over a 3D view | frame the model |
 | **W** / **E** | Retopo, All Pivots | the Move / Rotate handles |
 | **Ctrl + click** | clone stamp | set where to copy from |

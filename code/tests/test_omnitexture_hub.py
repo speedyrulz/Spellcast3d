@@ -1452,9 +1452,11 @@ def test_from_the_view_the_add_on_fails_on_the_paintings_go_on_with_their_shadin
 
 # ---- between two props of a job: the next one's model read early, the last projection behind -----------------------
 
-def _fakes(monkeypatch: pytest.MonkeyPatch, events: list[tuple[Any, ...]], free_mb: int = 64_000) -> list[FakeWorker]:
+def _fakes(monkeypatch: pytest.MonkeyPatch, events: list[tuple[Any, ...]], free_mb: int = 64_000,
+           writes_until: tuple[Any, ...] | None = None) -> list[FakeWorker]:
     """omnitexture.run's Qwen-Image calls and workers played by fakes that log what they do into `events`
-    (("worker", which one, cmd, index), ("generate" | "albedo", prop id)) -> the workers started, in order."""
+    (("worker", which one, cmd, index), ("generate" | "albedo", prop id)) -> the workers started, in order.
+    writes_until: the event a GLB being written waits for, 20 s at most (a loaded PC lags)."""
     from spellcast.adapters import qwen
 
     made: list[FakeWorker] = []
@@ -1465,6 +1467,9 @@ def _fakes(monkeypatch: pytest.MonkeyPatch, events: list[tuple[Any, ...]], free_
             answer = super().call(request)
             if request["cmd"] == "finish":         # a GLB takes its time
                 time.sleep(0.3)
+                until = time.monotonic() + 20
+                while writes_until and writes_until not in events and time.monotonic() < until:
+                    time.sleep(0.02)
                 events.append(("finished", made.index(self)))
             return answer
 
@@ -4060,7 +4065,7 @@ def test_a_job_of_two_props_reads_the_second_model_early_and_paints_it_behind_th
     client.post("/api/projects", json={"name": "Demo"})
     a, b = _meshed(client, app, "Barrel"), _meshed(client, app, "Crate")
     events: list[tuple[Any, ...]] = []
-    made = _fakes(monkeypatch, events)
+    made = _fakes(monkeypatch, events, writes_until=("generate", b))
     job = _job(client, {"stage": "omnitexture", "project": "Demo", "prop_ids": [a, b]})
     assert job["status"] == "done" and job["errors"] == {}, job
     assert len(made) == 2

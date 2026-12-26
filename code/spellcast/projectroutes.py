@@ -1,5 +1,6 @@
 """Routes of a project's own upkeep, apart from server.py (whose create_app registers them): the disk space it uses and
-the removal of its deleted props for good (space.py), and a prop duplicated (propcopy.py)."""
+the removal of its deleted props for good (space.py), a prop duplicated (propcopy.py), and every prop stood on the floor
+at once (floor.py)."""
 
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Body, FastAPI
 
-from . import propcopy, space
+from . import floor, propcopy, space
 from .projects import ProjectError
 
 if TYPE_CHECKING:
@@ -61,6 +62,25 @@ def register(app: FastAPI, hub: Hub) -> None:
                     cleared = await asyncio.to_thread(space.clear_export_cache, hub.store, project)
             answer["left"] += cleared["left"]
         return answer
+
+    @app.get("/api/projects/{project}/floor")
+    def floor_plan(project: str) -> dict[str, Any]:
+        """What standing every prop on the floor of its saved files would do (floor.plan); nothing changes."""
+        return floor.plan(hub.store, project)
+
+    @app.post("/api/projects/{project}/floor")
+    def stand_on_floor(project: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """{"props": [their ids]}: those stood on the floor in one write -> {"moved", "problems"} (floor.stand)."""
+        ids = body.get("props")
+        if set(body) != {"props"} or not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ProjectError("The request was not understood, so nothing was moved. Reload the page and try "
+                               "again.", 422)
+        return floor.stand(hub.store, project, set(ids))
+
+    @app.post("/api/projects/{project}/floor/undo")
+    def put_back(project: str) -> dict[str, Any]:
+        """The props such presses moved back where they were first -> {"moved", "left"} (floor.put_back). 409: none."""
+        return floor.put_back(hub.store, project)
 
     @app.post("/api/projects/{project}/props/{prop_id}/duplicate")
     async def duplicate_prop(project: str, prop_id: str) -> dict[str, Any]:
