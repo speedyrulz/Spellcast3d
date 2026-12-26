@@ -18,6 +18,9 @@ and instant_meshes_brush, never the hub. The request is one of
      and OBJ made from its GLB (spellbake.convert.convert)
      ... and optionally "flip_normal": true (the FBX and OBJ get the model's normal map turned to DirectX) and "maps":
      [<map>, ...] (those of them the model has are written beside the FBX as <name>_<map>.png, among its files)
+     ... and optionally "collision": "unreal" (convex parts in the FBX, UCX_<name>_00 ...) | "unity" (the parts as
+     <name>_collision.fbx among the FBX's files) | "godot" (in the GLB, which "outputs" may ask for without a placement
+     then, as <name>_collision_00-convcolonly ...). Each touches its own format alone, whatever else is asked for
     {"cmd": "repaint", "dir": <bake folder>, "rgba": <raw file>, "width": W, "height": H,
      "map": "basecolor" (default) | "orm" | "normal" | "emissive", "unpainted": <file> (optional)}
     {"cmd": "repaint_model", "models": [<glb>, ...], "rgba", "width", "height", "map"}
@@ -65,7 +68,7 @@ from PIL import Image
 
 from spellbake import BakeError, fbx, glb, replace_files
 from spellbake.bake import PNG_COMPRESS_LEVEL
-from spellbake.convert import FORMATS, LOOSE_MAPS, PLACED_FORMATS, convert, placement_of
+from spellbake.convert import COLLISION, LOOSE_MAPS, convert, output_formats, placement_of
 
 PROGRESS_INTERVAL = 0.25
 # A just-written folder can be held briefly by a virus scanner or the search indexer.
@@ -119,7 +122,10 @@ def run_convert(request: dict[str, Any], out: Output) -> dict[str, Any]:
         placement = placement_of(request.get("placement"))
     except ValueError as exc:
         raise RequestError(str(exc)) from None
-    formats = FORMATS if placement is None else FORMATS + PLACED_FORMATS
+    collision = request.get("collision")
+    if collision is not None and collision not in tuple(COLLISION):
+        raise RequestError(f"'collision' must be one of {', '.join(COLLISION)}")
+    formats = output_formats(placement, collision)
     if not isinstance(outputs, dict) or not outputs or set(outputs) - set(formats) \
             or not all(isinstance(v, str) and v for v in outputs.values()):
         raise RequestError(f"'outputs' must map some of {', '.join(formats)} to folders")
@@ -141,7 +147,7 @@ def run_convert(request: dict[str, Any], out: Output) -> dict[str, Any]:
         for folder in temporary.values():
             shutil.rmtree(folder, ignore_errors=True)
         result = convert(Path(src), temporary, name=name, progress=out.progress, placement=placement, files=files,
-                         normal_directx=directx, flip_normal=flip_normal, maps=maps)
+                         normal_directx=directx, flip_normal=flip_normal, maps=maps, collision=collision)
         for fmt, folder in temporary.items():
             _replace_folder(folder, finals[fmt])
     finally:

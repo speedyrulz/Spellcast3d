@@ -1,12 +1,14 @@
-// "Made for": which files the project's models are saved as - All formats, Unreal, Unity, Godot or Blender
-// (project.export.engine; the hub's engines.py). The one choice of Projection, All Pivots and Export, and the words
-// that say what each saves (the save buttons' tooltips too: preview.js). It is a choice of the saving alone: no prop
-// changes and no new bake is needed. A new pick is shown at once (actions.js setEngine).
+// "Made for": which files the project's models are saved as - All formats, Unreal, Unity, Godot or Blender - and under
+// it "Add collision": whether an engine gets convex parts for its physics with them (project.export {engine,
+// collision}; the hub's engines.py). The one choice of Projection, All Pivots and Export, and the words that say what
+// each saves (the save buttons' tooltips too: preview.js). It is a choice of the saving alone: no prop changes and no
+// new bake is needed. A new pick is shown at once (actions.js setEngine, setCollision).
 
 import { h } from '../dom.js';
-import { rowField } from '../controls.js';
+import { rowField, toggle } from '../controls.js';
 import { store } from '../store.js';
-import { setEngine } from '../actions.js';
+import { setCollision, setEngine } from '../actions.js';
+import { retopoSkipped } from './rules.js';
 
 // value: the hub's name of the engine (null: none); saves: what Export all saves of each model then; models: the same
 // of a prop's files, after "each".
@@ -25,13 +27,42 @@ export const CHOICES = [
 // The engines that read FBX: the direction of normal map their FBX and OBJ get, whatever a bake was made for.
 const NORMALS = { unreal: 'DirectX', unity: 'OpenGL' };
 
+// The engines that can be given collision, and the format that carries it (the hub's engines.COLLISION).
+const COLLISION = { unreal: 'fbx', unity: 'fbx', godot: 'glb' };
+// Where their parts go, as the switch says it (short: it stands in a small panel) and as the carrying format's save
+// button does.
+const PARTS = {
+  unreal: ['Inside the .fbx, used by itself on import.', 'inside, as UCX_ parts'],
+  unity: ['As <name>_collision.fbx, for Mesh Colliders with Convex on.', 'as a second file, <name>_collision.fbx'],
+  godot: ['Inside the .glb, used by itself on import.', 'inside'],
+};
+// The switch's tooltip: what it is, and which file gets it.
+const ABOUT = 'Simple shapes that a game engine uses for collision, up to 8 for each prop; small holes are closed. They '
+  + 'go with the low poly, or with the high poly of a prop that has no bake.';
+
 /** The engine the open project is made for, or null (all formats). */
 export const engineOf = () => store.project?.export?.engine ?? null;
+/** Whether the open project is saved with collision: switched on, and for an engine that takes it. */
+export const collisionOf = () => store.project?.export?.collision === true && !!COLLISION[engineOf()];
+/**
+ * Whether a save button of `prop` (stage: "mesh", "high" or "projection") saves its model with collision: the low poly
+ * does, the high poly only where Export all saves no bake of the prop (the hub's exports.Exporter._for_high).
+ */
+export const savedWithCollision = (stage, prop) => collisionOf() && !!prop
+  && (stage === 'projection' || retopoSkipped(prop) || !prop.projection?.glb);
 /** Its entry of CHOICES. */
 export const choiceOf = (engine) => CHOICES.find((c) => c.value === engine) || CHOICES[0];
 
-/** A save button's tooltip (.glb, .fbx, .obj), which all save their own format whatever the engine is. */
-export function saveTitle(format, engine) {
+/**
+ * A save button's tooltip (.glb, .fbx, .obj), which all save their own format whatever the engine is. collision: what
+ * is saved gets it (savedWithCollision), in the one format that carries it for the engine.
+ */
+export function saveTitle(format, engine, collision = false) {
+  const parts = collision && COLLISION[engine] === format ? ` With collision ${PARTS[engine][1]}.` : '';
+  return formatTitle(format, engine) + parts;
+}
+
+function formatTitle(format, engine) {
   const normals = NORMALS[engine];
   if (format === 'glb') return 'One file with the textures inside, for Blender, Godot and the web.';
   if (format === 'fbx') {
@@ -59,8 +90,8 @@ let held = () => false;
 export const holdMadeFor = (fn) => { held = fn; };
 
 /**
- * The "Made for" line with what it saves under it. onPick(): the artist picked another one, not taken yet.
- * -> its element, with sync() and .select.
+ * The "Made for" line with what it saves under it, then "Add collision" with where the parts go, or why it cannot be
+ * picked. onPick(): the artist picked another of the two, not taken yet. -> its element, with sync() and .select.
  */
 export function madeFor({ onPick } = {}) {
   const select = h('select', {
@@ -73,14 +104,27 @@ export function madeFor({ onPick } = {}) {
     setEngine(select.value || null);
   });
   const words = h('span');
+  const where = h('span');
+  const collision = toggle(false, (on) => {
+    if (held()) return;
+    onPick?.();
+    setCollision(on);
+  }, 'Add collision', where);
+  collision.classList.add('sv-collision');
+  collision.title = ABOUT;
   const el = rowField('Made for', select, words);
+  el.append(collision);
   el.sync = () => {
     const engine = engineOf();
     const wait = !!held();
     select.value = engine ?? '';
     select.disabled = wait;
-    words.textContent = `Export all saves ${choiceOf(engine).saves}.`
-      + (wait ? ' It can be changed once the saving is through.' : '');
+    words.textContent = `Export all saves ${choiceOf(engine).saves}${collisionOf() ? ', with collision' : ''}.`
+      + (wait ? ' Both can be changed once the saving is through.' : '');
+    // (without such an engine it shows off and stays as it is in the project, for the next one that takes it)
+    collision.input.checked = collisionOf();
+    collision.input.disabled = wait || !COLLISION[engine];
+    where.textContent = PARTS[engine]?.[0] ?? 'Only for Unreal, Unity and Godot.';
   };
   el.select = select;
   el.sync();

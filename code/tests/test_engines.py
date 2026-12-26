@@ -118,7 +118,12 @@ def _prop(store: ProjectStore, name: str = "Crate", baked: bool = True, directx:
 
 
 def _pick(store: ProjectStore, engine: str | None) -> None:
-    assert store.patch_project("P", {"export": {"engine": engine}})["export"] == {"engine": engine}
+    assert store.patch_project("P", {"export": {"engine": engine}})["export"] == _export(engine)
+
+
+def _export(engine: str | None) -> dict[str, Any]:
+    """project.json "export" with that engine and nothing else picked."""
+    return {"engine": engine, "collision": False}
 
 
 def _names(saved: exports.Saved) -> list[str]:
@@ -324,13 +329,13 @@ def test_a_per_vertex_bake_is_saved_and_said_once(store: ProjectStore, exporter:
 # ---- the choice ---------------------------------------------------------------------------------------------------
 
 def test_the_choice_is_the_projects(store: ProjectStore, tmp_path: Path) -> None:
-    assert store.get_project("P")["export"] == {"engine": None}
+    assert store.get_project("P")["export"] == _export(None)
     app = create_app(adapters={}, settings=SettingsStore(user_file=tmp_path / "settings.json"), store=store,
                      logs_dir=tmp_path / "logs", prompt_library=tmp_path / "library.json")
     with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         for engine in (*engines.ENGINES, None, "unreal"):
             answer = client.patch("/api/projects/P", json={"export": {"engine": engine}})
-            assert answer.status_code == 200 and answer.json()["export"] == {"engine": engine}
+            assert answer.status_code == 200 and answer.json()["export"] == _export(engine)
         before = store.get_project("P")
         for wrong in ({"engine": "cry"}, {"engine": True}, {"engine": 0}, {"engine": ["unreal"]}, {"engine": {}},
                       {"engine": ""}, {"motor": "unreal"}, {"engine": "unity", "motor": None}, None, "unreal", ["engine"]):
@@ -341,11 +346,11 @@ def test_the_choice_is_the_projects(store: ProjectStore, tmp_path: Path) -> None
         assert store.get_project("P") == before
         # The rest of the project's settings and the choice leave each other alone; {} changes nothing
         assert client.patch("/api/projects/P", json={"ui": {"stage": "mesh"}, "export": {}}).json()["export"] \
-            == {"engine": "unreal"}
-        assert client.patch("/api/projects/P", json={"refine": {"faces": 300000}}).json()["export"] == {"engine": "unreal"}
-    assert ProjectStore(store.root).get_project("P")["export"] == {"engine": "unreal"}
+            == _export("unreal")
+        assert client.patch("/api/projects/P", json={"refine": {"faces": 300000}}).json()["export"] == _export("unreal")
+    assert ProjectStore(store.root).get_project("P")["export"] == _export("unreal")
     store.create_project("Q")
-    assert store.get_project("Q")["export"] == {"engine": None}, "each project starts with all formats"
+    assert store.get_project("Q")["export"] == _export(None), "each project starts with all formats"
 
 
 def test_asking_for_the_choice_is_no_change(store: ProjectStore) -> None:
@@ -356,7 +361,7 @@ def test_asking_for_the_choice_is_no_change(store: ProjectStore) -> None:
     kept = {name: (folder / name).read_bytes() for name in (projects.PROJECT_FILE, projects.PROJECT_BACKUP)}
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(projects, "now_iso", lambda: "2099-01-01T00:00:00")
-        assert store.patch_project("P", {"export": {}})["export"] == {"engine": "godot"}
+        assert store.patch_project("P", {"export": {}})["export"] == _export("godot")
         assert {name: (folder / name).read_bytes() for name in kept} == kept
         assert store.patch_project("P", {"export": {"engine": None}})["updated"] == "2099-01-01T00:00:00"
     with pytest.raises(projects.ProjectError):
@@ -381,14 +386,14 @@ def test_one_saving_can_name_what_it_is_for(store: ProjectStore, tmp_path: Path)
         assert "L_Lamp.fbx" in saved(props=[second], export={"engine": "unreal"})
         assert "L_Lamp.glb" not in saved(props=[second], export={"engine": "unreal"})
         assert saved(props=[second], export={}) == saved(props=[second]) == ["H_Lamp.glb", "L_Lamp.glb"]
-        assert store.get_project("P")["export"] == {"engine": "blender"}
+        assert store.get_project("P")["export"] == _export("blender")
         for wrong in ({"engine": "cry"}, {"motor": None}, "unreal", ["engine"]):
             answer = client.post("/api/projects/P/export-all", json={"props": [first], "export": wrong})
             assert answer.status_code == 400 and "Unreal, Unity, Godot or Blender" in answer.json()["detail"], wrong
 
 
 @pytest.mark.parametrize("kept", [None, "unity", [], {}, {"engine": "cry"}, {"engine": ["unreal"]}, {"engine": 3},
-                                  {"collision": True}])
+                                  {"collision": 1}])
 def test_an_older_or_hand_edited_project_is_for_all_formats(store: ProjectStore, kept: Any) -> None:
     file = store.project_dir("P") / projects.PROJECT_FILE
     data = json.loads(file.read_text(encoding="utf-8"))
@@ -396,9 +401,9 @@ def test_an_older_or_hand_edited_project_is_for_all_formats(store: ProjectStore,
     if kept is not None:
         data["export"] = kept
     file.write_text(json.dumps(data), encoding="utf-8")
-    assert store.get_project("P")["export"] == {"engine": None}
+    assert store.get_project("P")["export"] == _export(None)
     assert engines.what(store.get_project("P")["export"]) == engines.Save()
-    assert engines.export_settings({"engine": "godot", "later": 1}) == {"engine": "godot"}
+    assert engines.export_settings({"engine": "godot", "later": 1}) == _export("godot")
 
 
 def test_the_choice_survives_a_backup(store: ProjectStore, tmp_path: Path) -> None:
@@ -407,4 +412,4 @@ def test_the_choice_survives_a_backup(store: ProjectStore, tmp_path: Path) -> No
     made = projectzip.pack(store, "P", Transfer("backup", "P"))
     other = ProjectStore(tmp_path / "other", tmp_path / "other_exports")
     projectzip.unpack(other, Path(made["path"]), Transfer("open"))
-    assert other.get_project("P")["export"] == {"engine": "unity"}
+    assert other.get_project("P")["export"] == _export("unity")

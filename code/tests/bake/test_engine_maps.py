@@ -174,8 +174,8 @@ Save = Callable[..., Path]
 
 @pytest.fixture
 def saver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bakes: dict[str, Path]) -> Callable[..., Any]:
-    """saver(direction) -> (the prop's bake folder, save(engine, stage, format) -> the folder it saved into, empty
-    before): a project whose prop has that bake, saved by the hub with the real worker in a process of its own."""
+    """saver(direction) -> (the prop's bake folder, save(engine, stage, format[, collision]) -> the folder it saved into,
+    empty before): a project whose prop has that bake, saved by the hub with the real worker in a process of its own."""
     exports = pytest.importorskip("spellcast.exports", reason="the hub's side runs here too")
     from spellcast import paths
     from spellcast.projects import ProjectStore
@@ -198,8 +198,8 @@ def saver(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bakes: dict[str, Path
             "maps": [{"id": m, "path": f"projection/bake_001/maps/{m}.png"} for m in maps]})
         exporter = exports.Exporter(store, exports.run_export_worker, lambda _fmt: None)
 
-        def save(engine: str | None, stage: str, fmt: str) -> Path:
-            store.patch_project("P", {"export": {"engine": engine}})
+        def save(engine: str | None, stage: str, fmt: str, collision: bool = False) -> Path:
+            store.patch_project("P", {"export": {"engine": engine, "collision": collision}})
             folder = store.export_dir(store.get_project("P")) / "Box"
             shutil.rmtree(folder, ignore_errors=True)
             saved = exporter.save_prop("P", pid, stage, fmt)

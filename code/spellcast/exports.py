@@ -36,6 +36,11 @@ beside it (L_Wooden_barrel_orm.png), Godot and Blender the GLB. A bake's own FBX
 map has that direction already; else they are converted from its GLB like the rest. The files of another format an
 earlier save wrote stay where they are.
 
+With collision on ("export": {"collision"}), Unreal, Unity and Godot also get convex parts for their physics, which the
+worker makes from the GLB: in the FBX for Unreal, as L_Wooden_barrel_collision.fbx beside it for Unity, in the GLB for
+Godot. They go with the prop's bake, never with its LODs; the high poly gets them only where Export all saves no bake
+(_for_high).
+
 The same worker saves the artist's painting on a bake into the bake's own files (run_repaint_worker).
 """
 
@@ -71,7 +76,8 @@ CONVERT_TIMEOUT = 15 * 60.0         # a million triangles take seconds; this onl
 REPAINT_TIMEOUT = 5 * 60.0          # a 4096 px painting takes seconds
 CACHE_VERSION = 2                   # raise it when the worker's files change, so the caches are made again
 CACHE_FOLDER = "export_cache"       # props/<id>/export_cache/<stage>/<format>/
-_SOURCE_FILE = "source.json"        # in a cache folder: the file and name it was made from, and its files
+_SOURCE_FILE = "source.json"        # in a cache folder: the file and name it was made from, its files, and what the
+                                    # worker warned about them
 _MTL_MAP_KEYWORDS = frozenset({"map_kd", "map_ka", "map_ks", "map_ns", "map_d", "map_bump", "bump", "norm", "disp",
                                "decal", "refl", "map_pr", "map_pm", "map_ps", "map_ke"})
 NO_EXPLORER_ENV = "SPELLCAST_NO_EXPLORER"
@@ -81,7 +87,8 @@ NO_EXPLORER_ENV = "SPELLCAST_NO_EXPLORER"
 # as the fifth argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}). The placement may hold a "scale" (a
 # prop with a real-world height). extra: what else this save asks of the worker, a keyword only while in use - a
 # DirectX bake's GLB gets normal_directx=<its DirectX normal map>; for an engine, flip_normal=True (the FBX's and OBJ's
-# normal map turned to DirectX) and maps=[<map>, ...] (those written beside the FBX, among its files).
+# normal map turned to DirectX) and maps=[<map>, ...] (those written beside the FBX, among its files), and
+# collision="unreal" | "unity" | "godot" (convex parts in the FBX, beside it, in the GLB).
 Converter = Callable[..., dict[str, Any]]
 # repaint(bake folder, raw RGBA file, width, height, where to keep the bake's own map first or None, the map:
 # projects.PAINTED_MAPS) -> export_worker.py's result: {"files": [...]}.
@@ -176,11 +183,12 @@ def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
                       **extra: Any) -> dict[str, Any]:
     """Convert `src` into each of `outputs` ({format: folder}) with launchers/export_worker.py in the imesh
     venv -> its result. With `placement` (the prop's, projects.check_placement) the model is moved and turned by it
-    in every file, and "glb" may be asked for too. A bake's FBX is saved again as `name`.fbx ({"fbx": folder}
-    alone), the map files it names renamed as `files` says. `extra` goes into the request as it is (paths as
-    strings): `normal_directx` (a DirectX bake's map) is the normal map of the FBX and OBJ instead of the GLB's OpenGL
-    one, `flip_normal` turns that one to DirectX, `maps` names the maps written beside the FBX. Blocking (run it in a
-    thread). Raises ProjectError with the worker's words."""
+    in every file, and "glb" may be asked for too (as with Godot's collision). A bake's FBX is saved again as
+    `name`.fbx ({"fbx": folder} alone), the map files it names renamed as `files` says. `extra` goes into the request
+    as it is (paths as strings): `normal_directx` (a DirectX bake's map) is the normal map of the FBX and OBJ instead
+    of the GLB's OpenGL one, `flip_normal` turns that one to DirectX, `maps` names the maps written beside the FBX,
+    `collision` the engine whose collision is made too. Blocking (run it in a thread). Raises ProjectError with the
+    worker's words."""
     first = next(iter(outputs.values()))
     first.parent.mkdir(parents=True, exist_ok=True)
     request: dict[str, Any] = {"cmd": "convert", "src": str(src), "name": name, "files": files or {},
@@ -318,7 +326,7 @@ class Exporter:
         """One file (an OBJ with its MTL and maps) of one prop, into the prop's folder, as "glb", "fbx" or "obj":
         the 3D model (stage "mesh") or the high poly ("high", _high_poly) as H_<stem>, or the bake ("projection")
         as L_<stem>, with its LODs (_save_bakes). The project's engine (engines.py) picks no format here, only the
-        normal map's direction and the maps beside an FBX."""
+        normal map's direction, the maps beside an FBX and the collision."""
         if stage not in EXPORT_STAGES:
             raise ProjectError('Choose what to save: "mesh" (the 3D model), "high" (the high poly) or "projection" '
                                '(the textured low poly).')
@@ -340,7 +348,7 @@ class Exporter:
             if model is None:
                 raise ProjectError("This prop has no 3D model yet. Make one in the 3D stage first.", 409)
             name = HIGH + stem
-            self._save_model(project, prop, *model, name, what, saved)
+            self._save_model(project, prop, *model, name, self._for_high(project, prop, what), saved)
         saved.shown = f"{name}.{fmt}"
         return saved
 
@@ -415,10 +423,7 @@ class Exporter:
         (projects.retopo_skipped) or it has neither."""
         if retopo_skipped(prop):
             return
-        try:
-            baked = self.store.projection_files(project, prop)
-        except ProjectError:
-            baked = None
+        baked = self._low_bake(project, prop)
         if baked is not None:
             self._save_bakes(project, prop, baked, stem, what, saved)
         elif (low := self.store.result_file(project, prop, "retopo", "obj")) is not None:
@@ -429,7 +434,22 @@ class Exporter:
         """The prop's high poly (_high_poly) as H_<stem>, as `what` says. Nothing without a 3D model."""
         model = self._high_poly(project, prop)
         if model is not None:
-            self._save_model(project, prop, *model, HIGH + stem, what, saved)
+            self._save_model(project, prop, *model, HIGH + stem, self._for_high(project, prop, what), saved)
+
+    def _low_bake(self, project: str, prop: dict[str, Any]) -> dict[str, Any] | None:
+        """The files of the bake that Export all saves as the prop's low poly, or None: there is none, one of its files
+        is gone, or its retopology is skipped."""
+        try:
+            return None if retopo_skipped(prop) else self.store.projection_files(project, prop)
+        except ProjectError:
+            return None
+
+    def _for_high(self, project: str, prop: dict[str, Any], what: Save) -> Save:
+        """`what` for the prop's high poly, by Export all or a button: with collision only where Export all saves no
+        bake that carries it (_low_bake), so that an engine gets it once."""
+        if what.collision is not None and self._low_bake(project, prop) is not None:
+            return replace(what, collision=None)
+        return what
 
     def _high_poly(self, project: str, prop: dict[str, Any]) -> tuple[str, Path] | None:
         """(stage, GLB) of the model the prop's bake reads its colours from (projects.high_poly): its Omni-Texture
@@ -467,21 +487,25 @@ class Exporter:
         """A GLB as <name>.glb (copied) and/or converted to <name>.fbx / <name>.obj + .mtl + maps, as `what` says;
         `extra`: what the worker is asked for that (None: _asked, right for a GLB that is all there is). A prop with a
         placement (projects.check_placement) is saved where the artist put it: its GLB is made by the worker too,
-        with the placement in its vertices. So is one with a height (_placement)."""
-        placement = self._placement(project, prop)
-        if "glb" in what.formats and placement is None:
+        with the placement in its vertices. So is one with a height (_placement), and one with Godot's collision."""
+        copied = self._placement(project, prop) is None and what.collision is None
+        if "glb" in what.formats and copied:
             self._place(glb, saved, f"{name}.glb")
-        converted = [fmt for fmt in what.formats if fmt in CONVERTED or (fmt == "glb" and placement is not None)]
+        converted = [fmt for fmt in what.formats if fmt in CONVERTED or (fmt == "glb" and not copied)]
         if converted:
-            self._place_converted(project, prop, stage, glb, name, converted, saved,
-                                  extra=_asked(what) if extra is None else extra)
+            extra = _asked(what) if extra is None else extra
+            if what.collision is not None:
+                extra = {**extra, "collision": what.collision}
+            self._place_converted(project, prop, stage, glb, name, converted, saved, extra=extra)
 
     def _save_bakes(self, project: str, prop: dict[str, Any], baked: dict[str, Any], stem: str,
                     what: Save, saved: Saved) -> None:
         """The prop's bake as L_<stem>, then its LODs as L_<stem>_LOD1 ... (lods.to_save: none unless it asks for them).
         A LOD that cannot be saved leaves the rest saved, and a warning says which and why. So does a bake made for
-        another tangent basis than the engine's, which is saved all the same."""
+        another tangent basis than the engine's, which is saved all the same. Collision comes with the bake alone: an
+        engine uses that one's at every distance."""
         self._save_bake(project, prop, baked, LOW + stem, what, saved)
+        what = replace(what, collision=None)
         before = len(saved.files)
         per_vertex = _per_vertex(baked)
         for lod in lods.to_save(prop):
@@ -517,12 +541,14 @@ class Exporter:
         GLB with the placement in them, the bake's own OBJ with its points moved (its maps and MTL are the bake's
         own either way). For an engine that wants the other direction of the normal map than the bake was made for
         (`what`), its FBX and OBJ are converted too, and an OBJ still comes with all of the bake's maps; the maps an
-        engine gets beside the FBX are the bake's own. `stage`: the folder of export_cache/ for what is converted."""
+        engine gets beside the FBX are the bake's own. With collision, which the bake's FBX does not have, the FBX is
+        converted as well. `stage`: the folder of export_cache/ for what is converted."""
         formats = what.formats
         placement = self._placement(project, prop)
         directx = next((path for map_id, path in baked["maps"] if map_id == "normal_directx"), None)
         turned = what.normal is not None and (what.normal == "directx") != (directx is not None)
-        own_fbx = baked["fbx"] if "fbx" in formats and placement is None and not turned else None
+        kept = placement is None and not turned and what.collision is None
+        own_fbx = baked["fbx"] if "fbx" in formats and kept else None
         own_obj = baked["obj"] if "obj" in formats and not turned else None
         made = tuple(fmt for fmt in formats if not (fmt == "fbx" and own_fbx) and not (fmt == "obj" and own_obj))
         if made:        # from the bake's GLB, whose normal map is OpenGL: a DirectX bake's own map goes with it
@@ -580,7 +606,7 @@ class Exporter:
         """{format: (cache folder, its files)}: made by the worker from `src` (a GLB, or a bake's FBX whose map files
         are renamed as `files` says), all the formats missing at once, unless the cache still fits that file (and
         the names, the prop's placement and size, and `extra`: the worker's further keywords, paths among them files of
-        the prop)."""
+        the prop). What the worker warned about them is said by every save of them, not only the one that made them."""
         prop_dir = self.store.prop_dir(project, prop["id"])
         root = prop_dir / CACHE_FOLDER / stage
         stat = src.stat()
@@ -596,25 +622,33 @@ class Exporter:
         for key, value in extra.items():
             source[key] = value.resolve().relative_to(prop_dir.resolve()).as_posix() if isinstance(value, Path) else value
         ready: dict[str, tuple[Path, list[str]]] = {}
+        warnings: list[str] = []
         for fmt in formats:
             kept = _cached(root / fmt, source)
             if kept is not None:
-                ready[fmt] = (root / fmt, kept)
+                ready[fmt] = (root / fmt, kept[0])
+                warnings += kept[1]
         missing = [fmt for fmt in formats if fmt not in ready]
         if missing:
             for fmt in missing:
                 self.can_convert(fmt)
             log.info("Converting %s to %s", src, ", ".join(missing))
             result = self.convert(src, {fmt: root / fmt for fmt in missing}, name, placement, files, **extra)
+            told = [str(w) for w in result.get("warnings") or []]
+            warnings += told
             for fmt in missing:
                 made = (result.get(fmt) or {}).get("files")
                 if not isinstance(made, list) or not made or not all(
                         isinstance(f, str) and Path(f).name == f and (root / fmt / f).is_file() for f in made):
                     raise ProjectError(f"Saving {name}.{fmt} went wrong: the files are incomplete. Try again; the "
                                        f"details are in code/logs/hub.log.", 500)
-                paths.write_text_atomic(root / fmt / _SOURCE_FILE, json.dumps({"source": source, "files": made}))
+                kept_with: dict[str, Any] = {"source": source, "files": made}
+                # (made along with an FBX or OBJ, a GLB is not what the warnings are about: it keeps all it had)
+                if told and (fmt in CONVERTED or len(missing) == 1):
+                    kept_with["warnings"] = told
+                paths.write_text_atomic(root / fmt / _SOURCE_FILE, json.dumps(kept_with))
                 ready[fmt] = (root / fmt, made)
-            saved.warnings += [str(w) for w in result.get("warnings") or []]
+        saved.warnings += dict.fromkeys(warnings)
         return ready
 
     def _place(self, src: Path, saved: Saved, name: str) -> None:
@@ -641,8 +675,9 @@ class Exporter:
         saved.files.append(str(target.relative_to(saved.folder)))
 
 
-def _cached(folder: Path, source: dict[str, Any]) -> list[str] | None:
-    """The files of a cache folder made from `source`, or None when it was made from something else."""
+def _cached(folder: Path, source: dict[str, Any]) -> tuple[list[str], list[str]] | None:
+    """(the files of a cache folder made from `source`, what the worker warned about them), or None when it was made
+    from something else."""
     try:
         meta = json.loads((folder / _SOURCE_FILE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -652,7 +687,8 @@ def _cached(folder: Path, source: dict[str, Any]) -> list[str] | None:
         return None
     if not all(isinstance(f, str) and Path(f).name == f and (folder / f).is_file() for f in files):
         return None
-    return files
+    warnings = meta.get("warnings")
+    return files, [w for w in warnings if isinstance(w, str)] if isinstance(warnings, list) else []
 
 
 def _asked(what: Save) -> dict[str, Any]:

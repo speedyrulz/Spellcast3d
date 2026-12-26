@@ -127,6 +127,7 @@ Finished assets are saved into the `exports` folder, one folder per project and 
 - Files starting with `H_` are the high poly (the detailed 3D model).
 - So sorting by name keeps each version together.
 - Pick **Made for** (Unreal, Unity, Godot or Blender) to save only the files that engine needs.
+- Turn on **Add collision** to give Unreal, Unity and Godot simple collision shapes as well.
 
 ## Updating
 

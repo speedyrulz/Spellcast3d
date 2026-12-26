@@ -1,5 +1,6 @@
 """Binary FBX 7.4 writer: one mesh with PBR materials, for the Projection stage's baked low poly
-(write_fbx, one material) and for saving a 3D model as FBX (write_fbx_materials, spellbake.convert).
+(write_fbx, one material) and for saving a 3D model as FBX (write_fbx_materials, spellbake.convert), with
+collision parts beside it, or those alone (write_fbx_parts).
 
 Runs inside the imesh venv (stdlib + numpy + zlib, no FBX SDK) and never imports the hub package.
 Written from the file layout that Blender's io_scene_fbx (encode_bin.py) documents:
@@ -72,7 +73,7 @@ from __future__ import annotations
 import os
 import struct
 import zlib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar
 from itertools import count
@@ -139,6 +140,7 @@ class _Int64(int):
 
 
 Prop = bool | int | float | str | bytes | np.ndarray
+Part = tuple[str, np.ndarray, np.ndarray]       # a plain mesh: (name, vertices (n, 3) in metres, triangles (m, 3))
 
 
 def _array(code: bytes, data: bytes, size: int) -> bytes:
@@ -325,8 +327,9 @@ def _layer_element(geometry: _Node, kind: str, mapping: str, reference: str, nam
 
 
 def _geometry(objects: _Node, geometry_id: _Int64, name: str, positions: np.ndarray, normals: np.ndarray,
-              tangents: np.ndarray | None, uvs: np.ndarray, indices: np.ndarray,
+              tangents: np.ndarray | None, uvs: np.ndarray | None, indices: np.ndarray,
               face_materials: np.ndarray | None) -> None:
+    """The mesh; without ``uvs`` it has no UVs and no materials either (a collision part)."""
     # Welded over the vertices rather than the corners (a third of the rows to sort); points no kept
     # triangle uses are dropped below either way.
     points, control = np.unique(positions, axis=0, return_inverse=True)
@@ -362,9 +365,9 @@ def _geometry(objects: _Node, geometry_id: _Int64, name: str, positions: np.ndar
         by_material = ("AllSame", np.zeros(1, np.int32))
     else:
         by_material = ("ByPolygon", np.ascontiguousarray(face_materials[keep], np.int32))
-    layers += [
-        _layer_element(geometry, "LayerElementSmoothing", "ByEdge", "Direct", version=102,
-                       Smoothing=smoothing),
+    layers.append(_layer_element(geometry, "LayerElementSmoothing", "ByEdge", "Direct", version=102,
+                                 Smoothing=smoothing))
+    layers += [] if uvs is None else [
         _layer_element(geometry, "LayerElementUV", "ByPolygonVertex", "IndexToDirect", _UV_SET,
                        UV=uvs.astype(np.float64).reshape(-1), UVIndex=corners.astype(np.int32)),
         _layer_element(geometry, "LayerElementMaterial", by_material[0], "IndexToDirect",
@@ -376,6 +379,58 @@ def _geometry(objects: _Node, geometry_id: _Int64, name: str, positions: np.ndar
         element = layer.add("LayerElement")
         element.add("Type", kind)
         element.add("TypedIndex", 0)
+
+
+def _model(objects: _Node, model_id: _Int64, name: str) -> None:
+    model = objects.add("Model", model_id, _name(name, "Model"), "Mesh")
+    model.add("Version", 232)
+    _properties(model, [("Lcl Translation", "translation", (0.0, 0.0, 0.0)),
+                        ("Lcl Rotation", "rotation", (0.0, 0.0, 0.0)),
+                        ("Lcl Scaling", "scaling", (1.0, 1.0, 1.0)),
+                        ("DefaultAttributeIndex", "int", 0), ("InheritType", "enum", 1)])
+    model.add("MultiLayer", 0)
+    model.add("MultiTake", 0)
+    model.add("Shading", True)
+    model.add("Culling", "CullingOff")
+
+
+def _parts(objects: _Node, ids: Iterator[_Int64], parts: Sequence[Part]) -> list[tuple[Prop, ...]]:
+    """A model and a mesh for each of the plain meshes -> their connections."""
+    links: list[tuple[Prop, ...]] = []
+    for name, vertices, triangles in parts:
+        geometry_id, model_id = next(ids), next(ids)
+        corners = _checked(vertices, name, 3).astype(np.float32)[triangles.reshape(-1)]
+        a, b, c = (corners[k::3].astype(np.float64) for k in range(3))
+        normals = np.cross(b - a, c - a)
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-300)
+        _geometry(objects, geometry_id, name, corners, np.repeat(normals, 3, axis=0), None, None,
+                  np.arange(len(corners)).reshape(-1, 3), None)
+        _model(objects, model_id, name)
+        links += [("OO", model_id, _Int64(0)), ("OO", geometry_id, model_id)]
+    return links
+
+
+def _start(path: str | os.PathLike[str], ids: Iterator[_Int64]) -> _Node:
+    """The root record with everything that comes before the definitions."""
+    root = _Node("")
+    _header(root, Path(path).name)
+    documents = root.add("Documents")
+    documents.add("Count", 1)
+    document = documents.add("Document", next(ids), "Scene", "Scene")
+    _properties(document, [("SourceObject", "object", None), ("ActiveAnimStackName", "string", "")])
+    document.add("RootNode", _Int64(0))
+    root.add("References")
+    return root
+
+
+def _finish(root: _Node, objects: _Node, links: Iterable[tuple[Prop, ...]]) -> bytes:
+    """The whole file, once the definitions are in ``root``."""
+    root.children.append(objects)
+    connections = root.add("Connections")
+    for link in links:
+        connections.add("C", *link)
+    root.add("Takes").add("Current", "")
+    return _file_bytes(root)
 
 
 def _header(root: _Node, document: str) -> None:
@@ -420,15 +475,15 @@ def _header(root: _Node, document: str) -> None:
     ])
 
 
-def _definitions(root: _Node, materials: int, textures: int, videos: int) -> None:
+def _definitions(root: _Node, materials: int, textures: int, videos: int, models: int = 1) -> None:
     """Object counts and the property templates the SDK falls back to."""
     types: list[tuple[str, int, str, list[tuple[str, str, Any]]]] = [
         ("GlobalSettings", 1, "", []),
-        ("Model", 1, "FbxNode", [("Lcl Translation", "translation", (0.0, 0.0, 0.0)),
-                                 ("Lcl Rotation", "rotation", (0.0, 0.0, 0.0)),
-                                 ("Lcl Scaling", "scaling", (1.0, 1.0, 1.0))]),
-        ("Geometry", 1, "FbxMesh", [("Color", "color_rgb", (0.8, 0.8, 0.8)), ("Primary Visibility", "bool", 1),
-                                    ("Casts Shadows", "bool", 1), ("Receive Shadows", "bool", 1)]),
+        ("Model", models, "FbxNode", [("Lcl Translation", "translation", (0.0, 0.0, 0.0)),
+                                      ("Lcl Rotation", "rotation", (0.0, 0.0, 0.0)),
+                                      ("Lcl Scaling", "scaling", (1.0, 1.0, 1.0))]),
+        ("Geometry", models, "FbxMesh", [("Color", "color_rgb", (0.8, 0.8, 0.8)), ("Primary Visibility", "bool", 1),
+                                         ("Casts Shadows", "bool", 1), ("Receive Shadows", "bool", 1)]),
         ("Material", materials, "FbxSurfacePhong", _material_properties({})),
         ("Texture", textures, "FbxFileTexture", [("UVSet", "string", "default"), ("UseMaterial", "bool", 0),
                                                  ("WrapModeU", "enum", 0), ("WrapModeV", "enum", 0)]),
@@ -465,14 +520,16 @@ def write_fbx(path: str | os.PathLike[str], *, name: str, positions: np.ndarray,
 def write_fbx_materials(path: str | os.PathLike[str], *, name: str, positions: np.ndarray, normals: np.ndarray,
                         tangents: np.ndarray | None, uvs: np.ndarray, indices: np.ndarray,
                         materials: Sequence[FbxMaterial], map_files: Sequence[Mapping[str, str]],
-                        face_materials: np.ndarray | None = None, embed_textures: bool = True) -> None:
+                        face_materials: np.ndarray | None = None, embed_textures: bool = True,
+                        parts: Sequence[Part] = ()) -> None:
     """Write one triangle mesh with one or more materials as a binary FBX 7.4 file.
 
     As write_fbx, except: ``tangents`` may be None (a model without a normal map: no tangent space is
     written); ``materials`` lists the materials and ``face_materials`` (m,) gives each triangle's index
     into it (None: every triangle has the first); ``map_files[i][map]`` is the file name of material i's
     map, relative to the FBX, for every map it has. With several materials, a map is called
-    "<material name>_<map>" in the file.
+    "<material name>_<map>" in the file. ``parts``: plain meshes beside it, each a model of its own (the collision
+    parts Unreal takes from the same file).
     """
     positions = _checked(positions, "positions", 3).astype(np.float32)
     rows = positions.shape[0]
@@ -499,29 +556,12 @@ def write_fbx_materials(path: str | os.PathLike[str], *, name: str, positions: n
     with ThreadPoolExecutor(max_workers=max(1, min(8, os.cpu_count() or 1))) as pool:
         token = _POOL.set(pool)
         try:
-            root = _Node("")
-            _header(root, Path(path).name)
-            documents = root.add("Documents")
-            documents.add("Count", 1)
-            document = documents.add("Document", next(ids), "Scene", "Scene")
-            _properties(document, [("SourceObject", "object", None), ("ActiveAnimStackName", "string", "")])
-            document.add("RootNode", _Int64(0))
-            root.add("References")
-
+            root = _start(path, ids)
             objects = _Node("Objects")
             geometry_id, model_id = next(ids), next(ids)
             _geometry(objects, geometry_id, name, positions, normals, tangents, uvs, indices.astype(np.int64),
                       face_materials)
-            model = objects.add("Model", model_id, _name(name, "Model"), "Mesh")
-            model.add("Version", 232)
-            _properties(model, [("Lcl Translation", "translation", (0.0, 0.0, 0.0)),
-                                ("Lcl Rotation", "rotation", (0.0, 0.0, 0.0)),
-                                ("Lcl Scaling", "scaling", (1.0, 1.0, 1.0)),
-                                ("DefaultAttributeIndex", "int", 0), ("InheritType", "enum", 1)])
-            model.add("MultiLayer", 0)
-            model.add("MultiTake", 0)
-            model.add("Shading", True)
-            model.add("Culling", "CullingOff")
+            _model(objects, model_id, name)
 
             # The order of the materials' connections to the model is what LayerElementMaterial indexes.
             material_links: list[tuple[Prop, ...]] = []
@@ -569,17 +609,23 @@ def write_fbx_materials(path: str | os.PathLike[str], *, name: str, positions: n
                         texture_links += [("OO", video_id, texture_id), ("OP", texture_id, material_id, prop)]
                         textures += 1
 
-            _definitions(root, len(materials), textures, videos)
-            root.children.append(objects)
-            connections = root.add("Connections")
-            for link in [("OO", model_id, _Int64(0)), ("OO", geometry_id, model_id), *material_links,
-                         *texture_links]:
-                connections.add("C", *link)
-            root.add("Takes").add("Current", "")
-            data = _file_bytes(root)
+            part_links = _parts(objects, ids, parts)
+            _definitions(root, len(materials), textures, videos, 1 + len(parts))
+            data = _finish(root, objects, [("OO", model_id, _Int64(0)), ("OO", geometry_id, model_id), *material_links,
+                                           *texture_links, *part_links])
         finally:
             _POOL.reset(token)
     Path(path).write_bytes(data)
+
+
+def write_fbx_parts(path: str | os.PathLike[str], parts: Sequence[Part]) -> None:
+    """Write plain meshes (no UVs, no materials) as a binary FBX 7.4 file, each a model of its own, in the units and
+    axes of write_fbx: a model's collision, for an engine that wants it as a file (Unity)."""
+    ids = map(_Int64, count(1_000_001))
+    root, objects = _start(path, ids), _Node("Objects")
+    links = _parts(objects, ids, parts)
+    _definitions(root, 0, 0, 0, len(parts))
+    Path(path).write_bytes(_finish(root, objects, links))
 
 
 def _file_bytes(root: _Node) -> bytes:

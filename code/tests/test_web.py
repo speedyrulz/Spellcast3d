@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from spellcast import engines
 from spellcast.jobs import Job
 from spellcast.projects import (RETOPO_KEEP_VERTICES, box_name_from_prompt, effective_views, front_only, mesh_fresh,
                                 mesh_source, retopo_fresh, switch_retopo_method, thumb_crop, views_signature)
@@ -751,3 +752,10 @@ def test_the_boldness_the_page_starts_from_and_stops_at_is_the_hubs() -> None:
     run = _node("--input-type=module", "-e", script)
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout) == {"unset": projects.OMNITEXTURE_BOLDNESS, "most": projects.OMNITEXTURE_BOLDEST}
+
+
+def test_the_engines_that_take_collision_are_the_hubs() -> None:
+    """The page offers "Add collision" for the hub's engines.COLLISION and names it on the format that carries it."""
+    js = (RULES.parent / "exportopts.js").read_text(encoding="utf-8")
+    carried = ", ".join(f"{engine}: '{fmt}'" for engine, fmt in engines.COLLISION.items())
+    assert f"const COLLISION = {{ {carried} }};" in js
