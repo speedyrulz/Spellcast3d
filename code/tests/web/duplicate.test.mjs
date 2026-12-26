@@ -37,7 +37,11 @@ class FakeEl extends FakeNode {
     }
   }
 
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  replaceChildren(...nodes) {
+    for (const old of this.children) if (old instanceof FakeEl) old.parentNode = null;    // or its late remove() takes a newer one
+    this.children = [];
+    this.append(...nodes);
+  }
   insertBefore(node, before) {
     if (!before) { this.append(node); return; }
     node.remove();

@@ -28,7 +28,11 @@ class FakeEl extends FakeNode {
     }
   }
 
-  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
+  replaceChildren(...nodes) {
+    for (const old of this.children) if (old instanceof FakeEl) old.parentNode = null;    // or its late remove() takes a newer one
+    this.children = [];
+    this.append(...nodes);
+  }
   remove() { const s = this.parentNode?.children; if (s) s.splice(s.indexOf(this), 1); }
   get textContent() { return this.children.map((c) => (typeof c === 'string' ? c : c.textContent)).join(''); }
   set textContent(v) { this.replaceChildren(String(v)); }
