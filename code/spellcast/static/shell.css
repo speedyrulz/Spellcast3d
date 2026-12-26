@@ -847,3 +847,16 @@ dialog.modal[open] { animation: dialog-in 0.2s cubic-bezier(.2, .8, .2, 1); }
 .space-img { position: absolute; inset: 0; }
 .space-foot { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .space-foot .hint { flex-basis: 100%; }
+
+/* ---- back up and open a backup (shell/backup.js) ------------------------------------------------------ */
+
+.backup-status { overflow-wrap: anywhere; }
+.backup-dialog .progress { margin-top: 14px; }
+.backup-dialog .hint { margin: 8px 0 0; }
+.backup-amount { font-variant-numeric: tabular-nums; }
+.backup-file { margin-top: 12px; color: var(--text); overflow-wrap: anywhere; }
+.backup-path { overflow-wrap: anywhere; user-select: all; }
+.backup-note { margin: 12px 0 0; color: var(--bad); overflow-wrap: anywhere; }
+.backup-about { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+.backup-dialog .backup-closing.asked { color: var(--warn); }
+.backup-dialog .btn[aria-disabled="true"] { opacity: 0.45; cursor: default; }

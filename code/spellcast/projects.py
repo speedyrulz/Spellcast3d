@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-from . import glbshape, paths
+from . import glbshape, paths, projectpaths
 from .settings import atomic_write_json
 
 log = logging.getLogger(__name__)
@@ -1393,11 +1393,12 @@ _OLD_UI_ROWS: tuple[str, ...] = ("images", "mesh", "retopo", "projection", "rig"
 # A page renamed: a project saved on it opens on the page it became (the Move / Rotate page was "rig").
 _RENAMED_STAGES = {"rig": "pivots"}
 
-PROP_ID_RE = re.compile(r"^p_[0-9a-f]{6}$")
+PROP_ID_RE = re.compile(r"^p_[0-9a-f]{6}\Z")
 # A deleted prop's folder in its project's deleted/ (delete_prop): <prop id>_<time>, and in it the prop's entry and
 # place in the list, which restore_prop puts back.
 _DELETED_RE = re.compile(r"^(p_[0-9a-f]{6})_\d{8}-\d{6}(?:-\d+)?$")
 DELETED_RECORD = "deleted-prop.json"
+_MAP_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")        # projection.maps[].id: "basecolor", "normal_directx"...
 # What a tool wrote for a prop after it was deleted (its folder made again in props/), set aside in deleted/ beside the
 # prop's own folder, under <prop id>_<time>-orphan: a name restore_prop never takes (_DELETED_RE).
 ORPHAN_SUFFIX = "-orphan"
@@ -1739,6 +1740,10 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
     data[_DETAIL_DEFAULT_KEY] = DEFAULT_DETAIL          # likewise
     has_draft = False
     for prop in data["props"]:
+        outside = projectpaths.drop_unsafe(prop)        # before anything uses what the prop says its files are
+        if outside:
+            log.warning("The prop %s of %s names files outside its own folder, which are left out: %s", prop["id"],
+                        folder_name, ", ".join(repr(path) for path in outside[:10]))
         prop.setdefault("name", prop["id"])
         prop.setdefault("created", data["created"])
         prop["draft"] = prop.get("draft") is True and not has_draft     # at most one
@@ -1929,7 +1934,7 @@ class ProjectStore:
                     continue
                 out.append({"id": data["id"], "name": data["name"], "untitled": data["untitled"],
                             "prop_count": sum(1 for p in data["props"] if not p["draft"]), "updated": data["updated"]})
-        out.sort(key=lambda p: p["updated"], reverse=True)
+        out.sort(key=lambda p: str(p["updated"]), reverse=True)
         return out
 
     def create_project(self, name: str | None = None) -> dict[str, Any]:
@@ -3022,7 +3027,9 @@ class ProjectStore:
         glb = file(block["glb"])
         return {"dir": glb.parent, "glb": glb, "fbx": file(block["fbx"]) if block.get("fbx") else None,
                 "obj": file(block["obj"]) if block.get("obj") else None,
-                "maps": [(str(m.get("id") or Path(m["path"]).stem), file(m["path"])) for m in block.get("maps") or []]}
+                # (the id becomes part of the saved file's name)
+                "maps": [(str(m["id"]) if m.get("id") and _MAP_ID.fullmatch(str(m["id"])) else Path(m["path"]).stem,
+                          file(m["path"])) for m in block.get("maps") or []]}
 
     def result_file(self, project: str, prop: dict[str, Any], stage: str, key: str) -> Path | None:
         """The file of prop[stage][key] (e.g. "mesh", "glb"), or None when there is none or it is missing."""
@@ -3202,7 +3209,12 @@ class ProjectStore:
                 data = _parse_project(raw)
             except ValueError as e:
                 data, raw = self._recover(project, folder, str(e))
-            normalized = _normalize(data, project)
+            try:
+                normalized = _normalize(data, project)
+            except (AttributeError, KeyError, TypeError, ValueError, OverflowError, RecursionError) as e:
+                # Valid JSON, but no project Spellcast3D ever wrote. It must not take the whole project list with it.
+                raise ProjectError(f'The project file of "{project}" cannot be read: what is in it is not a project '
+                                   f"of Spellcast3D ({type(e).__name__}).", 500) from e
             self._cache[project] = (raw, _copy(normalized))
             self._cache.move_to_end(project)
             while len(self._cache) > READ_CACHE_PROJECTS:
@@ -3387,7 +3399,7 @@ def _parse_project(raw: bytes | None) -> dict[str, Any]:
         raise ValueError("the file is missing")
     try:
         data = json.loads(raw.decode("utf-8"))
-    except ValueError as e:         # (UnicodeDecodeError and json's errors are ValueErrors)
+    except (ValueError, RecursionError) as e:       # (UnicodeDecodeError and json's errors are ValueErrors)
         raise ValueError(f"it is not complete or not valid: {e}") from None
     if not isinstance(data, dict):
         raise ValueError("it holds no project")

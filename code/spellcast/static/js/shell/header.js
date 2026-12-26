@@ -1,5 +1,5 @@
 // The header: the logo, the project menu on the left (a folder and the open project's name; "Save as" to
-// name an untitled one, rename, new project, recent projects, its folder), the stages in a row with the one the
+// name an untitled one, rename, new project, recent projects, its folder, its backup), the stages in a row with the one the
 // artist is in marked - each a button that goes there (shell.js jump), and under a hovered one that may be skipped a
 // "Skip" button (stages.js skipStage) -, and on the right the install progress
 // while tools are still being installed and the settings gear. (Donate is in the bottom-left corner of every
@@ -17,6 +17,7 @@ import { hideTip, popupMenu, showTip } from './popups.js';
 import { setTitle } from './alerts.js';
 import { openSettings } from './settings.js';
 import { openSpace } from './space.js';
+import { backUp, mountBackup, openBackup } from './backup.js';
 import { mountInstallCard } from './install.js';
 import { SKIPPABLE, STAGE_INFO, skipStage, skippedStages } from './stages.js';
 
@@ -98,6 +99,7 @@ export function mountHeader(host) {
     installSlot,
     gear);
   mountInstallCard(installSlot);
+  mountBackup();     // (a backup that runs while the page is loaded again is shown again)
 
   function render() {
     const p = store.project;
@@ -154,6 +156,8 @@ export function mountHeader(host) {
         : { label: 'Rename…', icon: 'pencil', onClick: editName },
       { label: 'New project', icon: 'plus', hint: 'Starts empty; name it whenever you like', onClick: () => attempt(() => createProject()) },
       { label: 'Open project folder', icon: 'folder', onClick: () => attempt(() => api('POST', '/api/open-folder', { which: 'project', project: projectId() })) },
+      { label: 'Back up as a zip…', icon: 'archive', hint: 'This project in one file, in the exports folder', onClick: () => attempt(() => backUp()) },
+      { label: 'Open a backup…', icon: 'unarchive', hint: 'Adds the project of a backup zip', onClick: () => attempt(() => openBackup()) },
       { label: 'Deleted props and disk space…', icon: 'trash', onClick: () => attempt(() => openSpace()) },
       ...(others.length ? ['sep', { heading: 'Recent projects' }] : []),
       ...others.map((p) => ({

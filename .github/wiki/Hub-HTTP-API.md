@@ -55,6 +55,11 @@ Some add keys of their own: `code` (Hi3D, Direct3D-V3), `engine` (FLUX.3), `fini
 | POST | `/api/projects/{project}/import-folder` | make props from a folder of pictures |
 | POST | `/api/projects/{project}/draft` | the draft prop |
 | POST | `/api/pick-folder` | open the native folder picker (local requests only) |
+| POST | `/api/projects/{project}/backup` | pack the project into a zip in `exports/`; answers at once with the transfer (below). 409 while the project is being worked on or another transfer runs; 507 when the disk is full |
+| POST | `/api/open-backup` | ask for a zip in a file window on this computer and add its project; answers with the transfer, or `{"cancelled": true}` (local requests only) |
+| GET | `/api/transfer` | the backup being made or opened, or the last one: `kind`, `state` (`running`, `done`, `failed`, `cancelled`), `phase`, `done` and `total` in bytes, `error`, `result` |
+| POST | `/api/transfer/cancel` | stop it |
+| POST | `/api/transfer/show` | show the finished zip in the file manager |
 | POST | `/api/open-folder` | open a folder in the file manager: `{"which": "project" \| "exports" \| "models" \| "forge_models" \| "logs" \| "config"}` (local requests only) |
 | GET / PUT | `/api/prompt-library` | read / replace the prompt library |
 

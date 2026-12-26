@@ -21,15 +21,15 @@ from typing import IO, Any, AsyncIterator, Callable, Iterator
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, projectroutes, promptlib,
-               propfiles, toolwatch)
+from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, projectroutes, projectzip,
+               promptlib, propfiles, toolwatch, ziproutes)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
 from .install import sdcpp as engine_pin
@@ -185,6 +185,10 @@ class Hub:
     submitting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
     # (project, prop) -> hand paintings of its Omni-Texture being saved
     painting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
+    backing_up: str | None = None       # the project packed into a backup now: nothing changes its files (ziproutes.py)
+    # project (casefold) -> requests that change it, under way now (ziproutes.holds_still): a backup waits for them
+    changing: collections.Counter[str] = field(default_factory=collections.Counter)
+    transfers: ziproutes.Transfers = field(init=False)
     procman: ProcessManager = field(init=False)
     jobs: JobQueue = field(init=False)
     client: httpx.AsyncClient = field(init=False)
@@ -280,10 +284,17 @@ class Hub:
             raise ProjectError("This prop's Omni-Texture is being painted on: your painting is being saved. Try "
                                "again in a moment.", 409)
 
+    def check_not_backing_up(self, project: Any) -> None:
+        """409 while the project is packed into a backup (in any letter case, as in busy_reason): a backup has every
+        file as it was at one moment."""
+        if self.backing_up is not None and isinstance(project, str) and project.casefold() == self.backing_up.casefold():
+            raise ProjectError(ziproutes.BEING_BACKED_UP, 409)
+
     def check_not_copying(self, project: Any, prop_ids: Any) -> None:
-        """409 while one of the props is being duplicated: what writes into its files then would be in the copy by
-        half. (Saves and imports wait for export_lock and import_lock instead, and a change of its entry alone is
-        noticed: propcopy.py.)"""
+        """409 while one of the props is being duplicated, or the whole project backed up: what writes into its files
+        then would be in the copy by half. (Saves and imports wait for export_lock and import_lock instead, and a
+        change of its entry alone is noticed: propcopy.py.)"""
+        self.check_not_backing_up(project)
         if isinstance(prop_ids, list) \
                 and any(copied == project and prop_id in prop_ids for copied, prop_id in list(self.copying)):
             raise ProjectError(f"{'This prop' if len(prop_ids) == 1 else 'One of these props'} is being duplicated. "
@@ -732,6 +743,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         await asyncio.to_thread(hub.store.tidy_untitled)     # empty untitled projects of earlier sessions
         await asyncio.to_thread(hub.store.clear_work_dirs)   # what the tools' jobs left in projects/*/temp/
         await asyncio.to_thread(hub.store.clear_partial_meshes)  # and the 3D models they were writing
+        await asyncio.to_thread(projectzip.sweep, hub.store)     # and a backup half made or half opened
         try:
             yield
         finally:
@@ -739,6 +751,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             from .adapters import omnitexture
             # Each step on its own: one that goes wrong is logged, and the ones after it still run.
             steps: list[tuple[str, Callable[[], Any]]] = [
+                ("the backup", hub.transfers.close),
                 ("the jobs", hub.jobs.close),
                 ("the tools", hub.procman.stop_all),
                 ("the edge fade's worker", lambda: asyncio.to_thread(omnitexture.close_fades)),
@@ -758,7 +771,8 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                 except Exception:
                     log.exception("Shutting down: could not stop %s", what)
 
-    app = FastAPI(title="Spellcast3D", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Spellcast3D", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None,
+                  dependencies=[Depends(ziproutes.holds_still(hub))])
     app.state.hub = hub
 
     # ---- errors ----------------------------------------------------------------------------
@@ -826,7 +840,10 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             # Tidied away since resolve_file looked (an older Omni-Texture, a replaced import, an export cache made
             # again): missing like any other file, not an error of the hub's.
             raise ProjectError("File not found.", 404) from None
-        response = FileResponse(target, media_type=media, stat_result=stat, headers={"Cache-Control": "no-cache"})
+        response = FileResponse(target, media_type=media, stat_result=stat,
+                                # A project may hold any file (a backup from someone else): none of them is a page of
+                                # the hub's own, whose scripts could then use its API.
+                                headers={"Cache-Control": "no-cache", "Content-Security-Policy": "sandbox"})
         etag = response.headers.get("etag")
         if etag and request.headers.get("if-none-match") == etag:
             return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
@@ -1852,4 +1869,5 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         return {"ok": True, "opened": opened}
 
     projectroutes.register(app, hub)
+    ziproutes.register(app, hub)
     return app
