@@ -1156,13 +1156,14 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     async def export_all(project: str, body: dict[str, Any] | None = Body(None)) -> dict[str, Any]:
         """Both versions of every prop - its low poly (the bake, else the retopo) as L_ files and its high poly as
         H_ files - into the project's export folder, each prop in its own folder there - or {"props": [prop ids]}
-        those alone (the Export page saves them one by one, to say how far it is) -> {"folder", "folder_path",
-        "files", "props", "opened": false, "warnings"}. The folder is not opened: the Export page has the button
-        that opens it."""
+        those alone (the Export page saves them one by one, to say how far it is); {"export": {"engine"}} is what
+        they are saved for instead of the project's own (one saving stays the same to its last prop, whatever another
+        tab picks meanwhile) -> {"folder", "folder_path", "files", "props", "opened": false, "warnings"}. The folder
+        is not opened: the Export page has the button that opens it."""
         only = (body or {}).get("props")
         if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
             raise ProjectError("Name the props to save by their ids.")
-        saved = await saving(project, lambda: hub.exporter.save_all(project, only))
+        saved = await saving(project, lambda: hub.exporter.save_all(project, only, (body or {}).get("export")))
         return {**saved.answer(False), "props": saved.props, "warnings": saved.warnings}
 
     @app.post("/api/pick-folder")

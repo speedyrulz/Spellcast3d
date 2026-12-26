@@ -12,9 +12,10 @@ import { icon } from '../icons.js';
 import { progressBar, spinner } from '../controls.js';
 import { mapBar } from '../mapbar.js';
 import { projectId } from '../store.js';
-import { reloadProject } from '../actions.js';
+import { engineSaved, reloadProject } from '../actions.js';
 import { toast } from '../ui.js';
 import { discordCorner, donateCorner, emptyState } from './common.js';
+import { engineOf, saveTitle } from './exportopts.js';
 import { placeBar } from './placebar.js';
 
 // The main moves (viewer3d.js dragAction has them all: Blender's and 3ds Max's modifiers work too).
@@ -174,11 +175,7 @@ export function modelPane({
 
 // ---- saving a prop's model into the export folder ----------------------------------------------------
 
-const FORMATS = [
-  { format: 'glb', title: 'One file with the textures inside, for Blender, Godot and the web.' },
-  { format: 'fbx', title: 'For Unity, Unreal, 3ds Max and Maya, with the textures inside.' },
-  { format: 'obj', title: 'With its .mtl and the texture maps as PNG next to it, for any other program.' },
-];
+const FORMATS = ['glb', 'fbx', 'obj'];
 
 /** Which version of the prop a save of `stage` writes, as the hub names its files: H_ the high poly, L_ the low. */
 export const savedVersion = (stage) => (stage === 'projection' ? 'low' : 'high');
@@ -216,8 +213,8 @@ export function exportButtons(stage, { before = null } = {}) {
   let prop = null;
   let enabled = true;
   let saving = null;   // the format the hub is writing now
-  const buttons = FORMATS.map(({ format, title }) => {
-    const b = h('button', { type: 'button', class: 'btn', title, onclick: () => save(format) },
+  const buttons = FORMATS.map((format) => {
+    const b = h('button', { type: 'button', class: 'btn', onclick: () => save(format) },
       icon('download'), spinner(), `.${format}`);
     b.dataset.format = format;
     return b;
@@ -230,8 +227,10 @@ export function exportButtons(stage, { before = null } = {}) {
     caption.textContent = `Save the ${version} poly to the project folder`;
     caption.title = `Its files start with ${version === 'high' ? 'H_' : 'L_'} (H_ the high poly, L_ the low poly), so `
       + 'each version stays together when sorted by name. Every prop gets its own folder in the project folder, and '
-      + 'File Explorer opens there with the file selected: drag it into your game engine from there.';
+      + 'File Explorer opens there with the file selected: drag it into your game engine from there.'
+      + (version === 'low' ? ' A prop\u2019s LODs are saved with its low poly, as _LOD1, _LOD2 and so on.' : '');
     for (const b of buttons) {
+      b.title = saveTitle(b.dataset.format, engineOf());      // (they follow "Made for")
       b.disabled = !!saving || !enabled;
       b.classList.toggle('working', b.dataset.format === saving);
     }
@@ -245,6 +244,7 @@ export function exportButtons(stage, { before = null } = {}) {
     paint();
     try {
       await before?.();
+      await engineSaved();
       const answer = await api('POST', `${propApi(pid, id)}/export`, { stage: stageNow(), format });
       toastSaved(answer?.shown || answer?.files?.[0] || `${name}.${format}`, answer);
       if (answer?.warnings?.length) rereadLods();

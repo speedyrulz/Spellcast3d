@@ -48,7 +48,7 @@ there.
 | **Ray distance** | Automatic | how far rays search: measured from how far the clean mesh lies from the detailed one, or set by hand as a % of the model's diagonal |
 | **Ambient occlusion** | on | bake soft contact shadows into the AO map (skipped when the model brings its own AO map) |
 | **Normal map for** | OpenGL | **OpenGL** (Blender, Unity, Godot, glTF) or **DirectX** (Unreal, 3ds Max) |
-| **Tangent basis** | MikkTSpace | **MikkTSpace** (Blender, Unreal, Unity HDRP, Substance) or **Per vertex** (three.js, Unity URP, xNormal) |
+| **Tangent basis** | MikkTSpace | **MikkTSpace** (Blender, Unreal, Unity, Godot 4.4 or newer, Substance) or **Per vertex** (three.js, xNormal) |
 | **Hard edges at UV seams** | on, 60° | where a UV seam runs along a bend sharper than the angle, the shading breaks there |
 | **Repack UVs** | on | repack the clean mesh's UV islands before baking |
 | **Height map** | off | also bake a 16-bit height map |
@@ -125,6 +125,31 @@ Names come from the prop's name with spaces turned into underscores. Props that 
 project order. A file of the same name is replaced, and nothing else in the folder is touched. Renaming a project
 renames its export folder too.
 
+## Made for: your game engine
+
+**Made for** says which files the project is saved as. It is in Projection, All Pivots and Export, starts at
+*All formats*, and is kept with the project. It works at saving only: your bakes and their settings don't change, and
+switching needs no new bake.
+
+| Made for | Export all saves |
+|---|---|
+| **All formats** | GLB, FBX and OBJ, with all maps |
+| **Unreal** | FBX with a DirectX normal map, and loose PNGs: base colour, normal, ORM, emissive, opacity, height |
+| **Unity** | FBX with an OpenGL normal map, and loose PNGs: base colour, normal, metallic, roughness, AO, emissive, opacity, height |
+| **Godot**, **Blender** | GLB with its maps inside (a height map does not fit in a GLB) |
+
+- This goes for the low poly, its LODs and the high poly. Only maps the model has are saved.
+- **Unreal** and **Unity** decide the direction of the normal map in the saved FBX and OBJ, whatever *Normal map for*
+  says.
+- The **.glb**, **.fbx** and **.obj** buttons all stay. For Unreal and Unity, **.fbx** comes with the loose maps.
+- In the ORM map, red is AO, green roughness and blue metallic. Turn *sRGB* off for it in Unreal.
+- Unity's Lit materials read smoothness from a packed map. Spellcast3D doesn't make that one, so the roughness map has
+  to be converted by hand.
+- A bake made with the *Per vertex* tangent basis is saved with a warning: these engines read MikkTSpace.
+- Files an earlier save left in another format stay in the folder.
+
+The engine rules come from the engines' documentation and source code. Tell us if an import looks wrong.
+
 ## Export all
 
 **Export all**, the call to action on the [All Pivots](All-Pivots) page (on Projection if All Pivots is skipped), saves
@@ -134,6 +159,9 @@ renames its export folder too.
 - the high poly (`H_`): the 3D model, or its Omni-Texture while that's in use
 
 A prop without a clean mesh, or whose retopology is skipped, gets the high poly only.
+
+With an engine picked under [Made for](#made-for-your-game-engine), only that engine's files are saved. A change of it on
+the Export page saves nothing by itself: press **Export all again**.
 
 The page goes to the **Export All** stage at once and saves the props one after another. Each tile says how its prop
 did, and the panel lists anything that could not be saved.

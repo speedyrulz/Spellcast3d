@@ -75,8 +75,8 @@ class BakeSettings:
         if ring is not None and not 0 <= ring <= MAX_RING:
             raise BakeError(f"The ring around UV islands must be between 0 and {MAX_RING:g} texels.")
         if self.tangent_basis not in TANGENT_BASES:
-            raise BakeError("Tangent basis must be MikkTSpace ('mikk': Blender, Unreal, Unity HDRP) or "
-                            "per vertex ('per_vertex': three.js, Unity URP, Godot).")
+            raise BakeError("Tangent basis must be MikkTSpace ('mikk': Blender, Unreal, Unity, "
+                            "Godot 4.4 or newer) or per vertex ('per_vertex': three.js, xNormal).")
         if self.normal_y not in NORMAL_Y:
             raise BakeError("The normal map must be made for OpenGL ('opengl': Blender, Unity, Godot, glTF) "
                             "or DirectX ('directx': Unreal, 3ds Max).")

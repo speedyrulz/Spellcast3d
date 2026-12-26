@@ -86,7 +86,8 @@ renames its folder and its export folder.
 
 Besides its props, a project keeps the settings that hold for all of it: `geometry` (the *Shape* new props take),
 `refine` (3D-Refine's refiner, way, unseen side and triangles), `steps` (the sampler steps of 3D and 3D-Refine),
-`omnitexture` (the detail and its boldness) and `ui` (the stage you're on).
+`omnitexture` (the detail and its boldness), `export` (`{"engine": null | "unreal" | "unity" | "godot" | "blender"}`:
+what its files are [made for](Stage-5-Projection-and-Export#made-for-your-game-engine), `null` for all formats) and `ui` (the stage you're on).
 
 Every change is a **read-modify-write under one lock**, written atomically: a temporary file is written and flushed
 to disk, then renamed over the old one.

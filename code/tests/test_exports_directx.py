@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from spellcast import exports
+from spellcast.engines import Save
 from test_projection_hub import FakeConverter
 
 
@@ -31,7 +32,7 @@ def test_a_moved_props_fbx_is_converted_with_the_bakes_directx_normal_map(tmp_pa
     def save(maps: list[tuple[str, Path]]) -> None:
         saved = exports.Saved(tmp_path / "out", tmp_path / "out")
         prop = {"id": "a", "placement": {"move": [0, 1, 0], "turn": [0, 0, 0, 1]}}
-        exporter._save_bake("p", prop, baked | {"maps": maps}, "L_Crate", ["fbx"], saved)
+        exporter._save_bake("p", prop, baked | {"maps": maps}, "L_Crate", Save(formats=("fbx",)), saved)
 
     save(baked["maps"])
     assert given == [None], "an OpenGL bake: the GLB's own map"

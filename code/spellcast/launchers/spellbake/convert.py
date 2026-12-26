@@ -21,6 +21,9 @@ normals) and the value written beside the map is 1. A quantity without a map is 
 value. An object-space normal map has no slot in either format and is left out (a warning says so).
 With several materials the map files are <name>_<material>_<map>.png.
 
+For a game engine (the hub's engines.py) the normal map can be turned to DirectX, and maps can be written beside the
+FBX as well: AO, which it has no slot for, and the packed ORM map some engines read.
+
 Everything runs on numpy arrays (no Python loop over vertices or faces) and the maps are encoded on
 a thread pool: a Pixal3D model (300k triangles, two 2048 px maps) takes a few seconds.
 """
@@ -30,7 +33,7 @@ from __future__ import annotations
 import io
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +55,9 @@ Progress = Callable[[float, str], None]
 
 FORMATS = ("fbx", "obj")
 PLACED_FORMATS = ("glb",)       # ... and, for a model with a placement, its own format with the placement in it
+# The maps convert() can write beside the FBX. Height is a bake's alone: no material of a model has one.
+LOOSE_MAPS = ("basecolor", "normal", "normal_directx", "orm", "roughness", "metallic", "ao", "emissive", "opacity",
+              "height")
 PNG_COMPRESS_LEVEL = 6
 BAND_ROWS = 256                 # map rows converted at a time: float temporaries stay small at 4096 px
 _MTL_UNSAFE = re.compile(r"[^\w\-.]+")
@@ -109,6 +115,17 @@ def _scaled_normals(image: np.ndarray, scale: float) -> np.ndarray:
     return _bands(image, convert)
 
 
+def _packed_orm(images: Mapping[str, np.ndarray], roughness: float, metallic: float) -> np.ndarray | None:
+    """AO, roughness and metallic as the R, G and B of one map, as glTF packs them; what has no map is its plain value
+    all over (no AO: 1, unshadowed). None when all three are plain."""
+    shape = next((images[key].shape for key in ("roughness", "metallic", "ao") if key in images), None)
+    if shape is None:
+        return None
+    plain = {"ao": 1.0, "roughness": roughness, "metallic": metallic}
+    return np.stack([images[key] if key in images else np.full(shape, unorm8(np.float64(value)), np.uint8)
+                     for key, value in plain.items()], axis=-1)
+
+
 def _unique_names(specs: list[MaterialSpec]) -> list[str]:
     names: list[str] = []
     for index, spec in enumerate(specs):
@@ -120,8 +137,10 @@ def _unique_names(specs: list[MaterialSpec]) -> list[str]:
     return names
 
 
-def _material(spec: MaterialSpec, name: str, pool: ThreadPoolExecutor, warn: Callable[[str], None]) -> _Material:
-    """The material's maps in the writers' layout, factors folded in, PNGs encoded on `pool`."""
+def _material(spec: MaterialSpec, name: str, pool: ThreadPoolExecutor, warn: Callable[[str], None],
+              flip_normal: bool = False, orm: bool = False) -> _Material:
+    """The material's maps in the writers' layout, factors folded in, PNGs encoded on `pool`; the normal map with its
+    green turned over (`flip_normal`: OpenGL to DirectX), and the packed `orm` map too."""
     base = np.asarray(spec.base_color_factor, dtype=np.float64)
     emissive = np.asarray(spec.emissive, dtype=np.float64)
     out = _Material(name=name, base_color=tuple(base.tolist()), metallic=float(spec.metallic),
@@ -155,9 +174,15 @@ def _material(spec: MaterialSpec, name: str, pool: ThreadPoolExecutor, warn: Cal
         if "ao" in maps.orm_sources:
             strength = float(spec.occlusion_strength)
             images["ao"] = _bands(maps.orm[..., 0], lambda rows: unorm8(1.0 + strength * (rows / 255.0 - 1.0)))
+        packed = _packed_orm(images, out.roughness, out.metallic) if orm else None
+        if packed is not None:
+            images["orm"] = packed
     if maps.normal is not None:
         if maps.normal_space == "tangent":
             images["normal"] = _scaled_normals(maps.normal, float(spec.normal_scale))
+            if flip_normal:
+                images["normal"] = images["normal"].copy()      # (it may be the model's own array)
+                images["normal"][..., 1] = 255 - images["normal"][..., 1]
             out.tangent_normals = True
         else:
             warn(f"The object-space normal map of material '{spec.name}' is left out: FBX and OBJ only take "
@@ -188,11 +213,13 @@ def _fbx_material(material: _Material) -> FbxMaterial:
     }
 
 
-def _map_files(name: str, materials: list[_Material]) -> list[dict[str, str]]:
-    """Per material, the file name of each of its maps (as the OBJ writes them, beside the model)."""
+def _map_files(name: str, materials: list[_Material], directx: bool) -> list[dict[str, str]]:
+    """Per material, the file name of each of its maps (as the OBJ writes them, beside the model). `directx`: which
+    way their normal maps point, and what they are called for it."""
     single = len(materials) == 1
-    return [{key: f"{name}_{key}.png" if single else f"{name}_{m.name}_{key}.png" for key in m.pngs}
-            for m in materials]
+    called = {"normal": "normal_directx"} if directx else {}
+    return [{key: f"{name}_{called.get(key, key)}.png" if single else f"{name}_{m.name}_{called.get(key, key)}.png"
+             for key in m.pngs} for m in materials]
 
 
 def _tangents(positions: np.ndarray, normals: np.ndarray, uv: np.ndarray,
@@ -257,7 +284,8 @@ def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files:
 
 def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
             progress: Progress | None = None, placement: Placement | None = None,
-            files: Mapping[str, str] | None = None, normal_directx: str | Path | None = None) -> dict[str, Any]:
+            files: Mapping[str, str] | None = None, normal_directx: str | Path | None = None,
+            flip_normal: bool = False, maps: Collection[str] = ()) -> dict[str, Any]:
     """Save the model ``src`` as each of ``outputs`` ({"fbx" | "obj": folder}), named ``name``:
     <name>.fbx (maps embedded), <name>.obj + <name>.mtl + <name>_<map>.png. The folders are created.
     ``src`` may also be an FBX written by spellbake.fbx (a bake's): it is saved as <name>.fbx alone, the map files it
@@ -265,6 +293,11 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
 
     ``normal_directx``: a DirectX bake's maps/normal_directx.png. The FBX and OBJ made from its GLB, which holds the
     OpenGL normal map, take this one instead, as the bake's own files do (turning changes no tangent-space map).
+
+    ``flip_normal``: the FBX and OBJ of a model that has its OpenGL normal maps alone get them turned to DirectX (green
+    = 255 - green), and called <name>_normal_directx.png. ``maps``: those of LOOSE_MAPS to write beside the FBX, among
+    its files; what the model does not have is left out, and "orm" is packed from its roughness, metallic and AO (an
+    OBJ made in the same go gets that one too).
 
     ``placement`` (placement_of): the model is turned, moved and scaled by it in every file (normals only turned) -
     and ``outputs`` may then ask for "glb" too, the model's own GLB with the same done to it (glb.placed).
@@ -279,6 +312,8 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
         raise ValueError(f"outputs must be some of {FORMATS}, not {sorted(outputs)}")
     src = Path(src)
     if src.suffix.lower() == ".fbx":
+        if flip_normal or maps:
+            raise ValueError("an FBX is only saved again as it is: its maps are not made anew")
         return _renamed_fbx(src, outputs, name, files or {}, placement, report, started)
     result: dict[str, Any] = {}
     if "glb" in outputs:
@@ -313,16 +348,15 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
     report(0.2, "Preparing the textures…")
     names = _unique_names(source.materials)
     with ThreadPoolExecutor(max_workers=4) as pool:
-        materials = [_material(spec, material_name, pool, warnings.append)
+        materials = [_material(spec, material_name, pool, warnings.append, flip_normal, "orm" in maps)
                      for spec, material_name in zip(source.materials, names)]
     if normal_directx is not None:          # a bake has one material
         try:
             materials[0].pngs["normal"] = Path(normal_directx).read_bytes()
         except OSError as exc:
             raise BakeError(f"The bake's DirectX normal map could not be read ({exc}). Bake the prop again.") from exc
-    map_files = _map_files(name, materials)
-    if normal_directx is not None:
-        map_files[0]["normal"] = f"{name}_normal_directx.png"
+    directx = flip_normal or normal_directx is not None
+    map_files = _map_files(name, materials, directx)
 
     if "fbx" in outputs:
         report(0.45, "Writing the FBX…")
@@ -339,7 +373,13 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
                                 face_materials=face_materials)
         except ValueError as exc:       # nothing left to write (every triangle degenerate), or over 4 GB
             raise BakeError(f"{src.name} cannot be saved as FBX: {exc}") from exc
-        result["fbx"] = {"files": [f"{name}.fbx"]}
+        written = [f"{name}.fbx"]
+        for material, files_of in zip(materials, map_files):
+            for key, data in material.pngs.items():
+                if ("normal_directx" if directx and key == "normal" else key) in maps:
+                    (folder / files_of[key]).write_bytes(data)
+                    written.append(files_of[key])
+        result["fbx"] = {"files": written}
 
     if "obj" in outputs:
         report(0.7, "Writing the OBJ…")

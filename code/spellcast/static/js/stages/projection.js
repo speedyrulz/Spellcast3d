@@ -22,6 +22,7 @@ import {
   focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, rowAction, rowUnfinished, stageJob, statsBlock, thumbUrl,
   toolGate,
 } from './common.js';
+import { engineOf, madeFor, normalNote } from './exportopts.js';
 import {
   bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
 } from './rules.js';
@@ -255,9 +256,10 @@ function buildProp(prop) {
     { value: 'directx', label: 'DirectX', title: 'Unreal, 3ds Max' },
   ], s.normal_y ?? 'opengl', (v) => set({ normal_y: v }));
 
+  const engineNote = h('div', { class: 'hint' });       // under "Normal map for" while an engine is picked
   const basis = segmented([
-    { value: 'mikk', label: 'MikkTSpace', title: 'Blender, Unreal, Unity HDRP, Substance' },
-    { value: 'per_vertex', label: 'Per vertex', title: 'three.js, Unity URP, xNormal' },
+    { value: 'mikk', label: 'MikkTSpace', title: 'Blender, Unreal, Unity, Godot 4.4+, Substance' },
+    { value: 'per_vertex', label: 'Per vertex', title: 'three.js, xNormal' },
   ], s.tangent_basis ?? 'mikk', (v) => set({ tangent_basis: v }));
   let hardAngle = s.hard_edge_angle >= 0 ? s.hard_edge_angle : HARD_EDGE_DEFAULT;
   const hardSlider = sliderField('Sharper than', {
@@ -286,6 +288,7 @@ function buildProp(prop) {
     'An OBJ with its MTL and the maps, for programs that read neither GLB nor FBX.');
 
   const stats = h('div', { class: 'sv-group tight' });
+  const made = madeFor();    // which files "Export all" saves: for every prop, so it is there before any bake
   // High on: the high poly the bake reads (H_ files); Low: the bake (L_ files).
   const exports = exportButtons(() => savedStage(side), { before: () => paint.flush() });
 
@@ -328,7 +331,7 @@ function buildProp(prop) {
   const why = h('div', { class: 'sv-why', hidden: true });
   const gate = gateLine('projection');
   const error = errorLine('projection');
-  const foot = h('div', { class: 'sv-foot' }, error, gate, why, exports, bakeRow);
+  const foot = h('div', { class: 'sv-foot' }, error, gate, why, made, exports, bakeRow);
   // While the prop has a fresh bake, its settings fold away (open them to bake again differently).
   const settingsTitle = h('summary', null, 'Bake settings');
   const bakeSettings = h('details', { class: 'fold sv-settings', open: true },
@@ -340,13 +343,15 @@ function buildProp(prop) {
         'How far from the clean mesh the bake looks for the detailed surface. Raise it when parts come out '
         + 'empty or smeared; lower it when a neighbouring part shows through.'),
       ao,
-      field('Normal map for', normalY, 'OpenGL: Blender, Unity, Godot, glTF. DirectX: Unreal, 3ds Max.'),
+      h('div', { class: 'sv-group tight' },
+        field('Normal map for', normalY, 'OpenGL: Blender, Unity, Godot, glTF. DirectX: Unreal, 3ds Max.'),
+        engineNote),
       lods,
       h('details', { class: 'fold' },
         h('summary', null, 'Advanced'),
         h('div', { class: 'sv-group' },
-          field('Tangent basis', basis, 'MikkTSpace matches Blender, Unreal, Unity HDRP and Substance; per vertex '
-            + 'matches three.js, Unity URP and xNormal. The preview shows either one correctly.'),
+          field('Tangent basis', basis, 'MikkTSpace matches Blender, Unreal, Unity, Godot 4.4+ and Substance; per '
+            + 'vertex matches three.js and xNormal. The preview shows either one correctly.'),
           hard, hardSlider, repack, height, writeFbx, writeObj))));
   const sidePanel = h('div', { class: 'sv-side' },
     h('div', { class: 'sv-side-scroll' }, heading, stats, bakeSettings),
@@ -377,6 +382,9 @@ function buildProp(prop) {
       : toDo ? 'Bake the LODs' : p.projection?.glb ? 'Bake again' : 'Bake textures';
     bakeBtn.title = toDo && !j ? 'Bakes only the LODs that are missing. The bake itself and what you painted on it stay as they are.' : '';
     againBtn.hidden = !toDo || !!j;
+    made.sync();
+    engineNote.textContent = normalNote(engineOf());
+    engineNote.hidden = !engineNote.textContent;
     // A fresh bake: its export buttons lead, baking again is there quietly, the settings fold away.
     const fresh = !j && bakeFresh(p);
     exports.sync(savable(p, side) ? p : null, !j);

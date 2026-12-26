@@ -49,9 +49,9 @@ Some add keys of their own: `code` (Hi3D, Direct3D-V3), `engine` (FLUX.3), `fini
 | GET | `/api/projects` | list projects |
 | POST | `/api/projects` | create one |
 | POST | `/api/projects/open-last` | open the project used last (or a fresh untitled one) |
-| GET / PATCH | `/api/projects/{project}` | read / change a project (`ui`, 3D-Refine's settings `refine`, sampler `steps`) |
+| GET / PATCH | `/api/projects/{project}` | read / change a project (`ui`, 3D-Refine's settings `refine`, sampler `steps`, `export`: `{"engine": null \| "unreal" \| "unity" \| "godot" \| "blender"}`). A PATCH with nothing in it only reads |
 | POST | `/api/projects/{project}/rename` | rename (also renames its export folder) |
-| POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone) |
+| POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone; `{"export": {"engine": …}}` saves for that engine instead of the project's) |
 | POST | `/api/projects/{project}/import-folder` | make props from a folder of pictures |
 | POST | `/api/projects/{project}/draft` | the draft prop |
 | POST | `/api/pick-folder` | open the native folder picker (local requests only) |
@@ -78,7 +78,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | POST | `…/duplicate` | copy the prop, with its files, right after it; answers with the new prop. 409 while a job of it waits or runs, or when it changed meanwhile; 507 when the disk is full |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
-| POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj`; a bake with its LODs. `warnings` names each one that is missing |
+| POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj`; a bake with its LODs. `warnings` names each one that is missing. With an engine picked (`export`), an FBX comes with its loose maps |
 | POST | `…/images/upload`, `…/images/select`, `…/images/remove`, `…/images/restore`, `…/images/save` | pictures |
 | PUT | `…/images/views` | the slices (front / back / left / right) |
 | POST / DELETE | `…/images/references` | example pictures |
