@@ -42,7 +42,7 @@ Export (`PAGE_STAGES` in `paths.py`, `STAGES` in `store.js`). Not all of them ar
 
 - **3D-Refine** is a page of its own. Its jobs are `mesh` jobs with the parameter `refine` (Pixal3D's process runs
   Hi3D or Direct3D-V3).
-- **All Pivots** and **Export** queue no job and run no tool. All Pivots sets each prop's `placement`, and Export
+- **All Pivots** and **Export** queue no job and run no tool. All Pivots sets each prop's `placement` and `height_m`, and Export
   saves the props one after another.
 - You can **skip** 3D-Refine, Omni-Texture, Retopo, Projection and All Pivots (the header's *Skip*, setting
   `skip_stages`). The buttons that lead from stage to stage pass over them.

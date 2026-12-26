@@ -29,6 +29,19 @@ Pivots the Move handles are up from the start.
 The placement is stored on the prop and written into the vertices of **every model file saved from then on**: GLB, FBX
 and OBJ, low poly and high poly. Bakes and paintings keep the model as it was made, and so do the 3D, 3D-Refine, Omni-Texture and Projection views.
 
+## Real-world size
+
+Type how tall the prop stands in your game into **Height in the saved files**, in metres. The height counts as the
+model is turned, and width and depth follow. Every GLB, FBX and OBJ saved from then on has that size; the views and the
+bakes keep the size as made. An empty box means as made. The same box is on the Export page.
+
+- **Unreal:** use the FBX. An OBJ holds no unit: its numbers are metres, and Unreal is likely to read them as
+  centimetres.
+- The low poly and the high poly are scaled alike, so they still lie on top of each other. The low poly can therefore
+  differ from the height you typed by a hair.
+- A model that can't be measured, or that lies flat, isn't saved at a wrong size: a message says so. Empty the box, or
+  turn the model, then save again.
+
 ## Going on
 
 Nothing is saved on this page. **Export all**, the call to action, saves every prop and goes on to the

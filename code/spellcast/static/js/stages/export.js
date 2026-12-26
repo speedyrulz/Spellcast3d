@@ -4,7 +4,8 @@
 // into a game engine. The call to action that leads here ("Export all") moves the page
 // at once and starts the saving (exportAll): the props are saved one after another (POST .../export-all
 // {props: [one]}), each tile saying where its prop is and the panel how many are done; a toast says what came of it.
-// The workbench shows the prop's finished model where it stands in its saved files (placed in All Pivots).
+// The workbench shows the prop's finished model where it stands in its saved files (placed in All Pivots); the side
+// panel has that page's height box.
 // Rigging (skeletons for characters) is to come.
 
 import { api, projectApi } from '../api.js';
@@ -18,6 +19,7 @@ import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
 import { DEFAULT_VIEW, modelPane, toastSaved } from './preview.js';
+import { heightField } from './pivots.js';
 import { finishedStage } from './rules.js';
 
 // What Export all saves, under its buttons.
@@ -50,8 +52,8 @@ const saving = () => !!runHere() && runHere().at !== null;
 const changed = () => emit('export');
 
 /**
- * Saves every prop that has a finished model, one after another, each where All Pivots placed it (those placements
- * reach the hub first). Nothing while a saving runs.
+ * Saves every prop that has a finished model, one after another, each where All Pivots placed it and at the height
+ * typed for it (both reach the hub first). Nothing while a saving runs.
  */
 export async function exportAll() {
   if (saving()) return;
@@ -144,14 +146,16 @@ function buildProp(prop) {
   const pane = modelPane({ discord: true, onView: (mode) => { lastView = mode; }, groundLights: true });
   const heading = boxHeading();
   const box = savingBox();
+  const height = heightField(prop.id);     // All Pivots' box: that stage may be skipped
   const el = h('div', { class: 'sv sv-exporting' }, h('div', { class: 'sv-media' }, pane.el),
-    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, box)));
+    h('div', { class: 'sv-side' }, h('div', { class: 'sv-side-scroll' }, heading, height, box)));
 
   let shown = null;
   const update = (p) => {
     heading.set(p, '', thumbUrl(p, 'projection') || thumbUrl(p, 'mesh')
       || (p.images?.chosen ? thumbUrl(p, 'images') || boxFile(p, p.images.chosen, 'images') : null));
     box.sync();
+    height.sync();
     const model = finishedModel(p);
     const key = model ? `${model.url}|${JSON.stringify(p.placement || null)}` : 'none';
     if (key === shown) return;

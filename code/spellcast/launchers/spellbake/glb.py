@@ -409,9 +409,9 @@ _NODE_TRANSFORMS = ("matrix", "translation", "rotation", "scale")
 _VERTEX_KINDS = {"POSITION": "VEC3", "NORMAL": "VEC3", "TANGENT": "VEC4"}
 
 
-def placed(data: bytes, rotation: np.ndarray, translation: np.ndarray) -> bytes:
-    """The GLB ``data`` with its model turned by ``rotation`` (3 x 3) about the file's origin, then moved by
-    ``translation``: p' = R p + t, in the file's own axes and units.
+def placed(data: bytes, rotation: np.ndarray, translation: np.ndarray, scale: float = 1.0) -> bytes:
+    """The GLB ``data`` with its model turned by ``rotation`` (3 x 3) about the file's origin, moved by
+    ``translation``, then scaled about the origin: p' = scale x (R p + t), in the file's own axes.
 
     The vertices themselves are moved (positions, normals and tangents in the binary chunk, and the positions' min
     and max), so the model's origin is where the artist put it in every program that reads the file. That takes the
@@ -424,12 +424,12 @@ def placed(data: bytes, rotation: np.ndarray, translation: np.ndarray) -> bytes:
     chunk = bytearray(binary)
     arrays = _vertex_arrays(gltf, chunk)
     if arrays is None:
-        _place_scenes(gltf, rotation, translation)
+        _place_scenes(gltf, rotation * scale, translation * scale)
         return _pack_glb(gltf, binary, rest)
     for kind, accessor, values in arrays:
         turned = values[:, :3].astype(np.float64) @ rotation.T
         if kind == "POSITION":
-            turned += translation
+            turned = (turned + translation) * scale
         values[:, :3] = turned
         if kind == "POSITION" and len(values):
             accessor["min"], accessor["max"] = values.min(axis=0).tolist(), values.max(axis=0).tolist()

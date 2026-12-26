@@ -564,6 +564,22 @@ def check_placement(value: Any) -> dict[str, list[float]] | None:
     return {"move": move, "turn": turn}
 
 
+# A prop's real-world height (prop["height_m"], metres, typed on the All Pivots and Export pages): how tall its model
+# stands, as its placement turns it, in the files of the export folder. None or missing: the size as made. Like the
+# placement, only the saved files use it (exports.py works out the scale at each save).
+MIN_HEIGHT_M, MAX_HEIGHT_M = 0.001, 1000.0
+
+
+def check_height(value: Any) -> float | None:
+    """A height in metres a page sends (PATCH), checked -> as the hub stores it, or None (as made). ProjectError
+    (400) in the artist's words."""
+    if value is None:
+        return None
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not MIN_HEIGHT_M <= value <= MAX_HEIGHT_M:
+        raise ProjectError(f"A height is a number of metres from {MIN_HEIGHT_M:g} to {MAX_HEIGHT_M:g}.")
+    return round(float(value), 6)
+
+
 def check_retopo_settings(changes: dict[str, Any]) -> dict[str, Any]:
     """Retopo settings a page sends (PATCH), checked -> a copy with the numbers as the hub stores them. Only the
     method, the sizes and LATO.2's and TriFlow's numbers are checked here; Instant Meshes checks its own when it
@@ -2136,18 +2152,19 @@ class ProjectStore:
             shutil.rmtree(self.prop_dir(project, prop_id), ignore_errors=True)
 
     def patch_prop(self, project: str, prop_id: str, changes: dict[str, Any]) -> dict[str, Any]:
-        """{"name"?, "placement"?, "<stage>"?: {"settings": {...}}}; settings are shallow-merged - the Omni-Texture
-        detail and its boldness into every prop of the project (OMNITEXTURE_SHARED). Only the draft may
+        """{"name"?, "placement"?, "height_m"?, "<stage>"?: {"settings": {...}}}; settings are shallow-merged - the
+        Omni-Texture detail and its boldness into every prop of the project (OMNITEXTURE_SHARED). Only the draft may
         have an empty name (it is named after its prompt when it becomes a prop). The retopo method, sizes and
         LATO.2's and TriFlow's numbers are checked (check_retopo_settings), and so are Qwen-Image's settings
         (check_images_settings) and the 3D geometry (check_mesh_settings). placement: where the prop's model stands
-        in its saved files (check_placement; null: as it was made)."""
+        in its saved files (check_placement; null: as it was made); height_m: how tall it is in them (check_height)."""
         if not isinstance(changes, dict):
             raise ProjectError("Prop changes must be sent as a JSON object.")
         settings: dict[str, dict[str, Any]] = {}
         placement = check_placement(changes.get("placement"))
+        height_m = check_height(changes.get("height_m"))
         for key, value in changes.items():
-            if key == "placement":
+            if key in ("placement", "height_m"):
                 continue
             if key == "name":
                 if not isinstance(value, str):
@@ -2172,6 +2189,8 @@ class ProjectStore:
             for key, value in changes.items():
                 if key == "placement":
                     prop["placement"] = placement
+                elif key == "height_m":
+                    prop["height_m"] = height_m
                 elif key == "name":
                     if not value.strip() and not prop["draft"]:
                         raise ProjectError("Please give the prop a name.")

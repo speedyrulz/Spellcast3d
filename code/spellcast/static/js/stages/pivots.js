@@ -5,7 +5,8 @@
 
 import { h } from '../dom.js';
 import { getProp } from '../store.js';
-import { savePlacement } from '../actions.js';
+import { saveHeight, savePlacement } from '../actions.js';
+import { toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
@@ -14,6 +15,44 @@ import { DEFAULT_VIEW, modelPane } from './preview.js';
 const PLACING = 'A model is made centred on its middle. Move or turn it with the handles on the left of the view (W, E), '
   + 'or stand it on the floor with one press: the grid is the floor of the saved files, its centre their origin. '
   + 'Ctrl+Z takes a change back. Every file saved from then on holds the model there: “Export all” below saves them.';
+
+export const HEIGHT = 'How tall the prop stands in your game, in metres, as it is turned in the saved files; width and depth '
+  + 'follow. Every GLB, FBX and OBJ saved from then on is scaled to it (an OBJ holds no unit: its numbers are metres). '
+  + 'The view does not change size. Empty: the size it was made.';
+export const MIN_HEIGHT = 0.001;   // the hub's limits (projects.check_height)
+export const MAX_HEIGHT = 1000;
+
+/**
+ * The box for a prop's real-world height (All Pivots, and Export for a project that skipped it): saved on Enter or on
+ * leaving it, emptied for the size as made; anything else goes back to the last good value. -> its element, with
+ * sync(prop) showing the prop's height unless the artist is typing in it.
+ */
+export function heightField(propId) {
+  const input = h('input', {
+    class: 'input small', type: 'number', min: MIN_HEIGHT, max: MAX_HEIGHT, step: 'any', inputmode: 'decimal',
+    placeholder: 'As made', 'aria-label': 'Height in the saved files, in metres',
+  });
+  const show = () => { input.value = String(getProp(propId)?.height_m ?? ''); };
+  input.addEventListener('change', () => {
+    const text = input.value.trim();
+    const height = text === '' ? null : Number(text);
+    // (a number box holding something that is no number reads as empty: badInput tells them apart)
+    if (input.validity?.badInput || (height !== null && !(height >= MIN_HEIGHT && height <= MAX_HEIGHT))) {
+      toast(`A height is a number of metres from ${MIN_HEIGHT} to ${MAX_HEIGHT}.`, 'error');
+      show();
+      return;
+    }
+    // (a height the hub did not take goes back, also in a box that still has the focus)
+    saveHeight(propId, height).then(() => { if (input.value.trim() === text) show(); });
+  });
+  const el = h('div', { class: 'field sv-height' },
+    h('label', { class: 'field-label' }, 'Height in the saved files'),
+    h('div', { class: 'sv-height-box' }, input, h('span', { class: 'hint' }, 'm')),
+    h('p', { class: 'hint' }, HEIGHT));
+  el.sync = () => { if (document.activeElement !== input) show(); };
+  el.input = input;
+  return el;
+}
 
 let host = null;
 let ctx = null;
@@ -35,14 +74,16 @@ function buildProp(prop) {
     },
   });
   const heading = boxHeading();
+  const height = heightField(prop.id);
   const side = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING)));
+    h('div', { class: 'sv-side-scroll' }, heading, h('p', { class: 'hint sv-place-hint' }, PLACING), height));
   const el = h('div', { class: 'sv sv-pivots' }, h('div', { class: 'sv-media' }, pane.el), side);
 
   let shown = null;
   const update = (p) => {
     heading.set(p, '', thumbUrl(p, 'projection') || thumbUrl(p, 'mesh')
       || (p.images?.chosen ? thumbUrl(p, 'images') || boxFile(p, p.images.chosen, 'images') : null));
+    height.sync();
     const model = finishedModel(p);
     const key = model ? model.url : 'none';
     if (key === shown) return;

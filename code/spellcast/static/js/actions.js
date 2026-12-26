@@ -276,7 +276,7 @@ function applyPending(prop) {
   if (views) prop.images = { ...(prop.images || {}), views };
   const chosen = choosing[prop.id];
   if (chosen && prop.images?.candidates?.includes(chosen)) prop.images = { ...prop.images, chosen };
-  if (placingNow[prop.id]) prop.placement = placingNow[prop.id].placement;
+  Object.assign(prop, placingNow[prop.id]);      // a placement or height typed here, not answered yet
 }
 
 /** Records a settings edit locally right away and saves it to the hub shortly after. */
@@ -291,30 +291,50 @@ export function queueSettings(propId, stage, patch) {
   saveTimer = setTimeout(flushSettings, 500);
 }
 
-const placingNow = {};   // propId -> the placement just set here, until the hub has answered (applyPending)
-let placing = Promise.resolve();   // the placements on their way to the hub, one after the other
+const placingNow = {};   // propId -> {placement?, height_m?} just set here, until the hub has answered (applyPending)
+let placing = Promise.resolve();   // the placements and heights on their way to the hub, one after the other
+const heightAsked = {};   // "project/propId" -> {taken: the height the hub has, latest: the newest save of one}
 
-/** Resolves once every placement asked for so far is with the hub (before the props are saved with it). */
+/** Resolves once every placement and height asked for so far is with the hub (before the props are saved with them). */
 export const placementsSaved = () => placing;
 
-/**
- * Where the prop's model stands in its saved files (the Move / Rotate handles of Retopo and All Pivots; null: as it was
- * made): kept on the prop at once and sent to the hub, which saves every file with it from then on.
- */
-export function savePlacement(propId, placement) {
+/** `patch` ({placement} or {height_m}) kept on the prop at once and sent to the hub; `failed`: what the toast says. */
+function savePlaced(propId, patch, failed) {
   const prop = getProp(propId);
   if (!prop) return placing;
-  prop.placement = placement;
   const project = projectId();
-  const now = { placement };
+  const key = `${project}/${propId}`;
+  const height = 'height_m' in patch ? (heightAsked[key] ||= { taken: prop.height_m ?? null }) : null;
+  const mine = {};
+  if (height) height.latest = mine;
+  Object.assign(prop, patch);
+  const now = { ...placingNow[propId], ...patch };    // (the one not answered yet stays kept too)
   placingNow[propId] = now;
-  placing = placing.then(() => api('PATCH', propApi(project, propId), { placement })).catch((e) => {
-    toast(`Where the model stands could not be saved: ${e.message || e}`, 'error');
+  placing = placing.then(() => api('PATCH', propApi(project, propId), patch)).then(() => {
+    if (height) height.taken = patch.height_m;
+  }, (e) => {
+    toast(`${failed}: ${e.message || e}`, 'error');
+    if (height?.latest !== mine) return;
+    // A height is a number the artist reads: the box goes back to what the files will be saved with.
+    delete placingNow[propId]?.height_m;
+    const shown = projectId() === project ? getProp(propId) : null;
+    if (shown) shown.height_m = height.taken;
+  }).then(() => {
+    if (height?.latest === mine) delete heightAsked[key];
   }).then(() => inflight.catch(() => {})).then(() => {   // (a settings answer from before it may still come)
     if (placingNow[propId] === now) delete placingNow[propId];
   });
   return placing;
 }
+
+/**
+ * Where the prop's model stands in its saved files (the Move / Rotate handles of Retopo and All Pivots; null: as it was
+ * made): kept on the prop at once and sent to the hub, which saves every file with it from then on.
+ */
+export const savePlacement = (propId, placement) => savePlaced(propId, { placement }, 'Where the model stands could not be saved');
+
+/** How tall the prop is in its saved files, in metres (All Pivots and Export; null: as it was made). */
+export const saveHeight = (propId, height) => savePlaced(propId, { height_m: height }, 'The height could not be saved');
 
 /**
  * Records the views sliced from a prop's pictures ([{view, src, rect}], see rules.VIEW_ORDER) locally

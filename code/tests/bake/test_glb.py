@@ -493,7 +493,8 @@ def test_a_model_is_converted_where_it_was_placed(tmp_path: Path) -> None:
     from instant_meshes_brush.assets import load_source
     from spellbake.convert import convert, placement_of
 
-    rotation, move = placement_of({"move": MOVE.tolist(), "turn": [0.0, 0.0, 0.70710678, 0.70710678]})
+    rotation, move, scale = placement_of({"move": MOVE.tolist(), "turn": [0.0, 0.0, 0.70710678, 0.70710678]})
+    assert scale == 1.0
     np.testing.assert_allclose(rotation, QUARTER, atol=1e-7)
     np.testing.assert_allclose(move, MOVE)
     assert placement_of(None) is None
@@ -505,7 +506,7 @@ def test_a_model_is_converted_where_it_was_placed(tmp_path: Path) -> None:
     # The triangle's own three points (an FBX leaves out a point no triangle uses).
     used = np.asarray(made.vertices, np.float64)[np.unique(np.asarray(made.faces))]
     expected = np.unique((used @ QUARTER.T + MOVE).round(5), axis=0)
-    result = convert(path, {fmt: tmp_path / fmt for fmt in ("glb", "fbx", "obj")}, name="Crate", placement=(rotation, move))
+    result = convert(path, {fmt: tmp_path / fmt for fmt in ("glb", "fbx", "obj")}, name="Crate", placement=(rotation, move, scale))
     assert result["glb"]["files"] == ["Crate.glb"] and result["fbx"]["files"] == ["Crate.fbx"]
     for file in (tmp_path / "glb" / "Crate.glb", tmp_path / "fbx" / "Crate.fbx", tmp_path / "obj" / "Crate.obj"):
         source = load_source(file)

@@ -65,7 +65,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | Method | Path | What |
 |---|---|---|
 | POST | `/api/projects/{project}/props` | add a prop |
-| PATCH / DELETE | `…/{prop_id}` | change name, stage settings or `placement` / delete (moved to `deleted/`) |
+| PATCH / DELETE | `…/{prop_id}` | change name, stage settings, `placement` or `height_m` (metres, 0.001 to 1000, or `null`) / delete (moved to `deleted/`) |
 | POST | `/api/projects/{project}/deleted/{name}/restore` | undo a delete |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
