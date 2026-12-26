@@ -212,3 +212,14 @@ def test_a_job_that_ended_stays_listed_however_long_the_queue_is(tmp_path: Path)
     queue._prune()                                  # the oldest ended one goes, and nothing that waits
     listed = {job["id"] for job in queue.list()}
     assert "failed" not in listed and "done0" in listed and len(listed) == 2 * jobs.JOB_HISTORY + 10
+
+
+def test_a_long_job_stays_listed_when_many_later_ones_ended_before_it(tmp_path: Path) -> None:
+    """The artist cancels a long queue while its first job runs: that one ends last, so it is the last to go."""
+    queue = jobs.JobQueue(None, projects.ProjectStore(tmp_path / "projects"), None, {}, None)
+    for n in range(jobs.JOB_HISTORY + 11):
+        queue._jobs[f"j{n}"] = jobs.Job(f"j{n}", "mesh", "pixal3d", "P", [], {}, status=jobs.QUEUED)
+    for n in (*range(1, jobs.JOB_HISTORY + 11), 0):
+        queue._finish(queue._jobs[f"j{n}"], jobs.CANCELLED, "")
+    queue._prune()
+    assert queue.get("j0") and len(queue.list()) == jobs.JOB_HISTORY and "j1" not in {j["id"] for j in queue.list()}

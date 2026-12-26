@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import itertools
 import logging
 import os
 import secrets
@@ -164,6 +165,7 @@ def commit_short_words() -> str | None:
     return COMMIT_SHORT.format(have=have / 1024, need=need / 1024) if have < need else None
 
 JOB_HISTORY = 50
+_ENDED = itertools.count(1)      # Job.end_order
 IDLE_POLL = 1.0     # seconds between looks at the queued jobs while some wait for an installation
 WAITING = "Waiting for the jobs before it…"
 WORK_DIR_RETRY = 2.0    # seconds before a job's scratch folder is removed a second time (a file was still open)
@@ -218,6 +220,7 @@ class Job:
     warnings: dict[str, str] = field(default_factory=dict)
     created: str = field(default_factory=now_iso)
     finished: str | None = None
+    end_order: int = 0      # counts up as jobs end (JobQueue._prune: `finished` has whole seconds only)
     cancel_requested: bool = False
     cut_short: int = 0      # props the cancel stopped half-way (counted in `done`, but not finished)
     prop_fraction: float = 0.0      # how far the prop being worked on is (a job that runs prop by prop)
@@ -510,11 +513,12 @@ class JobQueue:
         job.status, job.message, job.current_prop = status, message, None
         job.preview = None
         job.finished = now_iso()
+        job.end_order = next(_ENDED)
 
     def _prune(self) -> None:
-        """Only the last JOB_HISTORY ended jobs stay. The waiting ones do not count: with a long queue, a job would
+        """Only the JOB_HISTORY jobs that ended last stay. The waiting ones do not count: with a long queue, a job would
         else be gone before the page has read how it ended."""
-        finished = [j for j in self._jobs.values() if j.status not in ACTIVE]
+        finished = sorted((j for j in self._jobs.values() if j.status not in ACTIVE), key=lambda j: j.end_order)
         for job in finished[:max(0, len(finished) - JOB_HISTORY)]:
             del self._jobs[job.id]
 
