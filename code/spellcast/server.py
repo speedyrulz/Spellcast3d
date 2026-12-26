@@ -221,9 +221,10 @@ class Hub:
         return tp
 
     def busy_projects(self) -> set[str]:
-        """Projects with a job waiting or running, or an import or a save in progress: their files must
-        stay where they are (no rename, no tidying away)."""
-        return self.jobs.active_projects() | {p for p, n in self.importing.items() if n}
+        """Projects with a job waiting or running, an import or a save in progress, or an Omni-Texture being made
+        again (fading): their files must stay where they are (no rename, no tidying away)."""
+        return (self.jobs.active_projects() | {p for p, n in self.importing.items() if n}
+                | {p for p, _prop_id in list(self.fading)})
 
     def check_omnitexture_idle(self, project: str, prop_id: str) -> None:
         """409 while the prop's steps may change (check_steps_stay) or a hand painting of it is being saved: before

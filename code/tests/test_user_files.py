@@ -208,3 +208,16 @@ def test_a_tools_output_is_read_on_when_its_log_cannot_be_written(monkeypatch: p
     assert not pump.is_alive() and tool.lines[-1] == "step 19999"
     assert (seen[0], len(seen)) == ("step 0", 20000)
     assert "step 0\n" not in FullForAMoment.text and FullForAMoment.text.endswith(" step 19999\n")
+
+
+def test_a_project_is_not_renamed_while_an_omnitexture_of_it_is_changed(store: ProjectStore, tmp_path: Path) -> None:
+    """A fade or a picture taken off is no job, yet it writes into the project's folder."""
+    app = create_app(adapters={}, settings=SettingsStore(user_file=tmp_path / "settings.json"), store=store,
+                     logs_dir=tmp_path / "logs", prompt_library=tmp_path / "library.json")
+    with TestClient(app, base_url="http://127.0.0.1:7770", client=("127.0.0.1", 5000)) as client:
+        hub = app.state.hub
+        hub.fading.add(("Demo", "p_00000001"))
+        assert hub.busy_projects() == {"Demo"}
+        assert client.post("/api/projects/Demo/rename", json={"name": "Other"}).status_code == 409
+        hub.fading.clear()
+        assert client.post("/api/projects/Demo/rename", json={"name": "Other"}).status_code == 200

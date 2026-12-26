@@ -2565,7 +2565,7 @@ class ProjectStore:
                 detail = patch.get("detail") if isinstance(patch.get("detail"), dict) else None
                 block["detail"] = detail
                 if was_detail and was_detail != (detail or {}).get("file") and not patch.get("refined"):
-                    _unlink_quietly(self.prop_dir(project, prop_id) / PurePosixPath(was_detail))
+                    self._remove_file(project, prop_id, was_detail)
                 block.pop("sculpted", None)
                 kept = self.prop_dir(project, prop_id) / "mesh"
                 if block.pop("unsculpted", None):       # the model before this one, as IT was made
@@ -3331,10 +3331,14 @@ class ProjectStore:
         return f"{folder}/{path.name}"
 
     def _remove_file(self, project: str, prop_id: str, rel: str | None) -> None:
+        """Deletes a file of the prop that its record names, when it can be deleted now. The record may come from
+        another PC: a path that leads out of the prop's own folder deletes nothing."""
         if not rel:
             return
         try:
-            self.resolve_file(project, f"props/{prop_id}/{rel}").unlink()
+            file = self.resolve_file(project, f"props/{prop_id}/{rel}")
+            if file.is_relative_to(self.prop_dir(project, prop_id).resolve()):
+                file.unlink()
         except (ProjectError, OSError):
             pass
 

@@ -191,3 +191,18 @@ def test_a_refinement_that_cannot_save_its_model_leaves_the_detail_with_the_mode
     assert store.get_prop("P", pid)["mesh"] == prop["mesh"] and (folder / DETAIL).read_bytes() == b"ORIGINAL"
     again = adapter._request(prop, {"refine": True, "refiner": "direct3d"}, folder)
     assert again.body["refine_detail"] == str((folder / DETAIL).resolve())
+
+
+@pytest.mark.parametrize("outside", ["../../../../mine.npz", "../other/mesh.detail.npz", "ABSOLUTE"])
+def test_a_record_that_names_a_detail_outside_the_prop_deletes_nothing(tmp_path: Path, outside: str) -> None:
+    """A project can come from another PC: what its project.json calls the model's detail may lead anywhere."""
+    store, pid, folder = a_prop(tmp_path)
+    if outside == "ABSOLUTE":
+        outside = str(tmp_path / "mine.npz")
+    victim = Path(os.path.normpath(folder / outside))
+    victim.parent.mkdir(parents=True, exist_ok=True)
+    if not victim.exists():
+        victim.write_bytes(b"MINE")
+    store.apply_stage_patch("P", pid, "mesh", {"glb": MODEL, "detail": {"file": outside, "faces": 1}})
+    store.apply_stage_patch("P", pid, "mesh", {"glb": MODEL})        # the model made anew: its old detail goes
+    assert store.get_prop("P", pid)["mesh"]["detail"] is None and victim.is_file()

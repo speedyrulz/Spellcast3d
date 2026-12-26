@@ -503,7 +503,7 @@ class JobQueue:
     def _job(self, job_id: str) -> Job:
         job = self._jobs.get(job_id)
         if job is None:
-            raise JobError("That job is not known (the list only keeps the last 50 jobs).", 404)
+            raise JobError("That job is not known (the list only keeps the last 50 that ended).", 404)
         return job
 
     def _finish(self, job: Job, status: str, message: str) -> None:
@@ -512,8 +512,10 @@ class JobQueue:
         job.finished = now_iso()
 
     def _prune(self) -> None:
+        """Only the last JOB_HISTORY ended jobs stay. The waiting ones do not count: with a long queue, a job would
+        else be gone before the page has read how it ended."""
         finished = [j for j in self._jobs.values() if j.status not in ACTIVE]
-        for job in finished[:max(0, len(self._jobs) - JOB_HISTORY)]:
+        for job in finished[:max(0, len(finished) - JOB_HISTORY)]:
             del self._jobs[job.id]
 
     def _next_job(self) -> Job | None:
