@@ -98,3 +98,10 @@ In *Settings → Advanced*. These are kept in this browser only:
 - **Show tooltips**: the explanations shown when the pointer rests on something. Error messages always show.
 - **Faster 3D view: no anti-aliasing**: slightly jagged edges, but about a third less work for the graphics chip that
   draws the page. Useful on a high-resolution screen driven by a processor's built-in graphics.
+- **Tell me when the queue is finished** (off at first): a system notification when a queue that took a minute or more
+  ends, or when a job fails, while you're in another window or tab. Your browser asks for permission once. The page has
+  to stay open, and the notification can come a little late when its tab is in the background. Browsers only allow
+  notifications at the usual `http://127.0.0.1` address or over https.
+
+Whether that is on or off, the tab's title shows how far the jobs of all your projects are, and then a ✓ or ⚠ until you
+come back.

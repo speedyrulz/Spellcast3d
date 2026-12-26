@@ -12,6 +12,7 @@ import { restartTool, toggleTool } from '../actions.js';
 import { field, segmented, toggle } from '../controls.js';
 import { attempt, confirmDialog, modal, toast, toastError } from '../ui.js';
 import { licenseChip } from '../licenses.js';
+import { alertsOn, askToAlert, setAlerts } from './alerts.js';
 import { logTail, openLogsFolder } from './logtail.js';
 import { motionPref, setMotionPref } from './anim.js';
 import { plainEdges, setPlainEdges } from './graphics.js';
@@ -42,6 +43,8 @@ export async function openSettings(section = 'advanced') {
   let motion = motionPref();
   let tooltips = tooltipsOn();
   let plain = plainEdges();
+  let alerts = alertsOn();
+  const alertsSwitch = alertsField((v) => { alerts = v; }, alerts);
   const dirs = h('textarea', {
     class: 'input mono', rows: 3, spellcheck: 'false',
     placeholder: 'D:\\AI\\models\\Stable-diffusion',
@@ -75,7 +78,8 @@ export async function openSettings(section = 'advanced') {
           'The 3D model is drawn without smoothing its edges, so they look a little jagged: about a third less work '
           + 'for the graphics chip that draws this page, and less of its memory. Worth it when the 3D view feels '
           + 'slow - a high-resolution screen driven by the processor’s built-in graphics. The page loads again '
-          + 'when you save. Only this browser remembers the choice.'))),
+          + 'when you save. Only this browser remembers the choice.'),
+        alertsSwitch.el)),
     h('details', { class: 'fold settings-fold', open: section === 'diagnostics' },
       h('summary', null, 'Debugging'),
       diag.el),
@@ -93,9 +97,13 @@ export async function openSettings(section = 'advanced') {
       {
         label: 'Save', kind: 'primary',
         onclick: async (close) => {
+          // Saving now would keep the alerts off, whatever the artist answers afterwards.
+          if (alertsSwitch.holdSave()) return;
           const ckpt = dirs.value.split(/\r?\n/).map((l) => l.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
           // What this browser keeps: applied at once, no restart.
-          const moved = motion !== motionPref() || tooltips !== tooltipsOn() || plain !== plainEdges();
+          const moved = motion !== motionPref() || tooltips !== tooltipsOn() || plain !== plainEdges()
+            || alerts !== alertsOn();
+          if (alerts !== alertsOn()) setAlerts(alerts);
           if (motion !== motionPref()) setMotionPref(motion);
           if (tooltips !== tooltipsOn()) setTooltips(tooltips);
           // But for the 3D view's anti-aliasing, which a view's canvas is made with: kept once everything else is
@@ -134,6 +142,47 @@ export async function openSettings(section = 'advanced') {
   });
   closeDialog = () => close(false);
   done.then(() => diag.stop());
+}
+
+/**
+ * The queue alerts' switch: it goes on only once the browser allows notifications, and says why when it does not.
+ * -> {el, holdSave()}: true, and says so, while the switch is on and the browser's question is still open.
+ */
+function alertsField(onChange, checked) {
+  // Said in the dialog itself: a toast would lie behind it.
+  const why = h('div', { class: 'banner warn inline', role: 'alert', hidden: true });
+  let asking = false;
+  const say = (text) => {
+    why.replaceChildren(icon('alert'), h('div', null, text));
+    why.hidden = false;
+  };
+  const el = toggle(checked, async (v) => {
+    why.hidden = true;
+    if (!v) {
+      onChange(false);
+      return;
+    }
+    asking = true;
+    const refused = await askToAlert();
+    asking = false;
+    why.hidden = true;
+    if (refused) {
+      el.input.checked = false;
+      say(refused);
+    }
+    onChange(!refused && el.input.checked);     // (unticked again while the browser was asking: off)
+  }, 'Tell me when the queue is finished',
+  'A system notification when a queue that took a minute or more ends, or when a job fails, while you are in another '
+  + 'window or tab. This page has to stay open. The tab’s title shows the progress whether this is on or off. Only '
+  + 'this browser remembers the choice.');
+  const holdSave = () => {
+    if (!asking || !el.input.checked) return false;
+    say('The browser is still asking about notifications (it may only show a small icon in the address bar). Answer '
+      + 'it, or turn “Tell me when the queue is finished” off, then save.');
+    why.scrollIntoView?.({ block: 'nearest' });
+    return true;
+  };
+  return { el: h('div', { class: 'stack' }, el, why), holdSave };
 }
 
 /** Tools read these settings only when they start: offer to restart the ones running with the old values. */

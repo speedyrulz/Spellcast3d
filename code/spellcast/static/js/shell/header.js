@@ -14,6 +14,7 @@ import { createProject, openProject, renameProject } from '../actions.js';
 import { attempt } from '../ui.js';
 import { shake } from './anim.js';
 import { hideTip, popupMenu, showTip } from './popups.js';
+import { setTitle } from './alerts.js';
 import { openSettings } from './settings.js';
 import { openSpace } from './space.js';
 import { mountInstallCard } from './install.js';
@@ -106,7 +107,7 @@ export function mountHeader(host) {
     if (!menuWrap.querySelector('.pm-edit')) name.textContent = p.name;
     trigger.setAttribute('aria-label', `Project ${p.name}`);
     dot.hidden = !isUntitled();
-    document.title = `${p.name} · Spellcast3D`;
+    setTitle(`${p.name} · Spellcast3D`);    // (the queue's progress goes in front of it: alerts.js)
   }
 
   /** Turns the name in the header into a text field ("Save as…", "Rename…"). */

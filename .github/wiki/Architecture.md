@@ -194,7 +194,7 @@ Every change is a read-modify-write of `project.json` under one lock, written at
 | `js/store.js` | shared state and a tiny event bus (`status`, `projects`, `project`, `prop`, `jobs`, `models`) |
 | `js/api.js` | the hub API; every error becomes an `ApiError` carrying the hub's user-facing `detail` |
 | `js/actions.js` | everything that talks to the hub: projects, props, autosave, jobs and polling, status poll |
-| `js/shell/` | the shell: header, props column, workbench, stage transitions, settings, install card, status line |
+| `js/shell/` | the shell: header, props column, workbench, stage transitions, settings, install card, status line, queue alerts |
 | `js/stages/` | one view per stage (`images.js`, `mesh.js`, `refine.js`, `omnitexture.js`, `retopo.js`, `projection.js`, `pivots.js`, `export.js`) and their tools (slicer, marks, masks, paint bars, the Move / Rotate bar…) |
 | `js/stages/rules.js` | the stage rules as **pure functions** (freshness, what a button queues, names), tested in Node |
 | `js/viewer3d.js`, `js/paint3d.js` | the shared three.js viewer and GPU texture painting |
