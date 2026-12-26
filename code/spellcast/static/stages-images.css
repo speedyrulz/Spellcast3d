@@ -200,7 +200,7 @@
 }
 .sv-cand-x .icon { width: 12px; height: 12px; stroke-width: 2.4; }
 .sv-cand:hover .sv-cand-x, .sv-cand:has(:focus-visible) .sv-cand-x { opacity: 1; }
-.sv-cand-x:hover { background: var(--bad); border-color: var(--bad); color: #fff; scale: 1.15; }
+.sv-cand-x:hover { background: var(--bad-deep); border-color: var(--bad-deep); color: #fff; scale: 1.15; }
 /* Pictures with see-through parts (Qwen-Image 2.1's transparent backgrounds, examples with transparency): a
    quiet checkerboard shows there, like the picture's own box. */
 .sv-cand img, .sv-slot img, .sv-ref img {
@@ -259,7 +259,7 @@
 .sl-move .icon, .sl-del .icon { width: 13px; height: 13px; stroke-width: 2.2; }
 .sl-move:hover, .sl-move.moving { background: var(--view); color: #11141a; }
 .sl-move.moving { cursor: grabbing; }
-.sl-del:hover { background: var(--bad); border-color: var(--bad); color: #fff; }
+.sl-del:hover { background: var(--bad-deep); border-color: var(--bad-deep); color: #fff; }
 /* The dots on a slice's four corners (--x, --y), while slicing: pressed and dragged, one resizes the slice from its
    corner. The dot is half the move button's side - a quarter of its area - in the view's colour; what takes the press
    is as big as that button. Where a dot and a slice's buttons meet, the buttons are on top. */
@@ -304,7 +304,7 @@
 .sl-acts > :is(.sl-save, .sl-copy:not(.sl-save + .sl-copy)) { margin-left: 39px; }
 :is(.sl-save, .sl-copy).done, :is(.sl-save, .sl-copy).done .icon { color: var(--ok); }
 .sl-toggle.on { border-color: transparent; background: var(--accent-deep); color: #fff; }
-.sl-toggle.on:hover { background: #7466ff; }
+.sl-toggle.on:hover { background: #6c5dff; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4); }
 .sl-toggle.on .icon { color: #fff; }
 .sl-clear { width: 30px; height: 30px; }
 
@@ -463,7 +463,7 @@ div.sv-slot.filled:hover { border-color: var(--line-2); background: var(--field)
 }
 .sv-ref-x .icon { width: 13px; height: 13px; stroke-width: 2.2; }
 .sv-ref:hover .sv-ref-x, .sv-ref-x:focus-visible { opacity: 1; }
-.sv-ref-x:hover { background: var(--bad); }
+.sv-ref-x:hover { background: var(--bad-deep); }
 .sv-ref-add {
   display: grid; place-items: center; padding: 0; border: 1.5px dashed var(--line-2); background: transparent;
   color: var(--accent-2); cursor: pointer; transition: border-color 0.15s, background 0.15s;
@@ -565,7 +565,7 @@ div.sv-slot.filled:hover { border-color: var(--line-2); background: var(--field)
   width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 50%;
   background: transparent; color: var(--text-2); cursor: pointer; transition: background 0.12s, color 0.12s;
 }
-.mk-wipe:hover { background: var(--bad); color: #fff; }
+.mk-wipe:hover { background: var(--bad-deep); color: #fff; }
 .mk-wipe .icon { width: 15px; height: 15px; }
 /* The markers' corner: the tools' glass, then the markers' (.mk-bar keeps its own look, in other stages too). */
 .mk-tools { position: absolute; right: 12px; bottom: 10px; z-index: 3; display: flex; align-items: center; gap: 10px; }

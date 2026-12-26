@@ -55,6 +55,11 @@
 .ex-box > .progress { width: 100%; }
 .ex-problems { margin: 0; padding-left: 18px; color: var(--warn); font-size: 12.5px; line-height: 1.45; }
 .ex-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The game folder's row on it (gamefolder.js). */
+.gf-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.gf-path { font-size: 12.5px; color: var(--text); }
+.gf-path, .gf-line, .ex-problems { overflow-wrap: anywhere; }
+.gf-names { white-space: pre-line; }
 
 /* ---- painting a model in the viewport: Projection's bake, Omni-Texture's result (js/stages/paintbar.js, paint3d.js) */
 
@@ -341,7 +346,7 @@
 .ot-x .icon { width: 12px; height: 12px; stroke-width: 2.4; }
 .ot-tile:hover .ot-x, .ot-x:hover, .ot-x:focus-visible { opacity: 1; }
 .ot-x:disabled, .ot-tile:hover .ot-x:disabled { opacity: 0.4; cursor: wait; }
-.ot-x:hover:not(:disabled) { background: var(--bad); border-color: var(--bad); color: #fff; scale: 1.15; }
+.ot-x:hover:not(:disabled) { background: var(--bad-deep); border-color: var(--bad-deep); color: #fff; scale: 1.15; }
 .ot-fade { display: flex; align-items: center; gap: 10px; margin-top: 10px; user-select: none; }
 .ot-fade-label, .ot-fade-value { font-size: 12.5px; color: var(--text-2); white-space: nowrap; }
 .ot-fade-value { min-width: 28px; text-align: right; font-variant-numeric: tabular-nums; }

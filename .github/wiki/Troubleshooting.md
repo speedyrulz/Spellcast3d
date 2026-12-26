@@ -134,6 +134,19 @@ Every save writes `project.json` safely to disk and keeps the previous version a
   long. Rename the file in the project's folder.
 - **"There is not enough disk space":** a backup can take as much space as the project itself.
 
+### Files are missing in my game folder
+
+The Export page says why. `exports` has all of them.
+
+- **"…not what Spellcast3D last put there":** you changed the file there, or it came from somewhere else. Press
+  **Replace them…** if you don't need it.
+- **"…open in another program or write-protected":** close it in the engine, or check it out in Perforce, then export
+  again.
+- **"The game folder is not there now":** connect the drive, or choose the folder again.
+- **"Spellcast3D may not write into that folder":** on Windows, *Controlled folder access* may block it. Allow
+  Spellcast3D's `python.exe` there, or pick another folder.
+- **"…leads to another place now":** a folder on the way became a link. Choose it again.
+
 ### The 3D view is slow in the browser
 
 Turn on *Settings → Advanced → Faster 3D view: no anti-aliasing*. This helps most on high-resolution screens driven by a

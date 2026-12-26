@@ -51,10 +51,11 @@ Some add keys of their own: `code` (Hi3D, Direct3D-V3), `engine` (FLUX.3), `fini
 | POST | `/api/projects/open-last` | open the project used last (or a fresh untitled one) |
 | GET / PATCH | `/api/projects/{project}` | read / change a project (`ui`, 3D-Refine's settings `refine`, sampler `steps`, `export`: `{"engine": null \| "unreal" \| "unity" \| "godot" \| "blender", "collision": true \| false}`, each key given replaces the project's). A PATCH with nothing in it only reads |
 | POST | `/api/projects/{project}/rename` | rename (also renames its export folder) |
-| POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone; `{"export": {"engine": …, "collision": …}}` saves for that instead of the project's own choice) |
+| POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone; `{"export": {"engine": …, "collision": …}}` saves for that instead of the project's own choice). With a game folder the answer has `game`: `folder`, `pick`, `copied`, `same`, `kept`, `problems`; `{"replace": {"pick": …, "files": [names from kept]}}` then replaces those files there |
 | GET | `/api/projects/{project}/floor` | what standing every prop on the floor would do: `moves` (prop ids), `own` (those of them moved before), `standing` (how many stand there already), `problems` (`[{"id", "why"}]`). Changes nothing |
 | POST | `/api/projects/{project}/floor` | `{"props": [ids]}`: stand those on the floor, in one write; answers with `moved` and `problems` |
 | POST | `/api/projects/{project}/floor/undo` | put the props such calls moved back where they stood before the first of them; answers with `moved` and `left` (how many were placed again since). 409 when there is none |
+| GET / POST / DELETE | `/api/projects/{project}/game-folder` | the project's game folder: read it / ask for it in the folder window of this computer / forget it. No request can name a path; POST and DELETE are for local requests only |
 | POST | `/api/projects/{project}/import-folder` | make props from a folder of pictures |
 | POST | `/api/projects/{project}/draft` | the draft prop |
 | POST | `/api/pick-folder` | open the native folder picker (local requests only) |

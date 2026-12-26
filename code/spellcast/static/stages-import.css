@@ -80,7 +80,7 @@
   border: 0; border-radius: 6px; background: rgba(12, 14, 18, 0.82); color: var(--text); cursor: pointer;
   transition: background 0.12s;
 }
-.ip-x:hover:not(:disabled) { background: var(--bad); }
+.ip-x:hover:not(:disabled) { background: var(--bad-deep); }
 .ip-x:disabled { opacity: 0.5; cursor: default; }
 .ip-x .icon { width: 13px; height: 13px; stroke-width: 2.2; }
 /* The slot shows a part of a bigger picture (a slice made in the slicer). */

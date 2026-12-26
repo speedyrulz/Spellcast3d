@@ -40,6 +40,8 @@ HARMLESS = frozenset({
     ("PATCH", "/api/projects/{project}"),
     ("POST", "/api/projects/{project}/draft"),
     ("POST", "/api/projects/{project}/backup"),             # (says itself that one runs)
+    ("POST", "/api/projects/{project}/game-folder"),        # (kept apart from the project, on this PC)
+    ("DELETE", "/api/projects/{project}/game-folder"),
     ("PUT", f"{_PROP}/thumbs/{{stage}}"),
     ("PUT", f"{_PROP}/projection/paint"),
     ("PUT", f"{_PROP}/omnitexture/paint"),

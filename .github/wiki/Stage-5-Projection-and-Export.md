@@ -211,5 +211,26 @@ did, and the panel lists anything that could not be saved.
 The file manager doesn't open by itself: press **Open the exports folder**, then drag the files into your game engine.
 **Export all again** saves once more.
 
+### Your game folder
+
+**Game folder**, on the Export page, lets **Export all** put the files straight into your game project. Press
+**Choose folder…** and pick a folder there, for example `Assets/Props`. Everything is still saved into `exports` first.
+
+- Each prop gets a folder of its own, as in `exports`. Pick your engine under
+  [Made for](#made-for-your-game-engine) as well: with *All formats* the engine would get each model three times.
+- The high poly (`H_`) files go there too.
+- A file is replaced only while it is still what Spellcast3D last put there for that prop. Files that did not change are
+  left alone.
+- A file you changed there, one from somewhere else, or one that now belongs to another prop of the same name stays.
+  The page says so, and **Replace them…** lists all these files and asks you first.
+- **Nothing there is ever deleted.** After you rename or delete a prop, or change *Made for*, the old files stay:
+  remove them in your engine.
+- The folder belongs to this project on this PC. It is not in the project's files, so a backup opened elsewhere starts
+  without one.
+- It can only be chosen and filled from a page opened at `127.0.0.1` on the PC Spellcast3D runs on.
+- A whole drive, or a folder of Spellcast3D itself, can't be picked.
+- The **.glb**, **.fbx** and **.obj** buttons save into `exports` only.
+- Whether the engine imports the changed files by itself is up to the engine.
+
 The viewport shows each prop's finished model where it stands in its saved files (see [All Pivots](All-Pivots)).
 Rigging (skeletons for characters) is planned.

@@ -1,15 +1,16 @@
 """Routes of a project's own upkeep, apart from server.py (whose create_app registers them): the disk space it uses and
-the removal of its deleted props for good (space.py), a prop duplicated (propcopy.py), and every prop stood on the floor
-at once (floor.py)."""
+the removal of its deleted props for good (space.py), a prop duplicated (propcopy.py), every prop stood on the floor
+at once (floor.py), and the project's game folder (gamefolder.py)."""
 
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Request
 
-from . import floor, propcopy, space
+from . import dialogs, floor, gamefolder, propcopy, space
 from .projects import ProjectError
 
 if TYPE_CHECKING:
@@ -17,9 +18,28 @@ if TYPE_CHECKING:
 
 BEING_WORKED_ON = ("This prop is being worked on: a job of it waits or runs. Duplicate it once that is done, or cancel "
                    "the job first.")
+ONLY_HERE = "The game folder can only be chosen on the computer Spellcast3D runs on."
+PICKING = "The window to choose a folder is open already. If you do not see it, look behind the browser."
+PICK_TITLE = "Choose a folder in your game project, then press Open"
+
+
+def from_this_computer(request: Request) -> bool:
+    """Whether the hub's own page on this computer asks, also while the hub listens for others (--host), when nothing
+    else checks that (server.local_only). A request that says it was passed on by a proxy never counts: who asked is
+    only the proxy's word then. A proxy on this computer that does not say so cannot be told from a page here."""
+    from .server import LOCAL_CLIENTS, LOOPBACK_NAMES, OWN_SITE, _host_name
+
+    origin, site = request.headers.get("origin"), request.headers.get("sec-fetch-site")
+    return (request.client is not None and request.client.host in LOCAL_CLIENTS
+            and "x-forwarded-for" not in request.headers and "forwarded" not in request.headers
+            and _host_name(request.headers.get("host", "")) in LOOPBACK_NAMES
+            and (origin is None or _host_name(origin) in LOOPBACK_NAMES) and (site is None or site in OWN_SITE))
 
 
 def register(app: FastAPI, hub: Hub) -> None:
+    folders = hub.game_folders = gamefolder.GameFolders(
+        Path(hub.settings.user_file).with_name(gamefolder.FILE_NAME), hub.store)
+
     async def remove(project: str, names: list[Any] | None, leftovers: bool = False) -> dict[str, Any]:
         """space.remove_deleted off the event loop, refused while the project is busy: a tool's late files are
         recognised by the prop's folder in deleted/ alone. The project is busy itself until it is done (no rename)."""
@@ -113,3 +133,43 @@ def register(app: FastAPI, hub: Hub) -> None:
                     return await asyncio.to_thread(propcopy.duplicate_prop, hub.store, project, prop_id, check_no_job)
             finally:
                 hub.copying.discard((project, prop_id))
+
+    # ---- the game folder (gamefolder.py): {"local": whether this page may choose it, "folder": its path or null,
+    # "problem": why nothing can be put there now, or null}. No request names a folder: the window alone does.
+    @app.get("/api/projects/{project}/game-folder")
+    def game_folder(project: str, request: Request) -> dict[str, Any]:
+        """The project's game folder. A page on another computer learns nothing of it."""
+        if not from_this_computer(request):
+            hub.store.get_project(project)              # 404 first
+            return {"local": False, "folder": None, "problem": None}
+        return {"local": True, **folders.state(project)}
+
+    @app.post("/api/projects/{project}/game-folder")
+    async def choose_game_folder(project: str, request: Request) -> dict[str, Any]:
+        """Asks for it in the hub's folder window (on this computer only; a body is not looked at) -> as it is then,
+        unchanged after Cancel."""
+        if not from_this_computer(request):
+            raise ProjectError(ONLY_HERE, 403)
+        why_not = dialogs.unavailable()
+        if why_not:
+            raise ProjectError(why_not, 409)
+        if folders.picking:
+            raise ProjectError(PICKING, 409)
+        folders.picking = True
+        try:
+            await asyncio.to_thread(hub.store.get_project, project)     # 404 before a window opens
+            picked = await asyncio.to_thread(dialogs.pick_folder, PICK_TITLE)
+        finally:
+            folders.picking = False
+        if picked:
+            await asyncio.to_thread(folders.choose, project, picked)
+        return {"local": True, **await asyncio.to_thread(folders.state, project)}
+
+    @app.delete("/api/projects/{project}/game-folder")
+    def forget_game_folder(project: str, request: Request) -> dict[str, Any]:
+        """The project has none any more. What is in the folder stays."""
+        if not from_this_computer(request):
+            raise ProjectError(ONLY_HERE, 403)
+        hub.store.get_project(project)                  # 404 first
+        folders.forget(project)
+        return {"local": True, **folders.state(project)}

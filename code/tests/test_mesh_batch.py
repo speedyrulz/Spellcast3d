@@ -181,13 +181,13 @@ def test_props_wait_work_and_rest_step_by_step_and_each_model_is_there_at_once(t
 
             running = [s for s in seen if s["status"] == "running"]
             for prop_id in ids:
-                steps = [s["props"][prop_id]["state"] for s in running]
+                steps = [s["props"][prop_id]["state"] for s in seen]    # (the job can end with its last prop)
                 order = [state for i, state in enumerate(steps) if i == 0 or state != steps[i - 1]]
                 assert order[0] == "waiting" and order[-1] == "done", order
                 assert set(order) == {"waiting", "working", "resting", "done"}, order
                 assert order.count("waiting") == 1 and order.count("done") == 1     # neither comes back
                 assert order.count("resting") >= 3, order                           # it rests between its steps
-                fractions = [s["props"][prop_id]["fraction"] for s in running]
+                fractions = [s["props"][prop_id]["fraction"] for s in seen]
                 assert fractions == sorted(fractions) and fractions[-1] == 1.0
             # They interleave: while one is worked on, another one that has begun waits for its next step.
             assert any(sorted(states(s)) == ["resting", "resting", "working"] for s in running)

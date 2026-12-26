@@ -28,8 +28,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, config, dialogs, exports, gpu, model_downloads, multiview, paths, projectroutes, projectzip,
-               promptlib, propfiles, toolwatch, ziproutes)
+from . import (__version__, config, dialogs, exports, gamefolder, gpu, model_downloads, multiview, paths, projectroutes,
+               projectzip, promptlib, propfiles, toolwatch, ziproutes)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
 from .install import sdcpp as engine_pin
@@ -189,6 +189,7 @@ class Hub:
     # project (casefold) -> requests that change it, under way now (ziproutes.holds_still): a backup waits for them
     changing: collections.Counter[str] = field(default_factory=collections.Counter)
     transfers: ziproutes.Transfers = field(init=False)
+    game_folders: gamefolder.GameFolders = field(init=False)     # (projectroutes.register makes it)
     procman: ProcessManager = field(init=False)
     jobs: JobQueue = field(init=False)
     client: httpx.AsyncClient = field(init=False)
@@ -1112,7 +1113,9 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         """{"name"}: name (or rename) the project; its folder gets the new name."""
         if project in hub.busy_projects():
             raise ProjectError(PROJECT_BUSY, 409)
-        return await asyncio.to_thread(hub.store.rename_project, project, body.get("name"))
+        renamed = await asyncio.to_thread(hub.store.rename_project, project, body.get("name"))
+        await asyncio.to_thread(hub.game_folders.renamed, project, renamed["id"])
+        return renamed
 
     # ---- saving models into exports/<project>/<prop>/ (exports.py) --------------------------
     async def saving(project: str, save: Callable[[], exports.Saved]) -> exports.Saved:
@@ -1154,18 +1157,33 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         return saved.answer(opened)
 
     @app.post("/api/projects/{project}/export-all")
-    async def export_all(project: str, body: dict[str, Any] | None = Body(None)) -> dict[str, Any]:
+    async def export_all(project: str, request: Request,
+                         body: dict[str, Any] | None = Body(None)) -> dict[str, Any]:
         """Both versions of every prop - its low poly (the bake, else the retopo) as L_ files and its high poly as
         H_ files - into the project's export folder, each prop in its own folder there - or {"props": [prop ids]}
         those alone (the Export page saves them one by one, to say how far it is); {"export": {"engine", "collision"}}
         is what they are saved for, each key given instead of the project's own (one saving stays the same to its last
         prop, whatever another tab picks meanwhile) -> {"folder", "folder_path", "files", "props", "opened": false,
-        "warnings"}. The folder is not opened: the Export page has the button that opens it."""
+        "warnings"}. The folder is not opened: the Export page has the button that opens it.
+
+        With a game folder they are put there too, and the answer has "game": {"folder", "pick", "copied", "same",
+        "kept", "problems"} (gamefolder.GameFolders.copy). {"replace": {"pick", "files"}} is the artist's yes to
+        replacing the files an earlier answer named in "kept"."""
         only = (body or {}).get("props")
         if only is not None and not (isinstance(only, list) and all(isinstance(i, str) for i in only)):
             raise ProjectError("Name the props to save by their ids.")
-        saved = await saving(project, lambda: hub.exporter.save_all(project, only, (body or {}).get("export")))
-        return {**saved.answer(False), "props": saved.props, "warnings": saved.warnings}
+        here = projectroutes.from_this_computer(request)
+        put: dict[str, Any] = {}
+
+        def save() -> exports.Saved:
+            saved = hub.exporter.save_all(project, only, (body or {}).get("export"))
+            game = hub.game_folders.copy(project, saved, replace=(body or {}).get("replace"), here=here)
+            if game is not None:            # (the project has a game folder)
+                put["game"] = game
+            return saved
+
+        saved = await saving(project, save)
+        return {**saved.answer(False), "props": saved.props, "warnings": saved.warnings, **put}
 
     @app.post("/api/pick-folder")
     async def pick_folder(request: Request) -> dict[str, Any]:

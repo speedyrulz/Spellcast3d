@@ -14,6 +14,7 @@
 /code/logs/
 /code/tmp/
 /code/settings.json
+/code/game-folders.json
 # The artist edits it (made from code/spellcast/config-template.ini); tools/update.bat's `git reset --keep` would
 # refuse to update over an edited tracked file. (Big downloads the installer keeps: code/venvs/downloads/.)
 /spellcast3d-config.ini
