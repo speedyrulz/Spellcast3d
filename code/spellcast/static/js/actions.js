@@ -31,11 +31,17 @@ async function refreshProjects() {
 
 const UNSAVED = 'Your latest changes are not saved yet. Make sure the black Spellcast3D console window is '
   + 'open, then try again.';
+const UNSAVED_BACKUP = 'Your latest changes are not saved yet, because this project is being backed up. Wait until the '
+  + 'backup is done, then try again.';
+/** Whether the hub refused only because it backs the project up (ziproutes.BEING_BACKED_UP): it can be sent again. */
+const backingUp = (e) => e.status === 409 && /^This project is being backed up/.test(e.message);
+let heldByBackup = false;    // why there are unsaved changes: a backup (begun in another tab), not a hub that is away
+const unsaved = () => (heldByBackup ? UNSAVED_BACKUP : UNSAVED);
 let openSeq = 0;   // only the project picked last is opened, whatever order the answers come in
 
 async function switchTo(seq) {
   await flushSettings();
-  if (hasUnsaved()) throw new Error(UNSAVED);   // they belong to the project on screen
+  if (hasUnsaved()) throw new Error(unsaved());   // they belong to the project on screen
   return seq === openSeq;
 }
 
@@ -156,9 +162,30 @@ export async function deleteProp(propId) {
   return deleted;
 }
 
+/**
+ * Sends everything changed a moment ago to the hub - settings and views, where the models stand and how tall they are,
+ * sculpted shapes, paintings - and resolves once it is in the project's files: before the files are copied
+ * (duplicateProp; shell/backup.js). Throws while something of it cannot be saved; `done` is what then did not happen
+ * to it ("Nothing was duplicated.").
+ */
+export async function saveEverything(done) {
+  const failed = placingFailed;
+  await flushSettings();
+  await placementsSaved();
+  await savesOnTheirWay.flushAll();
+  const { paintingNow, savePaintings } = await import('./stages/paintbar.js');   // (it imports this module)
+  await savePaintings();
+  if (hasUnsaved()) throw new Error(`${unsaved()} Nothing was ${done}.`);
+  if (placingFailed !== failed) {
+    throw new Error(`Where a model stands, or its height, could not be saved, so nothing was ${done}. Set it again, then try again.`);
+  }
+  if (savesOnTheirWay.size || paintingNow()) {
+    throw new Error(`Something you painted or sculpted is not saved yet, so nothing was ${done}. Close any program `
+      + 'that has a file of this project open, and make sure the black Spellcast3D console window is open, then try again.');
+  }
+}
+
 const duplicating = new Set();   // "project/propId" of the props being duplicated now
-const NOT_IN_FILES = 'Something you painted or sculpted is not saved yet, so nothing was duplicated. Close any program '
-  + 'that has a file of this project open, and make sure the black Spellcast3D console window is open, then try again.';
 
 /** Whether the hub is duplicating the prop now: its button waits, so that a second click makes no second copy. */
 export const isDuplicating = (propId) => duplicating.has(`${projectId()}/${propId}`);
@@ -173,13 +200,7 @@ export async function duplicateProp(propId) {
   if (duplicating.has(key)) return null;
   duplicating.add(key);
   try {
-    await flushSettings();
-    await placementsSaved();
-    await savesOnTheirWay.flushAll();
-    const { paintingNow, savePaintings } = await import('./stages/paintbar.js');   // (it imports this module)
-    await savePaintings();
-    if (hasUnsaved()) throw new Error(`${UNSAVED} Nothing was duplicated.`);
-    if (savesOnTheirWay.size || paintingNow()) throw new Error(NOT_IN_FILES);
+    await saveEverything('duplicated');
     const prop = await api('POST', `${propApi(project, propId)}/duplicate`);
     if (projectId() === project) await reloadProject();
     return projectId() === project ? prop : null;
@@ -325,10 +346,25 @@ export function queueSettings(propId, stage, patch) {
 
 const placingNow = {};   // propId -> {placement?, height_m?} just set here, until the hub has answered (applyPending)
 let placing = Promise.resolve();   // the placements and heights on their way to the hub, one after the other
+let placingFailed = 0;             // how many of them the hub did not take (saveEverything)
+const BACKUP_RETRY = 3000;         // how soon a change is sent again while the project is being backed up
 const heightAsked = {};   // "project/propId" -> {taken: the height the hub has, latest: the newest save of one}
 
 /** Resolves once every placement and height asked for so far is with the hub (before the props are saved with them). */
 export const placementsSaved = () => placing;
+
+/** PATCHes the prop. While its project is being backed up it is sent again every few seconds, until the hub takes it. */
+async function patchOnceBackedUp(project, propId, patch) {
+  for (;;) {
+    try {
+      return await api('PATCH', propApi(project, propId), patch);
+    } catch (e) {
+      if (!backingUp(e)) throw e;
+      sayHeld();
+      await new Promise((resolve) => setTimeout(resolve, BACKUP_RETRY));
+    }
+  }
+}
 
 /** `patch` ({placement} or {height_m}) kept on the prop at once and sent to the hub; `failed`: what the toast says. */
 function savePlaced(propId, patch, failed) {
@@ -342,9 +378,11 @@ function savePlaced(propId, patch, failed) {
   Object.assign(prop, patch);
   const now = { ...placingNow[propId], ...patch };    // (the one not answered yet stays kept too)
   placingNow[propId] = now;
-  placing = placing.then(() => api('PATCH', propApi(project, propId), patch)).then(() => {
+  placing = placing.then(() => patchOnceBackedUp(project, propId, patch)).then(() => {
+    unsavedWarned = false;
     if (height) height.taken = patch.height_m;
   }, (e) => {
+    placingFailed++;
     toast(`${failed}: ${e.message || e}`, 'error');
     if (height?.latest !== mine) return;
     // A height is a number the artist reads: the box goes back to what the files will be saved with.
@@ -382,7 +420,14 @@ export function queueViews(propId, views) {
   emit('prop', prop);
 }
 
-let unsavedWarned = false;   // one "not saved yet" toast per outage (the banner says the rest)
+let unsavedWarned = false;   // one "not saved yet" toast per outage (the banner says the rest), or per backup
+
+function sayHeld() {
+  if (unsavedWarned) return;
+  unsavedWarned = true;
+  toast('Not saved yet: this project is being backed up. Your changes are kept and saved as soon as the backup is '
+    + 'done. Leave this page open until then.', 'warn', 10000);
+}
 
 /** Edits the hub has not got yet (it could not be reached): a job must not start with the old values. */
 export const hasUnsaved = () => Object.keys(pending).length > 0 || Object.keys(pendingViews).length > 0;
@@ -412,11 +457,20 @@ function saved(project, prop) {
   if (changed) emit('prop', prop);
 }
 
-/** A save failed: kept (under any newer edit) when the hub was unreachable, else said and dropped. */
+/** A save failed: kept (under any newer edit) when the hub was unreachable or backs the project up, else said and dropped. */
 function notSaved(project, e, keep) {
+  if (projectId() === project && backingUp(e)) {
+    keep();
+    heldByBackup = true;
+    sayHeld();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(flushSettings, BACKUP_RETRY);
+    return false;
+  }
   // A 4xx (prop deleted, bad value) would fail forever: dropped. Unreachable / 5xx: kept.
   if (projectId() === project && (e.status === 0 || e.status >= 500)) {
     keep();
+    heldByBackup = false;
     if (!unsavedWarned) {
       unsavedWarned = true;
       toast(`Not saved yet: ${e.message} Your changes are kept and saved as soon as Spellcast3D answers again.`, 'error');
@@ -650,7 +704,7 @@ function finishJob(job, shown = new Set(), taken = new Set()) {
 export async function startJob(stage, propIds, { tool = null, params = null } = {}) {
   await flushSettings();
   await savesOnTheirWay.flushAll();     // a shape sculpted a moment ago is in its file before the job reads it
-  if (hasUnsaved()) throw new Error(`${UNSAVED} Nothing was started.`);
+  if (hasUnsaved()) throw new Error(`${unsaved()} Nothing was started.`);
   const body = { stage, project: projectId(), prop_ids: propIds };
   if (tool) body.tool = tool;
   if (params) body.params = params;

@@ -1,6 +1,7 @@
 # Project Files
 
-Where your work is stored, and how. Everything is plain files: back up a project by copying its folder.
+Where your work is stored, and how. Everything is plain files: back up a project with one click
+([below](#back-up-or-move-a-project)), or by copying its folder.
 
 ## The folders
 
@@ -36,6 +37,23 @@ The project menu's **Deleted props and disk space…** shows what each prop uses
 Nothing is removed by itself. While the project is being worked on, or while one of a prop's files is open in another
 program, the removal is refused. Folders in `deleted/` that end in `-orphan` are leftovers, not whole props; **Remove
 what is left** takes them.
+
+### Back up or move a project
+
+The project menu's **Back up as a zip…** packs the open project into one file in `exports/`, for example
+`Tavern 2026-12-26.zip`. Copy it to another drive or another PC.
+
+- **In it:** every prop with its pictures, prompts, 3D models, textures and results.
+- **Left out:** deleted props, AI models, your settings and saved exports. A Forge Neo checkpoint is only a name in the
+  project, so the other PC needs that file too.
+- Nothing in the project can change meanwhile. What you type, paint or sculpt in a second tab is saved once the backup
+  is done, so leave that tab open.
+- If you cancel, or something goes wrong, there is no zip: a backup is never half a project.
+- It holds your pictures and prompts. Think of that before you share it.
+
+**Open a backup…** asks for the zip and adds it as a project of its own. It never replaces one: if you already have a
+*Tavern*, it becomes *Tavern (2)*. A project folder you zipped yourself opens too. Only open backups from people you
+trust.
 
 ### Project names
 

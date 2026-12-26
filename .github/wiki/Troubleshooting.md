@@ -121,6 +121,19 @@ Every save writes `project.json` safely to disk and keeps the previous version a
 `project.json` can't be read, Spellcast3D falls back to the backup, and the damaged file is kept as
 `project.json.broken`.
 
+### A backup can't be made or opened
+
+- **No file window appears:** look behind the browser. On a computer without a desktop, or from another computer, unpack
+  the zip into the `projects` folder yourself, then reload the page.
+- **"This zip is packed in a way Spellcast3D cannot read":** Windows does so with files over 2 GB when you zip a folder
+  yourself. Unpack it into `projects` by hand.
+- **"…holds something no backup of Spellcast3D has":** the zip was changed, or made by something else. Don't open it
+  unless you know where it comes from.
+- **"A part of this project is a link to another place":** put the real files where the link is, then try again.
+- **"…with the file name … could not be opened again":** Windows can't have a file with that name, or its path is too
+  long. Rename the file in the project's folder.
+- **"There is not enough disk space":** a backup can take as much space as the project itself.
+
 ### The 3D view is slow in the browser
 
 Turn on *Settings → Advanced → Faster 3D view: no anti-aliasing*. This helps most on high-resolution screens driven by a

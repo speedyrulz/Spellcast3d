@@ -596,12 +596,15 @@ def _flat_maps(baked: dict[str, Any], name: str) -> list[tuple[Path, str]]:
 
 
 def _flat_mtl(text: str, folder: Path, flat: dict[str, str]) -> str:
-    """An MTL with every map it names (relative to `folder`) renamed as `flat` says (normcased paths)."""
+    """An MTL with every map it names (relative to `folder`) renamed as `flat` says (normcased paths). The names are
+    only compared, never looked up on the disk: the MTL can come from another PC (projectzip.py), and Windows would log
+    in to the server a "//server/share/x.png" in it names."""
+    folder = folder.resolve()
     lines = []
     for line in text.splitlines():
         tokens = line.split()
         if len(tokens) >= 2 and tokens[0].lower() in _MTL_MAP_KEYWORDS:
-            name = flat.get(os.path.normcase(str((folder / tokens[-1]).resolve())))
+            name = flat.get(os.path.normcase(os.path.normpath(folder / tokens[-1])))
             if name is not None:
                 line = line[:line.rstrip().rfind(tokens[-1])] + name
         lines.append(line)
