@@ -30,12 +30,13 @@ import { icon } from '../icons.js';
 import { boxesOf, bump, getProp, jobFor, projectId, store } from '../store.js';
 import { downloadHi3d, queueSettings, replaceProp, setRefine, setSteps, startForAll, startJob } from '../actions.js';
 import { countInput, rowField, segmented, sliderField } from '../controls.js';
-import { attempt } from '../ui.js';
+import { attempt, toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, busyLayer, donateCorner, emptyState, errorLine, fadeIn, focusBox, forOneShows,
   gateLine, gateOpen, jobState, modelHeld, popStageButton, stageButton, stageJob, statsBlock,
   texturesBox, texturesOn, thumbUrl, toolGate,
 } from './common.js';
+import { allChoice, nameList } from './forall.js';
 import { hi3dDownloadNote, hi3dHere, hi3dNote, poweredByHi3d } from './hi3d.js';
 import { agreeToDirect3d, direct3dHere, direct3dNote, downloadMissing } from './direct3d.js';
 import { DEFAULT_VIEW, modelPane, rememberWireframe, wireframeOn } from './preview.js';
@@ -592,6 +593,20 @@ export default {
     queueSettings(id, 'mesh', value === SKIP ? { refine_chosen: false } : { refine_chosen: true, refine_passes: [Number(value)] });
     render();
     if (value !== SKIP) popStageButton(host);     // what the pick is for: the button that refines the chosen props
+  },
+
+  /** "Include all | Skip all" over the props: every one that can be refined, each at the grid it had; or none. */
+  allChoice: () => allChoice(boxesOf(), { offers: canChoose, can: (p) => !cannotRefine(p), chosen: refineChosen }),
+  chooseAll(on) {
+    const props = boxesOf().filter((p) => canChoose(p) && refineChosen(p) !== on && (!on || !cannotRefine(p)));
+    for (const p of props) queueSettings(p.id, 'mesh', { refine_chosen: on });
+    const other = boxesOf().filter((p) => refineChosen(p) !== on);
+    const busy = other.filter((p) => jobFor('mesh', p.id));
+    const cannot = on ? other.filter((p) => canChoose(p) && !!cannotRefine(p)) : [];
+    if (busy.length) toast(`Left as they are, being worked on: ${nameList(busy)}.`);
+    if (cannot.length) toast(`Not included: ${nameList(cannot)}. Their tiles say why.`);
+    render();
+    if (on && props.length) popStageButton(host);
   },
 
   /** The prop the workbench shows. */

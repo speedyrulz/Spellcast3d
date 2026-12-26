@@ -11,6 +11,8 @@ Omni-Texture needs the built-in **Qwen-Image 2.1** image generator. It isn't ava
 
 1. Pick **Include** on a prop's tile to choose it (**Skip** leaves it out; clicking the tile itself only opens the
    prop). Tileable textures can't be chosen.
+   **Include all** and **Skip all**, above the props, do it for every prop at once. If that would put a bake you painted
+   out of date, Spellcast3D asks first. Props that are being worked on stay as they are.
 2. Press **Omni-Texture the chosen** in the viewport's lower-left corner. One job paints every chosen prop that
    doesn't have a fresh result yet. A chosen prop whose 3D model is still on its way is painted once it has it.
 

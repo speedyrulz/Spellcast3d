@@ -38,6 +38,11 @@ If a size is outside what a method can make, the nearest count it can make is us
 | LATO.2 | 200 to 10 000 |
 | Instant Meshes | 100 to 100 000 |
 
+**Use these sizes for all props**, in the panel on the right, gives every other prop the sizes of the selected one.
+Each prop keeps its method and seed. It asks first, and offers to make the clean meshes that are missing. A prop may
+switch to another clean mesh; its bake is then out of date. Props whose boxes are all empty stay skipped. Props with a
+painted bake or a mesh shaped by hand are left out unless you switch them on in the question.
+
 **Empty all of a prop's boxes** to skip its retopology: no clean mesh is made, Projection leaves it out, and
 [Export all](Stage-5-Projection-and-Export#export-all) saves its detailed model only.
 

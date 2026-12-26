@@ -11,7 +11,7 @@ import { updateUi, warmTool } from '../actions.js';
 import { warmAsk } from '../stages/rules.js';
 import { popAfterCues } from '../stages/common.js';
 import { spinner } from '../controls.js';
-import { ShellRefusal, dialogOpen, toast, toastError } from '../ui.js';
+import { ShellRefusal, attempt, dialogOpen, toast, toastError } from '../ui.js';
 import { syncThumbs } from '../stages/thumbs.js';
 import { callToAction, heldOnTheWay, loadViews } from './stages.js';
 import { createPropList } from './proplist.js';
@@ -229,6 +229,14 @@ function choose(id, value) {
   refresh();
 }
 
+/** "Include all" or "Skip all" over the props (view.allChoice): as a click on every tile's own button (view.chooseAll). */
+async function chooseAll(on) {
+  const view = state.views?.[state.stage];
+  if (!view?.chooseAll || state.mounted !== state.stage || state.moving) return;
+  await attempt(async () => view.chooseAll(on, makeCtx()));
+  refresh();
+}
+
 // ---- moving between stages ----------------------------------------------------------------------------
 
 /**
@@ -397,7 +405,7 @@ export async function mountShell(host) {
   statusLine = createStatusLine({ go: (s) => goto(s) });
   list = createPropList({ select, pick, sizes, choose });
   column = createColumn({ list, statusLine }, {
-    go: (s) => goto(s), cta: onCta, plus: onPlus, row: onRowAction,
+    go: (s) => goto(s), cta: onCta, plus: onPlus, row: onRowAction, all: chooseAll,
   });
   bench = createBench();
   page = h('main', { class: 'shell' }, column.el, bench.el);

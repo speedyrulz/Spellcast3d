@@ -28,18 +28,19 @@ import { icon } from '../icons.js';
 import { ACTIVE_JOB, boxesOf, getProp, jobFor, projectId, store } from '../store.js';
 import { queueSettings, replaceProp, startForAll, startJob } from '../actions.js';
 import { field, segmented } from '../controls.js';
-import { attempt, confirmDialog, modal, toastError } from '../ui.js';
+import { attempt, confirmDialog, modal, toast, toastError } from '../ui.js';
 import {
   INPUTS_KEY, afterMove, boxFile, boxHeading, busyLayer, donateCorner, emptyState, errorLine, fadeIn,
-  completeStage, figure, focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, popStageButton, showConfigFile,
+  completeStage, figure, focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, modelHeld, popStageButton, showConfigFile,
   stageButton, stageJob, statsBlock, thumbUrl, toolGate,
 } from './common.js';
 import {
-  OMNI_BOLDNESS, TAKEN_OFF, meshTextured, omniBatch, omniBoldness, omniChosen, omniDetailAsked, omniDetailMade, omniDetailPair, omniFront, omniOwn, omniRepaints, omniStatus, omniTakeOff,
+  OMNI_BOLDNESS, TAKEN_OFF, bakeFresh, meshTextured, omniBatch, omniBoldness, omniChosen, omniDetailAsked, omniDetailMade, omniDetailPair, omniFront, omniOwn, omniRepaints, omniStatus, omniTakeOff,
   omniTakenOff, omniTextured, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh, tileable,
 } from './rules.js';
 import { DEFAULT_VIEW, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import { livePreview } from './images.js';
+import { allChoice, nameList } from './forall.js';
 import { createFadeSlider } from './fadeslider.js';
 import { fasterSwitch } from './faster.js';
 import { createMaskBar, renameModels, tookOff } from './maskbar.js';
@@ -1072,6 +1073,33 @@ export default {
     if (!chosen) return;
     render();           // (the first prop chosen takes the viewport: its view has the button)
     popStageButton(host);     // what the pick is for: the button that paints the chosen props
+  },
+
+  /**
+   * "Include all | Skip all" over the props. A bake reads the Omni-Texture of a chosen prop alone (rules.highPoly): where
+   * that puts a painted bake out of date, it asks first; and a prop whose model a job reads or makes is left as it is.
+   */
+  allChoice: () => allChoice(boxesOf(), { offers: canChoose, chosen: omniChosen, held: (p) => modelHeld(p.id) }),
+  async chooseAll(on) {
+    const project = projectId();
+    const todo = () => boxesOf().filter((p) => canChoose(p) && !modelHeld(p.id) && omniChosen(p) !== on);
+    const turned = (p) => ({ ...p, omnitexture: { ...p.omnitexture, settings: { ...p.omnitexture?.settings, chosen: on } } });
+    const spoils = (p) => !!p.projection?.painted && bakeFresh(p) && !bakeFresh(turned(p));
+    const old = todo().filter(spoils);
+    if (old.length && !(await confirmDialog({
+      title: on ? 'Include all props?' : 'Skip all props?', ok: on ? 'Include all' : 'Skip all', danger: true,
+      message: `You painted on the ${old.length === 1 ? 'bake' : 'bakes'} of ${nameList(old, Infinity)}. With another texture from here, `
+        + `${old.length === 1 ? 'that bake is' : 'those bakes are'} out of date, and baking again replaces your painting.`,
+    }))) return;
+    if (projectId() !== project) return;
+    // (as things are now: a bake painted while the question was open was not in it)
+    const props = todo().filter((p) => !spoils(p) || old.some((o) => o.id === p.id));
+    for (const p of props) queueSettings(p.id, 'omnitexture', { chosen: on });
+    const busy = boxesOf().filter((p) => modelHeld(p.id) && omniChosen(p) !== on);
+    if (busy.length) toast(`Left as they are, being worked on: ${nameList(busy)}.`);
+    if (!host) return;        // (the artist went to another stage meanwhile)
+    render();
+    if (on && props.length) popStageButton(host);
   },
 
   /** Qwen-Image 2.1 starts early only while a chosen prop waits for its Omni-Texture (most props never come here). */
