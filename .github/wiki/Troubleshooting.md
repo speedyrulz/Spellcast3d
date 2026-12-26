@@ -46,9 +46,13 @@ stays like this, send a screenshot of the page to the Discord.
 
 ### "This computer refused the security certificate"
 
-Nothing could be downloaded from that site, though your internet connection works. Mostly a program that inspects
-secure connections is in the way: an antivirus's web or HTTPS scanning, a company proxy or a VPN. Pause it, or try
-another network. A wrong date on the computer does the same. Then start Spellcast3D again; finished downloads are kept.
+Nothing could be downloaded from that site, though your internet connection works.
+
+- Mostly a program that inspects secure connections is in the way: an antivirus's web or HTTPS scanning, a company
+  proxy or a VPN. Pause it, or try another network.
+- A wrong date on the computer does the same.
+
+Then start Spellcast3D again; finished downloads are kept.
 
 ### Calibration seems stuck / 3D jobs wait
 
@@ -72,9 +76,11 @@ by itself once the tool is ready. Jobs for other tools run meanwhile.
 
 ### A tool crashes or stops answering
 
-Spellcast3D starts the tool again and tries the prop it was on once more. If that works, you get a note saying so. If
-the tool fails on the same prop twice, the prop is marked failed, with the cause and what may help, and the job goes on
-with the others. A tool that stops 3 times in a row without making anything is not started again in that job.
+Spellcast3D starts the tool again and tries the prop it was on once more. If that works, you get a note saying so.
+
+- If the tool fails on the same prop twice, the prop is marked failed, with the cause and what may help, and the job
+  goes on with the others.
+- A tool that stops 3 times in a row without making anything is not started again in that job.
 
 On Windows, Pixal3D, Qwen-Image or Instant Meshes that shows no sign of work for 90 seconds while Spellcast3D waits
 for it is stopped and treated the same way. A dump of what it was doing goes into `code/logs/dumps`. The silence of

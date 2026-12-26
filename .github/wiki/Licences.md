@@ -24,6 +24,10 @@ TriFlow is the default retopology method until you pick another one. For commerc
 
 ## Full list
 
+Every part and its licence text.
+
+<details><summary>Full licence table</summary>
+
 | Part | Licence |
 |---|---|
 | Spellcast3D, including its baker | [AGPL-3.0](https://github.com/speedyrulz/Spellcast3d/blob/main/LICENSE) |
@@ -42,6 +46,8 @@ TriFlow is the default retopology method until you pick another one. For commerc
 | LATO.2 | [MIT](https://github.com/IgorAherne/LATO2-stableprojectorz/blob/master/LICENSE) (DINOv2: Apache-2.0) |
 | Instant Meshes | [BSD-3-Clause](https://github.com/IgorAherne/instant-meshes-py/blob/master/LICENSE.txt) |
 | three.js (the page's 3D viewer) | MIT |
+
+</details>
 
 ## Required notices
 
@@ -62,7 +68,10 @@ Spellcast3D runs a modified TriFlow, derived from the TriFlow provided by Haoxua
 ## How TriFlow is changed
 
 TriFlow's licence (ADPNCL 1.0, section 3.4) asks that every change to its source is documented and sent to its
-contributor. So changes to TriFlow are made only in its own repository, with a dated entry in its `CHANGES.md`.
-Spellcast3D itself never edits or adds files in `code/triflow`. It's checked out byte-for-byte
-(`core.autocrlf=false`, one submodule level at a time), and `prepare_release.py check` verifies it. See the
-[Developer Guide](Developer-Guide#triflow-must-stay-byte-identical).
+contributor.
+
+- So changes to TriFlow are made only in its own repository, with a dated entry in its `CHANGES.md`.
+- Spellcast3D itself never edits or adds files in `code/triflow`.
+- It's checked out byte-for-byte (`core.autocrlf=false`, one submodule level at a time), and
+  `prepare_release.py check` verifies it. See the
+  [Developer Guide](Developer-Guide#triflow-must-stay-byte-identical).

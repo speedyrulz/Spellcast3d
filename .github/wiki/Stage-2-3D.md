@@ -18,9 +18,15 @@ The panel on the right has **Make 3D model** / **Make 3D again** for the selecte
 ### How the batch runs
 
 All of a job's props are made **together**, step by step: cutting out the background, the rough shape, its
-details, the texture, then the mesh. Each step's model is read from disk once per job, and only one is in memory at a
-time. Props made from several views go first. Each model is saved as soon as it's ready; the 3D viewer shows the
-models once the whole job is done.
+details, the texture, then the mesh.
+
+<details><summary>Order, memory and when models appear</summary>
+
+- Each step's model is read from disk once per job, and only one is in memory at a time.
+- Props made from several views go first.
+- Each model is saved as soon as it's ready; the 3D viewer shows the models once the whole job is done.
+
+</details>
 
 Pixal3D starts early, as you arrive at the 3D stage, but only takes the graphics card when its job begins. The first
 3D job after an install waits for the graphics-card **calibration** to finish.
@@ -52,9 +58,11 @@ softer than from full pictures.
 ## Hi3D
 
 [Hi3D](http://hi3d.ai/) refines Pixal3D's coarse shape into finer carved detail. It's slower and uses the front
-picture alone. Its AI models (**11.4 GB**) download by themselves once the installation is through. If they aren't
-on your PC and no download is running, picking Hi3D asks first, then starts it. When the files are in place, a short
-calibration for Hi3D runs; keep heavy programs closed meanwhile.
+picture alone.
+
+- Its AI models (**11.4 GB**) download by themselves once the installation is through. If they aren't on your PC and
+  no download is running, picking Hi3D asks first, then starts it.
+- When the files are in place, a short calibration for Hi3D runs; keep heavy programs closed meanwhile.
 
 While Hi3D is picked, the panel shows "Powered by Hi3D 1.0", as Hi3D's licence asks. See [Licences](Licences).
 
@@ -84,9 +92,12 @@ saved into the model's file by itself. **Reset shape** gives the model back the 
 ## Importing your own 3D model
 
 Bring in a model you already have as a new prop: use **+** under the props list in the 3D stage (*Import 3D model*),
-or drop the files onto the workbench. Supported formats are `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.ply`, `.stl`
-and `.off`, or a `.zip` with the model and its textures. Drop the whole folder, so textures referenced by the model
-come along. The models are read by the retopology tool, so it has to be installed first.
+or drop the files onto the workbench.
+
+- Supported formats are `.fbx`, `.glb`, `.gltf`, `.obj`, `.dae`, `.ply`, `.stl` and `.off`, or a `.zip` with the model
+  and its textures.
+- Drop the whole folder, so textures referenced by the model come along.
+- The models are read by the retopology tool, so it has to be installed first.
 
 The model is converted into the GLB the later stages read. Instead of the settings, the panel then shows
 **Detected maps**: the texture role guessed for each image file. If a role is wrong, correct it and the model is
@@ -94,14 +105,21 @@ converted again.
 
 ## Out-of-date models
 
-A model remembers what it was made from. If you choose another picture, or change the views, the model is marked out
-of date (amber dot) and **Generate All 3D** makes it again. Going back to the picture it was made from makes it
-current again. Once the multi-view models are downloaded, a model made from the front view alone is out of date too,
-so the next **Generate All 3D** uses every view.
+A model remembers what it was made from.
+
+- If you choose another picture, or change the views, the model is marked out of date (amber dot) and
+  **Generate All 3D** makes it again. Going back to the picture it was made from makes it current again.
+- Once the multi-view models are downloaded, a model made from the front view alone is out of date too, so the next
+  **Generate All 3D** uses every view.
 
 ## Supported cards
 
-Pixal3D runs from GTX 10xx (compute capability 6.1) upward. On RTX 30xx and newer it runs as designed: bf16, flash
-attention, SageAttention. Older cards use a precision profile: fp16 on RTX 20xx, fp32 on GTX 10xx, with PyTorch's
-own attention. The installer refuses cards older than a GTX 1060 unless it's started with `--force-pixal3d` (see
-[Configuration](Configuration#installer-command-line)).
+Pixal3D runs from GTX 10xx (compute capability 6.1) upward. The installer refuses cards older than a GTX 1060
+unless it's started with `--force-pixal3d` (see [Configuration](Configuration#installer-command-line)).
+
+<details><summary>Precision and attention by card</summary>
+
+- On RTX 30xx and newer it runs as designed: bf16, flash attention, SageAttention.
+- Older cards use a precision profile: fp16 on RTX 20xx, fp32 on GTX 10xx, with PyTorch's own attention.
+
+</details>

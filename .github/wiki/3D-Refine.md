@@ -60,9 +60,11 @@ panel shows "Powered by Hi3D 1.0". See [Licences](Licences).
 
 ## Original and refined models
 
-Every model is kept: the one as it was made, and the one each refinement made. The switch **Original | Refined 1 |
-Refined 2 | …**, in the viewport's upper-right corner and at the panel's foot, picks between them. The one with the
-green tick is the prop's model, which the later stages use. A new refinement starts from that one.
+Every model is kept: the one as it was made, and the one each refinement made.
+
+- The switch **Original | Refined 1 | Refined 2 | …**, in the viewport's upper-right corner and at the panel's foot,
+  picks between them.
+- The one with the green tick is the prop's model, which the later stages use. A new refinement starts from that one.
 
 Under the pictures, the panel says how a refined model was made (refiner, grid, side read, and more).
 
@@ -75,7 +77,9 @@ Omni-Textures and bakes made before belong to the old model and need making agai
 
 An [imported model](Stage-2-3D#importing-your-own-3d-model) has no picture, so give it a **Front** picture first.
 
-- If it has a texture, the new texture is painted from a drawing of your model. With the multi-view models
-  downloaded, **Texture from: Front | All sides** picks which side the drawing is seen from. *Front* stays closest to
-  your colours. *All sides* guides every side with your texture, but light colours can come out paler.
+- If it has a texture, the new texture is painted from a drawing of your model.
+  - With the multi-view models downloaded, **Texture from: Front | All sides** picks which side the drawing is seen
+    from.
+  - *Front* stays closest to your colours. *All sides* guides every side with your texture, but light colours can come
+    out paler.
 - If it has no texture, only its shape is refined.

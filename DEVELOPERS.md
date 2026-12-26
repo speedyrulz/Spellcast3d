@@ -22,6 +22,15 @@ run-browser\run-spellcast3d.bat
 
 - Do **not** clone with `--recursive`: instant-meshes has a nested `ext/nanogui` submodule whose bundled
   Eigen breaks the MSVC build, and nothing needs it.
+- `git submodule update` alone first clones each fork's default branch, which can hold much the app never
+  reads (Direct3D-V3's: ~500 MB of demo files). Run `python code\install.py --clone-new-submodules` (Python
+  3.11) before it, as `tools\update.bat`, the installer and `prepare_release.py build` do: each submodule
+  not cloned yet is then cloned from the branch `.gitmodules` names for it (else its pinned commit) only.
+- **TriFlow must stay byte-identical to its commits.** Change it only in its own repository, in a commit, with
+  a dated entry in its `CHANGES.md`.
+
+<details><summary>What the setup commands leave behind, and why</summary>
+
 - `fetch-tools` puts the portable Python 3.11.9 and MinGit into `tools\`, SHA256-verified against
   `code/release/manifest.json`. Both folders are git-ignored.
 - The launcher installs the hub's environment and starts the hub, which installs the tools in the
@@ -29,14 +38,11 @@ run-browser\run-spellcast3d.bat
 - `spellcast3d-config.ini` is git-ignored: the installer makes it from
   `code/spellcast/config-template.ini`, and a release build puts it into the zip.
 - The submodules are shallow. To work on a tool's history: `git -C code/<tool> fetch --unshallow`.
-- `git submodule update` alone first clones each fork's default branch, which can hold much the app never
-  reads (Direct3D-V3's: ~500 MB of demo files). Run `python code\install.py --clone-new-submodules` (Python
-  3.11) before it, as `tools\update.bat`, the installer and `prepare_release.py build` do: each submodule
-  not cloned yet is then cloned from the branch `.gitmodules` names for it (else its pinned commit) only.
-- **TriFlow must stay byte-identical to its commits** (its licence, ADPNCL 1.0, section 3.4, asks that
-  every change is documented and sent to the Contributor). That is why it is checked out with
-  `core.autocrlf=false`, level by level, as above. Change it only in its own repository, in a commit, with
-  a dated entry in its `CHANGES.md`. `prepare_release.py check` verifies the checkout.
+- **Why TriFlow is byte-identical:** its licence, ADPNCL 1.0, section 3.4, asks that
+  every change is documented and sent to the Contributor. That is why it is checked out with
+  `core.autocrlf=false`, level by level, as above. `prepare_release.py check` verifies the checkout.
+
+</details>
 
 ## Where things are
 
@@ -45,7 +51,7 @@ run-browser\run-spellcast3d.bat
 | `code/spellcast/` | the hub: server, jobs, projects, one adapter per tool, the page (`static/`) |
 | `code/spellcast/launchers/` | the processes the hub starts (image server, bakers, retopology servers) |
 | `code/spellcast/install/` | the installer: environments, pinned requirements, model downloads |
-| `code/forge`, `pixal3d`, `hi3d`, `instant-meshes`, `lato2`, `triflow` | the tools, as submodules |
+| `code/forge`, `pixal3d`, `hi3d`, `direct3d`, `instant-meshes`, `lato2`, `triflow` | the tools, as submodules |
 | `code/whl/` | wheels built for this project, each with a `.json` that says how it was built |
 | `code/release/` | pins of the portable tools, and the scripts that build the wheels |
 | `code/tests/` | tests of the hub and of the page |
@@ -63,23 +69,31 @@ Artists on Linux unpack `spellcast3d-<version>-linux.zip` (1.1.5's: [`spellcast3
 - **Start**: `run-browser/run-spellcast3d.sh` and `tools/update.sh`. `tools/environment.sh` downloads a
   pinned standalone Python 3.11 into `tools/python`; git is the system's. There is no `fetch-tools` step,
   and the installer checks each tool's submodule out when it installs the tool.
+- **Never replace or delete an asset** of the `wheels` release (the prebuilt Linux wheels): copies that have not
+  updated yet still download it. A rebuilt wheel gets a new file name - a higher version, or a build tag after
+  the version (`flex_gemm-0.0.1-2-cp311-cp311-linux_x86_64.whl`).
+
+<details><summary>PyTorch, wheels, Qwen-Image's engine and pins</summary>
+
 - **PyTorch by card** (`components.torch_build`): `+cu128` as on Windows, and `+cu126` for the GTX 10xx,
   whose kernels the Linux `+cu128` build lacks, with CUDA 12.8's runtime and cuBLAS installed over it.
 - **Prebuilt wheels** are not in git. They are assets of the `wheels` release of the
   [Pixal3D fork](https://github.com/IgorAherne/Pixal3D/releases/tag/wheels), pinned by size and SHA-256 in
   `code/spellcast/install/linux-wheels.json` and downloaded into `code/venvs/downloads/wheels`
-  (`install/wheels.py`). Each is built by `code/release/wheels/<name>/build_<name>_linux.sh` from the source
-  of its Windows twin, on Ubuntu 22.04 (glibc 2.35) with the CUDA 12.8 toolkit: one build for every card,
-  GTX 10xx to RTX 50xx. After a rebuild, upload the wheel to that release and put its name, size and SHA-256
-  into `linux-wheels.json`. **Never replace or delete an asset**: copies that have not updated yet still download
-  it. A rebuilt wheel gets a new file name - a higher version, or a build tag after the version
-  (`flex_gemm-0.0.1-2-cp311-cp311-linux_x86_64.whl`).
+  (`install/wheels.py`).
+  - Each is built by `code/release/wheels/<name>/build_<name>_linux.sh` from the source
+    of its Windows twin, on Ubuntu 22.04 (glibc 2.35) with the CUDA 12.8 toolkit: one build for every card,
+    GTX 10xx to RTX 50xx.
+  - After a rebuild, upload the wheel to that release and put its name, size and SHA-256
+    into `linux-wheels.json`.
 - **Qwen-Image's engine**: `code/release/engine/build_engine_linux.sh` makes
   `sd-spellcast-perf-<short commit>-bin-linux-cuda12-x64.zip`, an asset of the release that holds the Windows
   zip, pinned in `sdcpp.py` (`SDCPP_LINUX`). NVIDIA's libraries come from pip packages and are linked beside
   the engine.
 - Requirements that exist only for Windows, and pins that differ on Linux, are named once in
   `components.py` (`WINDOWS_ONLY`, `ELSEWHERE_ALSO`, `ELSEWHERE_PINS`).
+
+</details>
 
 `python prepare_release.py check` compares both systems' pins with what the releases hold. The rules have
 tests that run on any system; on a Linux machine, with pytest installed into the hub's environment:
@@ -90,7 +104,10 @@ code/venvs/hub/bin/python -m pytest -q -p no:cacheprovider code/tests/test_linux
 
 ## Tests
 
+You need Node 22 for the page's tests, and pytest in the hub's environment (CI installs `pytest==9.2.0`):
+
 ```bat
+code\venvs\hub\Scripts\python.exe -m pip install pytest==9.2.0
 node --test code/tests/web/*.test.mjs
 code\venvs\hub\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_core.py code/tests/test_web.py
 ```
@@ -103,9 +120,13 @@ Tests of the 3D generator's launcher that need its packages (numpy, torch, trime
 code\venvs\pixal3d\Scripts\python.exe code/tests/in_tool_venv.py -q code/tests/test_refine_hub.py code/tests/test_pixal3d_launcher.py
 ```
 
-GitHub Actions runs the page's tests and all of `code/tests` on Windows and Linux at every pull request and every
-push to `main`, plus lint: ruff's pyflakes rules on the Python that ships, and ESLint's recommended rules on
-`static/js` (`.github/workflows/tests.yml`, `.github/eslint.config.mjs`). CI checks out `code/pixal3d` alone of the
+GitHub Actions runs at every pull request and every push to `main`
+(`.github/workflows/tests.yml`, `.github/eslint.config.mjs`):
+
+- the page's tests and all of `code/tests` on Windows and Linux
+- lint: ruff's pyflakes rules on the Python that ships, and ESLint's recommended rules on `static/js`
+
+CI checks out `code/pixal3d` alone of the
 submodules; tests that need a graphics card or another tool's submodule skip themselves there.
 
 ## Moving a tool to a newer commit
@@ -153,11 +174,14 @@ cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPIL
 cmake --build build-release --config Release
 ```
 
-Zip, flat: the engine's DLLs and the two `.exe` from `build-release\bin` (not NVIDIA's own DLLs: the
-installer adds those), the three licence texts and a `SPELLCAST-BUILD.txt` naming the two commits. Name it
-`sd-spellcast-perf-<short commit>-bin-win-cuda12-x64.zip` and publish it as a release of the fork with
-the tag `spellcast-perf-<short commit>`. Then move the pins in `code/spellcast/install/sdcpp.py` and
-`code/spellcast/launchers/qwen_sdcpp.py` (which mirrors the engine's header field by field).
+Then package and pin it:
+
+1. Zip, flat: the engine's DLLs and the two `.exe` from `build-release\bin` (not NVIDIA's own DLLs: the
+   installer adds those), the three licence texts and a `SPELLCAST-BUILD.txt` naming the two commits.
+2. Name it `sd-spellcast-perf-<short commit>-bin-win-cuda12-x64.zip` and publish it as a release of the fork with
+   the tag `spellcast-perf-<short commit>`.
+3. Move the pins in `code/spellcast/install/sdcpp.py` and
+   `code/spellcast/launchers/qwen_sdcpp.py` (which mirrors the engine's header field by field).
 
 Before pinning a build, compare its pictures with the pinned build's at the same seeds: they must be
 identical, or look the same where a change is allowed to alter rounding.
@@ -167,17 +191,30 @@ identical, or look the same where a change is allowed to alter rounding.
 The newest release is [Spellcast3D 1.1.5](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.5) (tag `v1.1.5`), published by the Release
 workflow below.
 
+`prepare_release.py` runs on Windows only, and `check` needs Visual Studio 2022 with the C++ tools.
+
 1. Bump `__version__` in `code/spellcast/__init__.py`, commit and push. The tools' pinned commits must
    already be on GitHub.
 2. `python prepare_release.py check` and fix every `[FAIL]`.
-3. `python prepare_release.py build`. It clones the **committed, pushed** state into
+3. `python prepare_release.py build`. It writes `release\spellcast3d-<version>-windows.zip` and
+   `spellcast3d-<version>-linux.zip` from the **committed, pushed** state.
+
+   <details><summary>What build puts into the zips</summary>
+
+   It clones the **committed, pushed** state into
    `release\staging\spellcast3d\` (keeping `.git`, so users can update with `tools\update.bat`), fetches
    the tools at their pinned commits, adds `tools\python` and `tools\git`, and writes
    `release\spellcast3d-<version>-windows.zip`, which holds everything in one folder, `spellcast3d`.
+
    Then the same for Linux: `release\staging\spellcast3d-linux\` and `spellcast3d-<version>-linux.zip`,
    with LF text files, the scripts marked as programs, and no `tools\python` or `tools\git` (its first start
-   downloads its Python; git is the system's). `--system windows` or `--system linux` builds one of the two.
+   downloads its Python; git is the system's).
+
+   `--system windows` or `--system linux` builds one of the two.
    Each zip shows only its own system's scripts (`layout.SCRIPTS`).
+
+   </details>
+
 4. Test the zips: unzip Windows' into `C:\` on a clean machine (it becomes `C:\spellcast3d`) and run it;
    unzip Linux' on a Linux machine and run `./run-browser/run-spellcast3d.sh`.
 5. On GitHub: draft a release, upload both zips as assets. Never commit a zip.
@@ -185,28 +222,47 @@ workflow below.
    Installation and sidebar (`.github/wiki/`) name the version and its zips.
 
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (Actions → Release →
-Run workflow; `.github/workflows/release.yml`). On a Windows runner it runs `fetch-tools`, `check` and `build`,
-then publishes both zips as the release `v<version>`. Tick *draft* to test them first (step 4) and publish the
-draft yourself. It refuses a version that already has a release. A pull request that changes the release tooling
-builds both zips the same way without publishing them, and keeps them as the run's artifacts for a week.
+Run workflow; `.github/workflows/release.yml`).
+
+<details><summary>What the Release workflow does</summary>
+
+- On a Windows runner it runs `fetch-tools`, `check` and `build`,
+  then publishes both zips as the release `v<version>`.
+- Tick *draft* to test them first (step 4) and publish the draft yourself.
+- It refuses a version that already has a release.
+- A pull request that changes the release tooling
+  builds both zips the same way without publishing them, and keeps them as the run's artifacts for a week.
+
+</details>
 
 Never amend or force-push a released commit: users update from it.
+
+<details><summary>All prepare_release.py commands</summary>
 
 | Command | What it does |
 |---|---|
 | `python prepare_release.py fetch-tools [--force]` | download and verify `tools\python` and `tools\git` |
-| `python prepare_release.py build-wheel` | build the Instant Meshes wheel into `code\whl` |
+| `python prepare_release.py build-wheel [--python EXE] [--no-test]` | build the Instant Meshes wheel into `code\whl` |
 | `python prepare_release.py check` | is the repository ready to release? |
-| `python prepare_release.py scan-cpu PATH ...` | would these binaries run on a CPU without AVX2? |
-| `python prepare_release.py build [--from-worktree] [--out DIR] [--no-zip]` | assemble and zip the release; `--from-worktree` packs uncommitted files, for testing only |
-| `python prepare_release.py clean [--yes]` | remove caches, logs and the staging folder |
+| `python prepare_release.py scan-cpu PATH ... [--all]` | would these binaries run on a CPU without AVX2? |
+| `python prepare_release.py build [--system windows\|linux\|all] [--from-worktree] [--allow-unpushed] [--out DIR] [--no-zip]` | assemble and zip the release; `--from-worktree` packs uncommitted files, for testing only |
+| `python prepare_release.py clean [--yes] [--venvs] [--tools] [--submodules]` | remove caches, logs and the staging folder |
+
+</details>
 
 The unpacked folder shows an artist only `code`, `models`, `run-browser`, `tools`, the two text files and
-`spellcast3d-config.ini`. `code/spellcast/install/layout.py` lists what the repository's root shows (`SHOWN`)
-and what a release leaves out of its files (`LEAVES_OUT`: the tests, git's own files, `README.md`,
-`DEVELOPERS.md`, `LICENSE`, `prepare_release.py`); a new file in the root must be added to one of the two,
-and `check` says so. `LICENSE` stays in the root for GitHub, and `code/LICENSE` is its copy for the artist.
-`.git` is hidden. A copy unpacked from an earlier release gets the same folder at its next update.
+`spellcast3d-config.ini`. A new file in the repository's root must be named in `code/spellcast/install/layout.py`.
+
+<details><summary>What a release shows and leaves out</summary>
+
+- `code/spellcast/install/layout.py` lists what the repository's root shows (`SHOWN`)
+  and what a release leaves out of its files (`LEAVES_OUT`: the tests, git's own files, `README.md`,
+  `DEVELOPERS.md`, `LICENSE`, `prepare_release.py`).
+- A new file in the root must be added to one of the two, and `check` says so.
+- `LICENSE` stays in the root for GitHub, and `code/LICENSE` is its copy for the artist.
+- `.git` is hidden. A copy unpacked from an earlier release gets the same folder at its next update.
+
+</details>
 
 A release keeps its `.git`, so **whatever git tracks is in every released copy**: keep private notes and
 one-off tools in git-ignored files.

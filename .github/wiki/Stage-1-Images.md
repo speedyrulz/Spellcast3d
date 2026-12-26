@@ -88,35 +88,58 @@ follow their look: the object, its shapes, colours and style. Forge Neo uses the
 
 ### Painting marks over the picture
 
-In the viewport's bottom-right corner are three markers: white, black and any colour. Paint over the current
-picture, or over the empty black canvas, and press **Re-Render Viewport**. The picture is drawn again following your
-marks. One button says *no examples*; the other, *with examples*, also sends your example pictures (not with Forge
-Neo). *Shift + moving sideways* resizes the marker. Ctrl+Z / Ctrl+Y undo and redo strokes.
+In the viewport's bottom-right corner are three markers: white, black and any colour.
 
-Two more tools sit to the left of the markers (neither is there with Forge Neo):
+- Paint over the current picture, or over the empty black canvas, and press **Re-Render Viewport**. The picture is drawn
+  again following your marks.
+- One button says *no examples*; the other, *with examples*, also sends your example pictures (not with Forge Neo).
+- *Shift + moving sideways* resizes the marker. Ctrl+Z / Ctrl+Y undo and redo strokes.
 
-- **Select Object** (the wand, not with Forge Neo): circle one object in a busy picture. A small box asks what it is. A new picture is
-  then rendered with just that object, centred, large, on a grey background, and in its original style and
-  orientation. This is handy for pulling several props out of one scene: drag each result onto the props column to
-  make it a prop of its own, named after the object.
+Two more tools sit to the left of the markers (neither is there with Forge Neo): **Select Object** picks one object
+out of a picture, and **Smart Mask** redraws one part of it.
+
+<details><summary>Select Object and Smart Mask</summary>
+
+- **Select Object** (the wand, not with Forge Neo): circle one object in a busy picture. A small box asks what it is.
+  - A new picture is then rendered with just that object, centred, large, on a grey background, and in its original
+    style and orientation.
+  - This is handy for pulling several props out of one scene: drag each result onto the props column to make it a prop
+    of its own, named after the object.
 - **Smart Mask** (the brush): paint over a part of the picture. Your words and **Re-Render Viewport** then say what
-  becomes of that part. On a large or tileable picture, a dashed frame shows the part that will be redrawn. While a
-  mask is on the picture, **Render From Scratch** waits. Escape or the wipe button clears the mask.
+  becomes of that part.
+  - On a large or tileable picture, a dashed frame shows the part that will be redrawn.
+  - While a mask is on the picture, **Render From Scratch** waits. Escape or the wipe button clears the mask.
+
+</details>
 
 ### Tileable textures
 
 With **Tileable** on, scroll the mouse wheel **out** past the whole picture to see it repeated among copies of
-itself. Use **Offset** to slide the picture right and down by tenths of its size (wrapping round), so you can check
-and mask the seams. **Re-Render Viewport** then works from the picture as shown. **R** (Rotate) turns the picture
-a quarter clockwise and keeps it as a new picture of the prop, so you can render from it in another direction.
-Tileable pictures are 2D textures, so they aren't sent on to the 3D stage.
+itself. Tileable pictures are 2D textures, so they aren't sent on to the 3D stage.
+
+<details><summary>Checking the seams and rotating</summary>
+
+- Use **Offset** to slide the picture right and down by tenths of its size (wrapping round), so you can check
+  and mask the seams. **Re-Render Viewport** then works from the picture as shown.
+- **R** (Rotate) turns the picture a quarter clockwise and keeps it as a new picture of the prop, so you can render
+  from it in another direction.
+
+</details>
 
 ### Prompt Library
 
 Under the words field, chips hold short, named prompts you reuse. Click a chip to insert its text at the text
-cursor. **+prompt** opens the *Prompt Library* panel, where you add, name (10 characters at most), write and show or
-hide prompts. A new library starts with **4 views** (asks for a sheet of front, back, left and right), **T 4 views**
-(the same sheet of a character in a T-pose) and **toon**. The library is shared by every project. It's stored in `prompt-library.json` in the Spellcast3D folder.
+cursor.
+
+<details><summary>Editing the library</summary>
+
+- **+prompt** opens the *Prompt Library* panel, where you add, name (10 characters at most), write and show or
+  hide prompts.
+- A new library starts with **4 views** (asks for a sheet of front, back, left and right), **T 4 views**
+  (the same sheet of a character in a T-pose) and **toon**.
+- The library is shared by every project. It's stored in `prompt-library.json` in the Spellcast3D folder.
+
+</details>
 
 ## The pictures row
 
@@ -144,14 +167,19 @@ The slicer's buttons sit above the picture:
 - The **bin** removes this picture's slices.
 - **Save** saves the picture into the project's export folder. **Copy** copies it to the clipboard.
 
-Each slice has a chip with its view's name. Click the chip to change the view or remove the slice. While slicing you
-can also:
+Each slice has a chip with its view's name. Click the chip to change the view or remove the slice.
+
+<details><summary>Moving, resizing and removing slices</summary>
+
+While slicing you can also:
 
 - **Move** a slice: press and drag the square button above its chip.
 - **Resize** a slice: press and drag the dot on one of its four corners. The opposite corner stays where it is.
 - **Remove** a slice with the button next to its chip.
 
 Escape stops slicing, and Ctrl+Z undoes.
+
+</details>
 
 Mark one slice as **Front**: the 3D model is built facing it. The views are used while the chosen picture is the one
 they were sliced from. Choose another picture and it's made into 3D on its own, until it gets slices too.

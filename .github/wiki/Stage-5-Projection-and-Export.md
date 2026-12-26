@@ -8,15 +8,23 @@ is a game-ready low poly with PBR maps, exported as GLB, FBX and OBJ. [Export](#
 ## Running the bake
 
 Press **Project textures ↓** on the Retopo page. It bakes every prop that lacks a fresh bake. In the Projection
-stage, **Bake N props** bakes the ones still waiting, and **Bake textures** (or **Bake again**) bakes the selected prop
-with its *Bake settings* (it appears once the props were baked together, or once no prop is left to bake). A bake made before the 3D model, its
-Omni-Texture or the clean mesh changed gets an out-of-date chip. The **High | Low** switch compares the high poly with
-the bake.
+stage:
+
+- **Bake N props** bakes the ones still waiting.
+- **Bake textures** (or **Bake again**) bakes the selected prop with its *Bake settings* (it appears once the props
+  were baked together, or once no prop is left to bake).
+- A bake made before the 3D model, its Omni-Texture or the clean mesh changed gets an out-of-date chip.
+- The **High | Low** switch compares the high poly with the bake.
 
 The bake runs on the **processor**, in Spellcast3D's own baker (*spellbake*, inside Instant Meshes' process). A large
 bake is split into bands shaded by several worker processes. The same inputs always give byte-identical files.
 
 ### How a texel is baked
+
+For every texel, rays find the matching point on the high poly, and its colour, normals and other values are read
+there.
+
+<details><summary>The steps in detail</summary>
 
 1. The low poly is cleaned, its UVs optionally repacked, and its tangent frame computed (MikkTSpace).
 2. For every sample in a texel, a ray is cast from just outside the low poly back towards it, and the first
@@ -28,6 +36,8 @@ bake is split into bands shaded by several worker processes. The same inputs alw
    An imported model, or one you shaped with the brushes, is read as it is.
 4. Samples are averaged. Texels no ray reached are filled outward from their neighbours, so seams and mip levels
    stay clean.
+
+</details>
 
 ## Settings
 
@@ -56,9 +66,11 @@ under the viewer shows them on the model (ORM and the DirectX copy have no butto
 ## Painting on the bake
 
 The baked low poly can be touched up right in the viewport with the **marker** and the **clone stamp** (see
-[Viewer and Shortcuts](Viewer-and-Shortcuts#painting-tools)). They paint the map the view shows: base colour,
-roughness, metallic, AO, normal or emissive. Strokes are saved into the bake's files a moment after each change.
-Baking again starts from fresh textures, so Spellcast3D asks first if the prop was painted.
+[Viewer and Shortcuts](Viewer-and-Shortcuts#painting-tools)).
+
+- They paint the map the view shows: base colour, roughness, metallic, AO, normal or emissive.
+- Strokes are saved into the bake's files a moment after each change.
+- Baking again starts from fresh textures, so Spellcast3D asks first if the prop was painted.
 
 ## Saving files
 
@@ -94,8 +106,10 @@ renames its export folder too.
 A prop without a clean mesh, or whose retopology is skipped, gets the high poly only.
 
 The page goes to the **Export All** stage at once and saves the props one after another. Each tile says how its prop
-did, and the panel lists anything that could not be saved. The file manager doesn't open by itself: press **Open the
-exports folder**, then drag the files into your game engine. **Export all again** saves once more.
+did, and the panel lists anything that could not be saved.
+
+The file manager doesn't open by itself: press **Open the exports folder**, then drag the files into your game engine.
+**Export all again** saves once more.
 
 The viewport shows each prop's finished model where it stands in its saved files (see [All Pivots](All-Pivots)).
 Rigging (skeletons for characters) is planned.

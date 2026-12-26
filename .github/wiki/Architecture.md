@@ -92,11 +92,18 @@ and helpers such as `unwrap` (Instant Meshes unwraps LATO.2's and TriFlow's mesh
 - A job whose tool is **still installing** waits. Later jobs for other tools run meanwhile, unless they share a prop
   (a prop's jobs always run in order: its retopo needs its mesh first). LATO.2 and TriFlow jobs also wait for
   Instant Meshes, which unwraps their UVs.
-- **Crash recovery:** if a tool stops mid-job, it's restarted and the job goes on. After a fault (it crashed, stopped
-  answering, or its GPU context broke), the prop it was working on is tried once more. A prop that faults the tool
-  twice fails. After anything else, such as a timeout, that prop fails and the job goes on. A tool that stopped three
-  times without making anything in between isn't started again in that job. A batch sends the remaining props again,
-  into the same scratch folder.
+- **Crash recovery:** if a tool stops mid-job, it's restarted and the job goes on.
+
+  <details><summary>What happens after a fault</summary>
+
+  - After a fault (it crashed, stopped answering, or its GPU context broke), the prop it was working on is tried once
+    more. A prop that faults the tool twice fails.
+  - After anything else, such as a timeout, that prop fails and the job goes on.
+  - A tool that stopped three times without making anything in between isn't started again in that job.
+  - A batch sends the remaining props again, into the same scratch folder.
+
+  </details>
+
 - **Deleted props** end *cancelled*, and what the tool still wrote is set aside so Ctrl+Z can restore the prop.
 - **Early start:** a job that ends starts and stops no other tool. When you arrive at a stage, the page asks the hub
   to start that stage's tool (`POST /api/tools/{tool}/warm`), so it's loaded by the time you need it.
@@ -104,13 +111,14 @@ and helpers such as `unwrap` (Instant Meshes unwraps LATO.2's and TriFlow's mesh
 ## Processes and the graphics card (`procman.py`)
 
 - **GPU exclusivity** (on by default, *Share the GPU* in Settings): a tool that loads models onto the card at start
-  (Qwen-Image, Forge, LATO.2, TriFlow) stops every other tool holding the card. Pixal3D only imports at start, so it
-  can start early beside another tool and takes the card (`claim_gpu`) just before its job runs.
+  (Qwen-Image, Forge, LATO.2, TriFlow) stops every other tool holding the card.
+  - Pixal3D only imports at start, so it can start early beside another tool and takes the card (`claim_gpu`) just
+    before its job runs.
 - Instant Meshes is CPU-only and runs beside any of them.
 - **A watch on the tools** (`toolwatch.py`): a tool whose Python process is dying, or (on Windows only) that shows no
-  sign of life for 90 s while it owes the hub an answer, counts as faulted, and its processes are killed. For Forge,
-  LATO.2 and TriFlow a silence is only noted in the log. On Linux there's no silence watch: the tools' own timeouts
-  apply.
+  sign of life for 90 s while it owes the hub an answer, counts as faulted, and its processes are killed.
+  - For Forge, LATO.2 and TriFlow a silence is only noted in the log.
+  - On Linux there's no silence watch: the tools' own timeouts apply.
 - A job can **lend the card** to a program that isn't a tool, such as Omni-Texture's detail pass. Every GPU tool is
   stopped for it.
 - **No orphans.** On Windows, every tool is put in one Job Object with `KILL_ON_JOB_CLOSE`, so killing the hub (even
@@ -152,10 +160,17 @@ run-browser/run-spellcast3d.bat
 Qwen-Image isn't a git submodule. It runs on Spellcast3D's own CUDA 12.8 build of
 [stable-diffusion.cpp](https://github.com/IgorAherne/stable-diffusion.cpp/tree/spellcast-perf), downloaded as a pinned
 zip (`install/sdcpp.py`), unpacked into `code/venvs/qwen/sdcpp`, and called **in-process** through ctypes by
-`launchers/qwen_server.py`. The fork fuses kernels in Qwen-Image's graph, adds an asynchronous int8 matmul on sm_80+,
-SageAttention tuned for Qwen-Image, and a faster VAE decode. On an RTX 3060, a 1024² step went from about 2.9 s
-(official build) to about 1.46 s. The same launcher also serves FLUX.3 Klein and the albedo endpoint used by
-Omni-Texture.
+`launchers/qwen_server.py`.
+
+<details><summary>What the fork changes, and what else the launcher serves</summary>
+
+- The fork fuses kernels in Qwen-Image's graph, adds an asynchronous int8 matmul on sm_80+,
+  SageAttention tuned for Qwen-Image, and a faster VAE decode.
+- On an RTX 3060, a 1024² step went from about 2.9 s (official build) to about 1.46 s.
+- The same launcher also serves FLUX.3 Klein and the albedo endpoint used by
+  Omni-Texture.
+
+</details>
 
 ## Projects on disk
 

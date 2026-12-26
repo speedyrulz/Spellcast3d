@@ -56,11 +56,22 @@ Spellcast3D reopens the last project you had open.
   to see the views.
 - **Workbench (right).** The selected prop in the current stage.
 - **Call to action (bottom left).** The big warm button, for example **Generate 3D ↓**, goes down to the next
-  stage. **Project textures ↓** and **Export all** also do that stage's work for every prop, and **Retopo ↓** first
-  makes any missing 3D models. If a stage holds the props back (3D, until every prop
-  that can have a 3D model has one; 3D-Refine, while models are being made; Retopo, until every prop has its clean
-  mesh picked), pressing it shakes it and a popover explains why. A click on a later stage in the header stops at
-  such a stage too.
+  stage.
+  - **Project textures ↓** and **Export all** also do that stage's work for every prop.
+  - **Retopo ↓** first makes any missing 3D models.
+
+  <details><summary>When a stage holds the props back</summary>
+
+  If a stage holds the props back, pressing the button shakes it and a popover explains why:
+
+  - 3D, until every prop that can have a 3D model has one
+  - 3D-Refine, while models are being made
+  - Retopo, until every prop has its clean mesh picked
+
+  A click on a later stage in the header stops at such a stage too.
+
+  </details>
+
 - **Stage's own button.** It does the stage's work for every prop at once: in the viewport's lower-left corner
   (**Generate All 3D**, **Retopo All**, …) or, in Projection, above the call to action (**Bake 3 props**). Once it
   has done its work, the buttons for just one prop show too.
@@ -116,11 +127,13 @@ redoes only those props.
 
 Then drag the files into your game engine.
 
-> The big button only does the work named on it. Arriving at **3D**, **3D-Refine**, **Omni-Texture** or **Retopo**
-> starts nothing: each has its own button for that (**Generate All 3D**, **3D-Refine the chosen**,
-> **Omni-Texture the chosen**, **Retopo All**).
-> Going down to Retopo does make any 3D models that are still missing, and **Project textures** bakes every prop
-> that lacks a fresh bake.
+> The big button only does the work named on it.
+>
+> - Arriving at **3D**, **3D-Refine**, **Omni-Texture** or **Retopo**
+>   starts nothing: each has its own button for that (**Generate All 3D**, **3D-Refine the chosen**,
+>   **Omni-Texture the chosen**, **Retopo All**).
+> - Going down to Retopo does make any 3D models that are still missing, and **Project textures** bakes every prop
+>   that lacks a fresh bake.
 
 ## How the work runs
 

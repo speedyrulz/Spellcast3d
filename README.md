@@ -3,7 +3,7 @@
 **[Windows Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.5/spellcast3d-1.1.5-windows.zip)** &nbsp;|&nbsp; **[Linux Installer (Zip)](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.5/spellcast3d-1.1.5-linux.zip)**
 
 A free, open-source app specifically designed to <b>efficiently</b> make many game-ready 3D assets.</br>
-Runs **on your own PC**, in a browser. You need 8GB vram NVIDIA gpu and 16GB ram.
+Runs **on your own PC**, in a browser. You need an NVIDIA GPU with 8 GB of video memory and 16 GB of RAM.
 
 <div align="center">
   <a href="https://www.youtube.com/watch?v=PVsLIxGTDQM">
@@ -40,10 +40,12 @@ So - the more 3D assets you create at once, the more time you save.
 - Windows 10 or 11, 64-bit, or Linux (see [Linux](#linux) below)
 - NVIDIA graphics card with 8 GB of video memory or more, GTX 10xx series or newer</br>(RTX 30xx and newer are
   the fastest)
+- NVIDIA driver 570 or newer
 - 16 GB of RAM
 - About 103 GB of free disk space: downloads libraries, AI models
 
-Don't worry about Python, git or CUDA: they are inside the zip.
+Don't worry about Python or CUDA: they come in the zip or are downloaded into its folder.</br>
+On Windows that includes git; [Linux](#linux) needs a few system packages.
 
 ## Install
 
@@ -58,9 +60,11 @@ The AI tools then install in the background (30 to 90 minutes, mostly downloads)
 
 ### Linux
 
-The same cards and the same stages. You need a 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04,
-Debian 12, Fedora 36, or later), NVIDIA's own driver 570 or newer, `git`, `curl`, `unzip` and a C compiler
-(Ubuntu / Debian: `sudo apt install git curl unzip build-essential`).</br>
+The same cards and the same stages. You need:
+
+- a 64-bit Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36, or later)
+- NVIDIA's own driver 570 or newer
+- `git`, `curl`, `unzip` and a C compiler (Ubuntu / Debian: `sudo apt install git curl unzip build-essential`)
 
 1. Download [`spellcast3d-1.1.5-linux.zip`](https://github.com/speedyrulz/Spellcast3d/releases/download/v1.1.5/spellcast3d-1.1.5-linux.zip) (659 MB) from
    [Spellcast3D 1.1.5](https://github.com/speedyrulz/Spellcast3d/releases/tag/v1.1.5), the newest release
@@ -81,7 +85,7 @@ Pick one per asset on the Images page, under *Model*:
 | **FLUX.3 Klein** | ~30 s | follows *long prompts* best, no transparent background;</br>a 6.8 GB download, on request |
 
 All three take your words and up to 10 example pictures.</br>They can redraw the picture in the viewport with
-marks you paint over it.</br>Resolutions: 1K, 1.5K and 2K.
+marks you paint over it.</br>Resolutions: 0.7K, 1K, 1.5K and 2K.
 
 **Forge Neo** is also supported.</br>Open `spellcast3d-config.ini` with Notepad before the
 first start and switch the backend:
@@ -98,7 +102,10 @@ A bigger size is a little finer and needs more memory. The file explains each se
 
 AI models (neural nets) live in the `models` folder.</br>
 Updates and reinstalls never touch it.</br> 
-Already have neural nets? Put them there first to skip download (see [`models/README.txt`](models/README.txt)).
+Already have neural nets? Put them there first to skip download (see [`models/README.txt`](models/README.txt)).</br>
+Keep the models on the same drive as Spellcast3D.
+
+<details><summary>Model folders and their sizes</summary>
 
 | Folder | What | Size |
 |---|---|---|
@@ -112,11 +119,17 @@ Already have neural nets? Put them there first to skip download (see [`models/RE
 | `models\lato2` | LATO.2 | 4.8 GB |
 | `models\triflow` | TriFlow | 1.3 GB |
 
-Finished assets are saved into the `exports` folder, one folder per asset. Files starting with `L_` are the low poly (the clean mesh with its baked textures), files starting with `H_` the high poly (the detailed 3D model), so sorting by name keeps each version together.
+</details>
+
+Finished assets are saved into the `exports` folder, one folder per project and asset.
+
+- Files starting with `L_` are the low poly (the clean mesh with its baked textures).
+- Files starting with `H_` are the high poly (the detailed 3D model).
+- So sorting by name keeps each version together.
 
 ## Updating
 
-Close Spellcast3D and run `tools\update.bat`</br>
+Close Spellcast3D and run `tools\update.bat` (Linux: `tools/update.sh`)</br>
 It downloads the newest version and reinstalls only what changed.</br>
 Your projects, your settings and the `models` folder are kept.
 
@@ -125,6 +138,14 @@ Your projects, your settings and the `models` folder are kept.
 Each part keeps its own licence. Read them before selling anything you make: some parts allow
 non-commercial use only. [`README - LICENSE.txt`](README%20-%20LICENSE.txt) lists them all, with the
 notices some of them ask for.
+
+- **TriFlow is non-commercial only.** It is the default retopology method: for commercial work, pick LATO.2 or
+  Instant Meshes.
+- **Pixal3D and 3D-Refine** use parts with their own terms, some of them non-commercial, among them
+  **MoGe-2's weights**. The table below links each licence.
+- **FLUX.3 Klein** (optional): commercial use only for creators and companies under US$5 million yearly revenue.
+
+<details><summary>Licence of every part</summary>
 
 | Part | Licence |
 |---|---|
@@ -138,9 +159,11 @@ notices some of them ask for.
 | Pixal3D | [MIT](https://github.com/IgorAherne/Pixal3D/blob/master/LICENSE); parts it downloads: [RMBG-2.0](https://huggingface.co/briaai/RMBG-2.0), [nvdiffrast](https://github.com/NVlabs/nvdiffrast/blob/main/LICENSE.txt), [nvdiffrec](https://github.com/NVlabs/nvdiffrec/blob/main/LICENSE.txt), [DINOv3](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md), [MoGe-2](https://huggingface.co/microsoft/moge-2-vitl) (its weights: [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/), non-commercial use only; its code: MIT) |
 | Direct3D-V3 | MIT ([DreamTech](https://github.com/DreamTechAI/Direct3D-V3); its int8 weights by [MostAadTech](https://huggingface.co/MostAadTech/Direct3D-V3-int8)); its picture encoder: [DINOv3 License](https://github.com/facebookresearch/dinov3/blob/main/LICENSE.md) |
 | Hi3D | [Hi3D Open License Agreement](https://huggingface.co/hi3d-official/Hi3Dv1.0/blob/d502e938cbedc6e87aba8884614c5ca6d177a4b6/LICENSE) |
-| TriFlow | [ADPNCL 1.0](https://github.com/IgorAherne/triflow/blob/main/LICENSE); part it downloads: [MeshLib](https://github.com/MeshInspector/MeshLib/blob/master/LICENSE) |
+| TriFlow | [ADPNCL 1.0](https://github.com/IgorAherne/triflow/blob/main/LICENSE) (non-commercial); part it downloads: [MeshLib](https://github.com/MeshInspector/MeshLib/blob/master/LICENSE) |
 | LATO.2 | [MIT](https://github.com/IgorAherne/LATO2-stableprojectorz/blob/master/LICENSE) |
 | Instant Meshes | [BSD-3-Clause](https://github.com/IgorAherne/instant-meshes-py/blob/master/LICENSE.txt) |
+
+</details>
 
 ## For developers and LLMs
 

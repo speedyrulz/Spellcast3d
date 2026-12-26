@@ -94,7 +94,10 @@ TriFlow's licence (ADPNCL 1.0, §3.4) asks that every change be documented and s
 
 ## Tests
 
+You need Node 22 for the page's tests, and pytest in the hub's environment (CI installs `pytest==9.2.0`):
+
 ```bat
+code\venvs\hub\Scripts\python.exe -m pip install pytest==9.2.0
 node --test code/tests/web/*.test.mjs
 code\venvs\hub\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_core.py code/tests/test_web.py
 ```
@@ -151,6 +154,8 @@ git commit -m "Update Forge"
 
 ## Making a release
 
+`prepare_release.py` runs on Windows only, and `check` needs Visual Studio 2022 with the C++ tools.
+
 1. Bump `__version__` in `code/spellcast/__init__.py`, commit and push. The tools' pinned commits must already be on
    GitHub.
 2. `python prepare_release.py check` and fix every `[FAIL]`.
@@ -163,20 +168,32 @@ git commit -m "Update Forge"
    [Installation](Installation) and sidebar (`.github/wiki/_Sidebar.md`) name the version and its zips.
 
 Or let GitHub do steps 2, 3 and 5: after step 1, run the **Release** workflow on `main` (*Actions → Release → Run
-workflow*). On a Windows runner it runs `fetch-tools`, `check` and `build`, then publishes both zips as the release
-`v<version>`. Tick *draft* to test them first and publish the draft yourself. It refuses a version that already has
-a release. A pull request that changes the release tooling builds both zips the same way without publishing them.
+workflow*).
+
+<details><summary>What the Release workflow does</summary>
+
+- On a Windows runner it runs `fetch-tools`, `check` and `build`, then publishes both zips as the release
+  `v<version>`.
+- Tick *draft* to test them first and publish the draft yourself.
+- It refuses a version that already has a release.
+- A pull request that changes the release tooling builds both zips the same way without publishing them.
+
+</details>
 
 **Never amend or force-push a released commit**: users update from it.
+
+<details><summary>All prepare_release.py commands</summary>
 
 | Command | What it does |
 |---|---|
 | `python prepare_release.py fetch-tools [--force]` | download and verify `tools/python` and `tools/git` |
-| `python prepare_release.py build-wheel` | build the Instant Meshes wheel into `code/whl` |
+| `python prepare_release.py build-wheel [--python EXE] [--no-test]` | build the Instant Meshes wheel into `code/whl` |
 | `python prepare_release.py check` | is the repository ready to release? |
-| `python prepare_release.py scan-cpu PATH ...` | would these binaries run on a CPU without AVX2? |
-| `python prepare_release.py build [--from-worktree] [--out DIR] [--no-zip]` | assemble and zip the release |
-| `python prepare_release.py clean [--yes]` | remove caches, logs and the staging folder |
+| `python prepare_release.py scan-cpu PATH ... [--all]` | would these binaries run on a CPU without AVX2? |
+| `python prepare_release.py build [--system windows\|linux\|all] [--from-worktree] [--allow-unpushed] [--out DIR] [--no-zip]` | assemble and zip the release |
+| `python prepare_release.py clean [--yes] [--venvs] [--tools] [--submodules]` | remove caches, logs and the staging folder |
+
+</details>
 
 A release's working tree shows an artist only `code`, `models`, `run-browser`, `tools`, the two text files and
 `spellcast3d-config.ini`, plus only its own system's scripts. Everything else (tests, `README.md`, `DEVELOPERS.md`,
