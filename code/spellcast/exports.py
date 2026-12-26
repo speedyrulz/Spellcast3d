@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import paths
+from . import glbshape, paths
 from .procman import kill_tree, spawn_in_job
 from .projects import VIEWPORT_FILE, ProjectError, ProjectStore, safe_name, omnitexture_used, retopo_skipped
 
@@ -67,10 +67,11 @@ _MTL_MAP_KEYWORDS = frozenset({"map_kd", "map_ka", "map_ks", "map_ns", "map_d", 
                                "decal", "refl", "map_pr", "map_pm", "map_ps", "map_ke"})
 NO_EXPLORER_ENV = "SPELLCAST_NO_EXPLORER"
 
-# convert(src GLB, {format: cache folder}, file name without extension, the prop's placement or None, {}) ->
+# convert(src GLB, {format: cache folder}, file name without extension, the prop's placement or None, {}, **extra) ->
 # export_worker.py's result. A bake's FBX as src is saved again as one under the name, the map files it names renamed
-# as the last argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}). A DirectX bake's GLB also gets
-# normal_directx=<its DirectX normal map>.
+# as the fifth argument says ({"maps/basecolor.png": "L_Crate_basecolor.png"}). The placement may hold a "scale" (a
+# prop with a real-world height). extra: what else this save asks of the worker, a keyword only while in use - a
+# DirectX bake's GLB gets normal_directx=<its DirectX normal map>.
 Converter = Callable[..., dict[str, Any]]
 # repaint(bake folder, raw RGBA file, width, height, where to keep the bake's own map first or None, the map:
 # projects.PAINTED_MAPS) -> export_worker.py's result: {"files": [...]}.
@@ -162,12 +163,13 @@ def show_in_explorer(target: Path, select: bool) -> bool:
 
 def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
                       placement: dict[str, Any] | None = None, files: dict[str, str] | None = None,
-                      normal_directx: Path | None = None) -> dict[str, Any]:
+                      **extra: Any) -> dict[str, Any]:
     """Convert `src` into each of `outputs` ({format: folder}) with launchers/export_worker.py in the imesh
     venv -> its result. With `placement` (the prop's, projects.check_placement) the model is moved and turned by it
     in every file, and "glb" may be asked for too. A bake's FBX is saved again as `name`.fbx ({"fbx": folder}
-    alone), the map files it names renamed as `files` says. `normal_directx` (a DirectX bake's map) is the normal
-    map of the FBX and OBJ instead of the GLB's OpenGL one. Blocking (run it in a thread). Raises ProjectError with
+    alone), the map files it names renamed as `files` says. `extra` goes into the request as it is (paths as
+    strings): `normal_directx` (a DirectX bake's map) is the normal map of the FBX and OBJ instead of the GLB's OpenGL
+    one. Blocking (run it in a thread). Raises ProjectError with
     the worker's words."""
     first = next(iter(outputs.values()))
     first.parent.mkdir(parents=True, exist_ok=True)
@@ -175,8 +177,7 @@ def run_export_worker(src: Path, outputs: dict[str, Path], name: str,
                                "outputs": {fmt: str(folder) for fmt, folder in outputs.items()}}
     if placement is not None:
         request["placement"] = placement
-    if normal_directx is not None:
-        request["normal_directx"] = str(normal_directx)
+    request.update({key: str(value) if isinstance(value, Path) else value for key, value in extra.items()})
     return _run_worker(request, first.parent / f"request{os.getpid()}.json", f"Saving {name}",
                        "the program that saves FBX and OBJ files", CONVERT_TIMEOUT)
 
@@ -373,12 +374,15 @@ class Exporter:
                 continue
             stem, before = stems[prop["id"]], len(saved.files)
             saved.into = folder / stem
+            said: set[str] = set()      # this prop's reasons: both versions may meet the same one
             for version in (self._save_low, self._save_high):
                 try:
                     version(project, prop, stem, saved)
                 except ProjectError as e:
-                    refused.append(str(e))
-                    saved.warnings.append(f"{prop['name']}: {e}")
+                    if str(e) not in said:      # (not by name: two props may share theirs)
+                        said.add(str(e))
+                        refused.append(str(e))
+                        saved.warnings.append(f"{prop['name']}: {e}")
             if len(saved.files) > before:
                 saved.props += 1
         if not saved.props:
@@ -402,7 +406,8 @@ class Exporter:
         if baked is not None:
             self._save_bake(project, prop, baked, LOW + stem, EXPORT_FORMATS, saved)
         elif (low := self.store.result_file(project, prop, "retopo", "obj")) is not None:
-            self._write(saved, f"{LOW}{stem}_retopo.obj", lambda tmp: _copy_obj(low, tmp, None, prop.get("placement")))
+            placement = self._placement(project, prop)
+            self._write(saved, f"{LOW}{stem}_retopo.obj", lambda tmp: _copy_obj(low, tmp, None, placement))
 
     def _save_high(self, project: str, prop: dict[str, Any], stem: str, saved: Saved) -> None:
         """The prop's high poly (_high_poly) as H_<stem>: GLB, FBX, OBJ + MTL + maps. Nothing without a 3D model."""
@@ -421,18 +426,38 @@ class Exporter:
         glb = self.store.result_file(project, prop, stage, "glb")
         return None if glb is None else (stage, glb)
 
+    def _placement(self, project: str, prop: dict[str, Any]) -> dict[str, Any] | None:
+        """Where and how large the prop is saved: its placement as it stands (None: as made), and with a real-world
+        height (projects.check_height) also the "scale" that makes its 3D model, as turned, that tall. One reference
+        for every file, so L_ and H_ stay on top of each other. ProjectError when that model cannot be measured: the
+        files are then not written rather than written at a wrong size."""
+        placement, height = prop.get("placement"), prop.get("height_m")
+        if height is None:
+            return placement
+        placement = placement or {"move": [0.0, 0.0, 0.0], "turn": [0.0, 0.0, 0.0, 1.0]}
+        model = self.store.result_file(project, prop, "mesh", "glb")
+        try:
+            if model is None:
+                model = self.store.projection_files(project, prop)["glb"]
+            tall = glbshape.height(model.read_bytes(), placement["turn"])
+        except (ProjectError, OSError, glbshape.ShapeError) as e:
+            why = str(e) if isinstance(e, glbshape.ShapeError) else "Its 3D model could not be read."
+            raise ProjectError(f"Could not save at {height:g} m tall. {why} Empty “Height in the saved files” to "
+                               f"save it at the size it was made.", 409) from e
+        return {**placement, "scale": height / tall}
+
     def _save_model(self, project: str, prop: dict[str, Any], stage: str, glb: Path, name: str,
-                    formats: Iterable[str], saved: Saved, normal_directx: Path | None = None) -> None:
+                    formats: Iterable[str], saved: Saved, extra: dict[str, Any] | None = None) -> None:
         """A GLB as <name>.glb (copied) and/or converted to <name>.fbx / <name>.obj + .mtl + maps. A prop with a
         placement (projects.check_placement) is saved where the artist put it: its GLB is made by the worker too,
-        with the placement in its vertices."""
+        with the placement in its vertices. So is one with a height (_placement)."""
         formats = list(formats)
-        placement = prop.get("placement")
+        placement = self._placement(project, prop)
         if "glb" in formats and placement is None:
             self._place(glb, saved, f"{name}.glb")
         converted = [fmt for fmt in formats if fmt in CONVERTED or (fmt == "glb" and placement is not None)]
         if converted:
-            self._place_converted(project, prop, stage, glb, name, converted, saved, normal_directx=normal_directx)
+            self._place_converted(project, prop, stage, glb, name, converted, saved, extra=extra)
 
     def _save_bake(self, project: str, prop: dict[str, Any], baked: dict[str, Any], name: str,
                    formats: Iterable[str], saved: Saved) -> None:
@@ -442,18 +467,20 @@ class Exporter:
         GLB with the placement in them, the bake's own OBJ with its points moved (its maps and MTL are the bake's
         own either way)."""
         formats = list(formats)
-        own_fbx = baked["fbx"] if "fbx" in formats and prop.get("placement") is None else None
+        placement = self._placement(project, prop)
+        own_fbx = baked["fbx"] if "fbx" in formats and placement is None else None
         made = [fmt for fmt in formats if not (fmt == "fbx" and own_fbx) and not (fmt == "obj" and baked["obj"])]
         if made:        # from the bake's GLB, whose normal map is OpenGL: a DirectX bake's own map goes with it
             directx = next((path for map_id, path in baked["maps"] if map_id == "normal_directx"), None)
-            self._save_model(project, prop, "projection", baked["glb"], name, made, saved, directx)
+            extra = {"normal_directx": directx} if directx is not None else None
+            self._save_model(project, prop, "projection", baked["glb"], name, made, saved, extra)
         if own_fbx is not None:
             # The map files it names, relative to the bake folder (maps/basecolor.png), by their names beside it.
             files = {os.path.relpath(path, baked["dir"]).replace("\\", "/"): file
                      for path, file in _flat_maps(baked, name)}
             self._place_converted(project, prop, "projection", own_fbx, name, ["fbx"], saved, files)
         if "obj" in formats and baked["obj"] is not None:
-            self._place_baked_obj(baked, name, saved, prop.get("placement"))
+            self._place_baked_obj(baked, name, saved, placement)
 
     def _place_baked_obj(self, baked: dict[str, Any], name: str, saved: Saved,
                          placement: dict[str, Any] | None = None) -> None:
@@ -474,23 +501,24 @@ class Exporter:
 
     def _place_converted(self, project: str, prop: dict[str, Any], stage: str, src: Path, name: str,
                          formats: list[str], saved: Saved, files: dict[str, str] | None = None,
-                         normal_directx: Path | None = None) -> None:
+                         extra: dict[str, Any] | None = None) -> None:
         """What the worker makes of `src` (_converted), copied into the prop's folder."""
         for folder, made in self._converted(project, prop, stage, src, name, formats, saved, files or {},
-                                            normal_directx).values():
+                                            extra).values():
             for file in made:
                 self._place(folder / file, saved, file)
 
     def _converted(self, project: str, prop: dict[str, Any], stage: str, src: Path, name: str,
                    formats: list[str], saved: Saved, files: dict[str, str],
-                   normal_directx: Path | None = None) -> dict[str, tuple[Path, list[str]]]:
+                   extra: dict[str, Any] | None = None) -> dict[str, tuple[Path, list[str]]]:
         """{format: (cache folder, its files)}: made by the worker from `src` (a GLB, or a bake's FBX whose map files
         are renamed as `files` says), all the formats missing at once, unless the cache still fits that file (and
-        the names, the prop's placement and the DirectX normal map that goes with it)."""
+        the names, the prop's placement and size, and `extra`: the worker's further keywords, paths among them files of
+        the prop)."""
         prop_dir = self.store.prop_dir(project, prop["id"])
         root = prop_dir / CACHE_FOLDER / stage
         stat = src.stat()
-        placement = prop.get("placement")
+        placement = self._placement(project, prop)
         source: dict[str, Any] = {"file": src.resolve().relative_to(prop_dir.resolve()).as_posix(),
                                   "size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "name": name,
                                   "version": CACHE_VERSION}
@@ -498,10 +526,9 @@ class Exporter:
             source["files"] = files
         if placement is not None:
             source["placement"] = placement
-        more = {}
-        if normal_directx is not None:
-            source["normal_directx"] = normal_directx.resolve().relative_to(prop_dir.resolve()).as_posix()
-            more["normal_directx"] = normal_directx
+        extra = extra or {}
+        for key, value in extra.items():
+            source[key] = value.resolve().relative_to(prop_dir.resolve()).as_posix() if isinstance(value, Path) else value
         ready: dict[str, tuple[Path, list[str]]] = {}
         for fmt in formats:
             kept = _cached(root / fmt, source)
@@ -512,7 +539,7 @@ class Exporter:
             for fmt in missing:
                 self.can_convert(fmt)
             log.info("Converting %s to %s", src, ", ".join(missing))
-            result = self.convert(src, {fmt: root / fmt for fmt in missing}, name, placement, files, **more)
+            result = self.convert(src, {fmt: root / fmt for fmt in missing}, name, placement, files, **extra)
             for fmt in missing:
                 made = (result.get(fmt) or {}).get("files")
                 if not isinstance(made, list) or not made or not all(
@@ -583,8 +610,8 @@ def _flat_mtl(text: str, folder: Path, flat: dict[str, str]) -> str:
 
 def _copy_obj(src: Path, dst: Path, mtllib: str | None, placement: dict[str, Any] | None = None) -> None:
     """Copy an OBJ with its mtllib line (at the top, before any geometry) naming `mtllib` instead (None: as it is).
-    With `placement`, its points and normals are moved and turned by it; its faces, UVs and groups stay as they
-    are (a clean mesh keeps its quads)."""
+    With `placement`, its points and normals are moved and turned by it, and its points scaled by its "scale"; its
+    faces, UVs and groups stay as they are (a clean mesh keeps its quads)."""
     place = _obj_placer(placement) if placement is not None else None
     with open(src, "rb") as reader, open(dst, "wb") as writer:
         for line in reader:
@@ -602,26 +629,30 @@ def _copy_obj(src: Path, dst: Path, mtllib: str | None, placement: dict[str, Any
 
 
 def _obj_placer(placement: dict[str, Any]) -> Callable[[bytes], bytes]:
-    """line -> the OBJ line with `placement` done to it: a "v" line's point turned and moved (what follows its
-    three numbers - a weight, a vertex colour - kept), a "vn" line's normal turned, any other line as it is."""
+    """line -> the OBJ line with `placement` done to it: a "v" line's point turned, moved and scaled (scale x
+    (R p + t); what follows its three numbers - a weight, a vertex colour - kept), a "vn" line's normal turned, any
+    other line as it is."""
     x, y, z, w = placement["turn"]
     rows = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
             (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
             (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
-    moves = {b"v": placement["move"], b"vn": (0.0, 0.0, 0.0)}
+    scale = placement.get("scale", 1.0)
+    moves = {b"v": (placement["move"], scale), b"vn": ((0.0, 0.0, 0.0), 1.0)}
 
     def place(line: bytes) -> bytes:
         if line[:1] != b"v":
             return line
         parts = line.split()
-        move = moves.get(parts[0]) if parts else None
-        if move is None:
+        how = moves.get(parts[0]) if parts else None
+        if how is None:
             return line
+        move, factor = how
         try:
             a, b, c = float(parts[1]), float(parts[2]), float(parts[3])
         except (IndexError, ValueError):
             return line
-        point = [f"{row[0] * a + row[1] * b + row[2] * c + shift:.9g}".encode("ascii") for row, shift in zip(rows, move)]
+        point = [f"{factor * (row[0] * a + row[1] * b + row[2] * c + shift):.9g}".encode("ascii")
+                 for row, shift in zip(rows, move)]
         ending = b"\r\n" if line.endswith(b"\r\n") else b"\n" if line.endswith(b"\n") else b""
         return b" ".join([parts[0], *point, *parts[4:]]) + ending
 

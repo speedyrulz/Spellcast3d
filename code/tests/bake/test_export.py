@@ -15,7 +15,9 @@ import io
 import json
 import os
 import shutil
+import struct
 import subprocess
+import sys
 import time
 from glob import glob
 from pathlib import Path
@@ -28,10 +30,10 @@ from PIL import Image
 import export_worker
 from spellbake import BakeError, glb
 from spellbake.bake import bake
-from spellbake.convert import convert
+from spellbake.convert import convert, placement_of
 from spellbake.sampling import CLAMP_TO_EDGE, linear_to_srgb8, srgb_to_linear, unorm8
 from spellbake.settings import BakeSettings
-from test_fbx import _contents
+from test_fbx import _child, _contents, _parse
 from test_glb import image_bytes, parse, validate
 
 BLENDER_CHECK = Path(__file__).parent / "blender" / "check_export.py"
@@ -524,3 +526,85 @@ def test_the_worker_converts_a_directx_bake_with_its_own_normal_map(tmp_path: Pa
     document, binary = parse(tmp_path / "glb" / "L_Box.glb")      # glTF's normal maps are OpenGL's
     assert image_bytes(document, binary, document["materials"][0]["normalTexture"]["index"]) \
         == (bake_dir / "maps" / "normal.png").read_bytes()
+
+
+QUARTER_TURN = [0.0, 0.0, 0.707106781, 0.707106781]       # a quarter turn about Z: +X goes to +Y
+
+
+def _standing(model: dict[str, Any]) -> tuple[dict[str, Any], np.ndarray]:
+    """A placement that turns the box on its side, moves it and makes it 0.25 tall as it stands then (its points go to
+    scale x (R p + t), as the hub sends it) -> (the placement, the box's points there)."""
+    rotation = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    turned = model["positions"] @ rotation.T
+    scale = 0.25 / np.ptp(turned[:, 1])
+    placement = {"move": [0.5, 2.0, -1.0], "turn": QUARTER_TURN, "scale": float(scale)}
+    return placement, (turned + placement["move"]) * scale
+
+
+def _obj_points(path: Path) -> np.ndarray:
+    return np.array([[float(n) for n in line.split()[1:4]] for line in path.read_text(encoding="utf-8").splitlines()
+                     if line.startswith("v ")])
+
+
+def _extent(points: np.ndarray) -> np.ndarray:
+    return np.stack([points.min(axis=0), points.max(axis=0)])
+
+
+def test_every_format_holds_a_model_at_the_height_asked_for(model: dict[str, Any], tmp_path: Path) -> None:
+    placement, expected = _standing(model)
+    request = {"cmd": "convert", "src": str(model["folder"] / "model.glb"), "name": "H_Crate",
+               "outputs": {fmt: str(tmp_path / fmt) for fmt in ("glb", "fbx", "obj")}, "placement": placement}
+    export_worker.run_convert(request, export_worker.Output(io.StringIO()))
+    document, _binary = parse(tmp_path / "glb" / "H_Crate.glb")
+    positions = [document["accessors"][p["attributes"]["POSITION"]]
+                 for mesh in document["meshes"] for p in mesh["primitives"]]
+    bounds = np.stack([np.min([a["min"] for a in positions], axis=0), np.max([a["max"] for a in positions], axis=0)])
+    np.testing.assert_allclose(bounds, _extent(expected), atol=1e-6)
+    assert np.ptp(bounds[:, 1]) == pytest.approx(0.25, abs=1e-6)
+    np.testing.assert_allclose(_extent(_obj_points(tmp_path / "obj" / "H_Crate.obj")), _extent(expected), atol=1e-6)
+    objects = next(node for node in _parse(tmp_path / "fbx" / "H_Crate.fbx") if node[0] == "Objects")[2]
+    geometry = next(node for node in objects if node[0] == "Geometry")
+    points = np.asarray(_child(geometry, "Vertices")[1][0]).reshape(-1, 3)
+    np.testing.assert_allclose(_extent(points), _extent(expected) * 100.0, atol=1e-3)      # FBX: centimetres
+
+
+def test_the_hubs_obj_copy_and_the_worker_place_alike(model: dict[str, Any], tmp_path: Path) -> None:
+    """Two placers keep one formula: the hub moves an OBJ's points itself (exports._obj_placer)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    try:
+        from spellcast import exports
+    finally:
+        sys.path.pop(0)
+    placement, _expected = _standing(model)
+    placement["turn"] = [0.1825741858, 0.3651483717, 0.5477225575, 0.7302967433]      # no axis left alone
+    rotation, move, scale = placement_of(placement)
+    place = exports._obj_placer(placement)
+    for point in model["positions"][:4]:
+        line = place(("v %.9g %.9g %.9g\n" % tuple(point)).encode())
+        np.testing.assert_allclose([float(n) for n in line.split()[1:]], (rotation @ point + move) * scale, atol=1e-7)
+    normal = place(b"vn 0 1 0\n")
+    np.testing.assert_allclose([float(n) for n in normal.split()[1:]], rotation @ [0.0, 1.0, 0.0], atol=1e-7)
+
+
+def test_a_glb_with_transforms_of_its_own_is_scaled_by_its_node(model: dict[str, Any]) -> None:
+    data = (model["folder"] / "model.glb").read_bytes()
+    length = struct.unpack_from("<I", data, 12)[0]
+    document = json.loads(data[20:20 + length])
+    document["nodes"][0]["translation"] = [0.0, 0.0, 3.0]
+    text = json.dumps(document).encode()
+    text += b" " * (-len(text) % 4)
+    rest = data[20 + length:]
+    other = struct.pack("<III", 0x46546C67, 2, 20 + len(text) + len(rest)) \
+        + struct.pack("<II", len(text), 0x4E4F534A) + text + rest
+    placed = glb.placed(other, np.eye(3), np.array([0.0, 1.0, 0.0]), 2.0)
+    wrapped = json.loads(placed[20:20 + struct.unpack_from("<I", placed, 12)[0]])
+    matrix = np.array(wrapped["nodes"][wrapped["scenes"][0]["nodes"][0]]["matrix"]).reshape(4, 4).T
+    np.testing.assert_allclose(matrix, [[2, 0, 0, 0], [0, 2, 0, 2], [0, 0, 2, 0], [0, 0, 0, 1]])
+
+
+def test_a_scale_that_is_no_size_is_refused() -> None:
+    turned = {"move": [0, 0, 0], "turn": [0, 0, 0, 1]}
+    assert placement_of(turned)[2] == 1.0
+    for bad in (0, -1, float("nan"), float("inf"), "big"):
+        with pytest.raises(ValueError):
+            placement_of(turned | {"scale": bad})

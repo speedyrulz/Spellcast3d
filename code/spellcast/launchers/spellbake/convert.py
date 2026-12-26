@@ -209,29 +209,35 @@ def _tangents(positions: np.ndarray, normals: np.ndarray, uv: np.ndarray,
     return positions[flat], normals[flat], uv[flat], corners, np.arange(len(flat)).reshape(-1, 3)
 
 
-def placement_of(value: Any) -> tuple[np.ndarray, np.ndarray] | None:
-    """A prop's placement as the hub sends it ({"move": [x, y, z], "turn": [x, y, z, w], a unit quaternion}; None:
-    the model as it is) -> (rotation 3 x 3, translation): a point p of the model goes to R p + t, in the model's
-    own axes (Y up, its front along +Z) and units. ValueError when it is not one."""
+Placement = tuple[np.ndarray, np.ndarray, float]      # (rotation 3 x 3, translation, scale): placement_of
+
+
+def placement_of(value: Any) -> Placement | None:
+    """A prop's placement as the hub sends it ({"move": [x, y, z], "turn": [x, y, z, w], a unit quaternion, "scale"?:
+    a positive number}; None: the model as it is) -> (rotation 3 x 3, translation, scale): a point p of the model goes
+    to scale x (R p + t), in the model's own axes (Y up, its front along +Z). ValueError when it is not one."""
     if value is None:
         return None
     try:
         move = np.asarray(value["move"], dtype=np.float64).reshape(3)
         x, y, z, w = (float(part) for part in value["turn"])
+        scale = float(value.get("scale", 1.0))
     except (KeyError, TypeError, ValueError):
         raise ValueError("'placement' must be {'move': [x, y, z], 'turn': [x, y, z, w]}") from None
     length = (x * x + y * y + z * z + w * w) ** 0.5
     if not np.isfinite(move).all() or not np.isfinite(length) or length < 1e-9:
         raise ValueError("'placement' must hold finite numbers and a quaternion that is not zero")
+    if not np.isfinite(scale) or scale <= 0:
+        raise ValueError("the 'scale' of 'placement' must be a positive number")
     x, y, z, w = x / length, y / length, z / length, w / length
     rotation = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-    return rotation, move
+    return rotation, move, scale
 
 
 def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files: Mapping[str, str],
-                 placement: tuple[np.ndarray, np.ndarray] | None, report: Progress, started: float) -> dict[str, Any]:
+                 placement: Placement | None, report: Progress, started: float) -> dict[str, Any]:
     """convert's answer for an FBX of ours (a bake's): the same file as <name>.fbx, its map files named as `files`
     says (fbx.renamed)."""
     if set(outputs) != {"fbx"} or placement is not None:
@@ -250,7 +256,7 @@ def _renamed_fbx(src: Path, outputs: Mapping[str, str | Path], name: str, files:
 
 
 def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
-            progress: Progress | None = None, placement: tuple[np.ndarray, np.ndarray] | None = None,
+            progress: Progress | None = None, placement: Placement | None = None,
             files: Mapping[str, str] | None = None, normal_directx: str | Path | None = None) -> dict[str, Any]:
     """Save the model ``src`` as each of ``outputs`` ({"fbx" | "obj": folder}), named ``name``:
     <name>.fbx (maps embedded), <name>.obj + <name>.mtl + <name>_<map>.png. The folders are created.
@@ -260,7 +266,7 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
     ``normal_directx``: a DirectX bake's maps/normal_directx.png. The FBX and OBJ made from its GLB, which holds the
     OpenGL normal map, take this one instead, as the bake's own files do (turning changes no tangent-space map).
 
-    ``placement`` (placement_of): the model is turned and moved by it in every file, vertices and normals alike -
+    ``placement`` (placement_of): the model is turned, moved and scaled by it in every file (normals only turned) -
     and ``outputs`` may then ask for "glb" too, the model's own GLB with the same done to it (glb.placed).
 
     Returns {"<format>": {"files": [names written in its folder]}, "stats": {"vertices", "triangles",
@@ -298,7 +304,7 @@ def convert(src: str | Path, outputs: Mapping[str, str | Path], *, name: str,
     positions = source.vertices.astype(np.float64)
     normals = source.normals.astype(np.float64)
     if placement is not None:       # the tangents are worked out from these below, so they turn with them
-        positions = positions @ placement[0].T + placement[1]
+        positions = (positions @ placement[0].T + placement[1]) * placement[2]
         normals = normals @ placement[0].T
     uv = source.uv.astype(np.float64)
     faces = source.faces.astype(np.int64)

@@ -67,7 +67,8 @@ the unreadable file as `project.json.broken`.
 
 Each entry in `props` has an `id`, `name`, `created`, `draft` flag, `thumbs`, and one block per editable stage. A prop
 you moved or turned also has a `placement` (`{"move": [x, y, z], "turn": [x, y, z, w]}`). Only the saved files use it
-(see [All Pivots](All-Pivots)).
+(see [All Pivots](All-Pivots)). So it is with `height_m`, the real-world height in metres; missing or `null` means the
+size as made.
 
 Each block has `settings` (what you chose) and its results:
 

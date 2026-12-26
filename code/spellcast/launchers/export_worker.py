@@ -11,8 +11,8 @@ and instant_meshes_brush, never the hub. The request is one of
      "outputs": {"fbx": <folder>, "obj": <folder>}}          (either or both formats)
      ... or "src": a bake's FBX with "outputs": {"fbx": <folder>} alone and "files": {<a map file it names>: <its
      new name>}: the same file under that name, naming its maps so (spellbake.fbx.renamed)
-     ... and optionally "placement": {"move": [x, y, z], "turn": [x, y, z, w]}, where the artist put the
-     prop (spellbake.convert.placement_of): every file holds the model moved and turned so, and "outputs"
+     ... and optionally "placement": {"move": [x, y, z], "turn": [x, y, z, w], "scale"?: s}, where the artist
+     put the prop and how large (spellbake.convert.placement_of): every file holds the model so, and "outputs"
      may then ask for "glb" too - the model's own GLB with the placement in it
      ... and optionally "normal_directx": <a DirectX bake's maps/normal_directx.png>, the normal map of the FBX
      and OBJ made from its GLB (spellbake.convert.convert)
