@@ -56,6 +56,10 @@ Arriving at Retopo makes nothing by itself. The first method's tool starts loadi
   first. No further mesh is started.
 - Once it has done its work, the panel on the right also has a button for the one prop (**Make clean mesh** or
   **Make it again**).
+- **Your work by hand is safe.** A mesh you [shaped by hand](#shaping-a-mesh-by-hand-instant-meshes) that would be made
+  again (its 3D model is newer, or the prop now uses another method) is named in a question first, and left out unless you
+  switch it on. When every prop has its clean meshes, **Retopo All again** does the same for shaped meshes and painted
+  bakes. A shaped mesh left out stays out of date, so Retopo does not let that prop go on to Projection yet.
 
 ## Picking a mesh
 

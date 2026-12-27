@@ -20,7 +20,7 @@ import { icon } from '../icons.js';
 import { ACTIVE_JOB, boxesOf, bump, getProp, jobFor, projectId, store, toolName, toolStatus } from '../store.js';
 import { pollStatusSoon, queueSettings, replaceProp, savePlacement, startForAll, startJob, updateUi } from '../actions.js';
 import { field, segmented, seedInput, sliderField, spinner } from '../controls.js';
-import { attempt, confirmDialog, toast } from '../ui.js';
+import { attempt, toast } from '../ui.js';
 import { licenseChip, licenseLine } from '../licenses.js';
 import {
   afterMove, boxFile, boxHeading, busyLayer, canCarry, carryDown, completeStage, donateCorner, emptyState, errorLine, fadeIn,
@@ -28,6 +28,7 @@ import {
   toolGate,
 } from './common.js';
 import { forAllButton } from './forall.js';
+import { sparingHandWork } from './handmade.js';
 import { modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
   RETOPO_SIZES, planCount, planSummary, retopoBoxes, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
@@ -254,24 +255,21 @@ function goButton() {
 
   async function go() {
     if (starting) return;
-    const deps = liveDeps();
-    let plan = retopoPlan(boxesOf(), deps);
-    if (!plan.length) {
-      completeStage('retopo');
-      plan = retopoPlan(boxesOf(), deps, { again: true });
-      const n = planCount(plan, 'retopo');
-      if (!n || !(await confirmDialog({
-        title: `Retopologize ${plural(n, 'prop')} again?`, ok: 'Make them again',
-        message: 'Every prop has its clean meshes already. Making them again replaces them; a prop with several '
-          + `sizes then needs a pick again. ${ONE_AGAIN}`,
-      }))) {
-        render();
-        return;
-      }
-    }
-    starting = true;
-    sync();
-    await attempt(() => startForAll('retopo', plan));
+    const anew = !retopoPlan(boxesOf(), liveDeps()).length;
+    if (anew) completeStage('retopo');
+    const again = anew ? {
+      title: (n) => `Retopologize ${plural(n, 'prop')}`,
+      ok: 'Make them again',
+      message: () => 'Every prop has its clean meshes already. Making them again replaces them; a prop with several '
+        + `sizes then needs a pick again. ${ONE_AGAIN}`,
+    } : null;
+    await attempt(async () => {
+      const jobs = await sparingHandWork('retopo', () => retopoPlan(boxesOf(), liveDeps(), { again: anew }), again);
+      if (!jobs) return;
+      starting = true;
+      sync();
+      await startForAll('retopo', jobs);
+    });
     starting = false;
     render();
   }
@@ -898,7 +896,7 @@ export default {
       enabled: false,
       hint: boxesOf().length ? 'Make the 3D models first.' : 'Make some props in Images first, or import a 3D model of your own.',
     }),
-    run: () => carryDown('retopo'),
+    run: () => carryDown('retopo', (work) => sparingHandWork('mesh', work)),
   },
   plus: null,
 

@@ -24,11 +24,12 @@ import {
 } from './common.js';
 import { engineOf, madeFor, normalNote } from './exportopts.js';
 import {
-  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
+  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped, rowPlan,
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt } from './bakedoubt.js';
 import { forAllButton } from './forall.js';
+import { sparingHandWork } from './handmade.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
@@ -475,6 +476,12 @@ function render() {
   if (prop) view.update(prop, auto);
 }
 
+/** The bakes of a button for every prop (planOf()), a painted one only once the artist says so (handmade.js). */
+async function bakeForAll(planOf) {
+  const jobs = await sparingHandWork('projection', planOf);
+  if (jobs) await startForAll('projection', jobs);
+}
+
 export default {
   id: 'projection',
   title: 'Projection',
@@ -483,7 +490,7 @@ export default {
     label: 'Project textures',
     hover: 'Bakes the detail and colours of every 3D model (or its Omni-Texture) onto its picked clean mesh, in one pass.',
     // (the stage's work for every prop, as its own button's: the panel's button for one prop shows after it)
-    run: () => startForAll('projection', carryPlan('projection', boxesOf(), liveDeps())),
+    run: () => bakeForAll(() => carryPlan('projection', boxesOf(), liveDeps())),
   },
   plus: null,
 
@@ -516,5 +523,8 @@ export default {
   leave: () => view?.flush?.(),
 
   /** "Bake 4 props": every clean mesh without a fresh bake, or whose LODs are not baked yet, baked right here. */
-  rowAction: () => rowAction('projection', shownId, 'Bake', 'sun', forOneShows('projection') || lodsToDo(getProp(shownId) || {})),
+  rowAction: () => {
+    const row = rowAction('projection', shownId, 'Bake', 'sun', forOneShows('projection') || lodsToDo(getProp(shownId) || {}));
+    return row && { ...row, run: () => bakeForAll(() => rowPlan('projection', boxesOf(), liveDeps())) };
+  },
 };

@@ -11,6 +11,8 @@ Press **Project textures ↓** on the Retopo page. It bakes every prop that lack
 stage:
 
 - **Bake N props** bakes the ones still waiting.
+- If **Project textures** or **Bake N props** would bake over your painting, it asks first and names those props. They
+  are left out unless you switch them on in the question.
 - **Bake textures** (or **Bake again**) bakes the selected prop with its *Bake settings* (it appears once the props
   were baked together, or once no prop is left to bake).
 - A bake made before the 3D model, its Omni-Texture or the clean mesh changed gets an out-of-date chip.

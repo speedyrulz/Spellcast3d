@@ -7,6 +7,7 @@ import { api, projectApi, propApi, uploadFiles } from './api.js';
 import { ACTIVE_JOB, PROP_ENDED, RUNNING, bump, emit, getProp, projectId, store, toolName, toolStatus } from './store.js';
 import { confirmDialog, toast } from './ui.js';
 import { plural } from './dom.js';
+import { askWhatToStop, runOf } from './chain.js';
 import { nameFromPrompt } from './stages/rules.js';
 
 // ---- projects ---------------------------------------------------------------------------------
@@ -561,6 +562,7 @@ let seen = new Map();
 let polledProject = null;
 const mine = new Set();   // jobs started from this page, so one that finishes between two polls still reports
 const reported = new Set();   // jobs whose end was announced (toast, prop errors) - never twice
+const stoppedAlong = new Set();   // jobs stopped with another one of their run: that one's toast says it for all
 
 function pollJobsNow() {
   clearTimeout(jobTimer);
@@ -701,7 +703,8 @@ function finishJob(job, shown = new Set(), taken = new Set()) {
   }
   if (job.status === 'cancelled') {
     // Qwen-Image 2.1 finishes all the variations of a prop together at the end: what it was drawing is gone.
-    if (!warnings.length) {
+    // (nor is anything said of a job with no props left: the job that did not make them has told, chain.js)
+    if (!warnings.length && job.prop_ids.length && !stoppedAlong.has(job.id)) {
       toast(job.stage === 'images' && job.tool === 'qwen' ? 'Stopped. Pictures Qwen-Image 2.1 had not finished are not kept.'
         : 'Stopped. Anything finished before that is kept.', 'info');
     }
@@ -728,15 +731,16 @@ function finishJob(job, shown = new Set(), taken = new Set()) {
 /**
  * Queues a job of `stage` for the props. tool: the tool that runs it (Retopo: the props' method, one job
  * per method; the hub refuses props set to another one); without it the hub uses the stage's own tool.
- * params: extra job parameters.
+ * params: extra job parameters. after: ids of the jobs it builds on (chain.js).
  */
-export async function startJob(stage, propIds, { tool = null, params = null } = {}) {
+export async function startJob(stage, propIds, { tool = null, params = null, after = null } = {}) {
   await flushSettings();
   await savesOnTheirWay.flushAll();     // a shape sculpted a moment ago is in its file before the job reads it
   if (hasUnsaved()) throw new Error(`${unsaved()} Nothing was started.`);
   const body = { stage, project: projectId(), prop_ids: propIds };
   if (tool) body.tool = tool;
   if (params) body.params = params;
+  if (after?.length) body.after = after;
   const job = await api('POST', '/api/jobs', body);
   mine.add(job.id);
   for (const id of propIds) delete store.jobErrors[`${stage}:${id}`];
@@ -752,25 +756,27 @@ let runsForAll = [];   // [{stage, ids}]: the jobs of each press of a stage's ow
 /**
  * The work of `stage`'s own button, the one for every prop: queues `plan` ([[the hub's stage, prop ids, tool, the job's
  * own params if it has any], ...]) and remembers its jobs, which complete the stage once they have run to their end
- * (completeStages).
+ * (completeStages). run: the ids of the jobs these build on; each new one joins them (stages/onego.js).
  */
-export async function startForAll(stage, plan, params = null) {
+export async function startForAll(stage, plan, params = null, run = null) {
   const ids = [];
   for (const [work, propIds, tool, own] of plan) {
-    ids.push((await startJob(work, propIds, { tool, params: own ? { ...params, ...own } : params })).id);
+    ids.push((await startJob(work, propIds, { tool, params: own ? { ...params, ...own } : params, after: run && [...run] })).id);
+    run?.push(ids.at(-1));
   }
   if (ids.length) runsForAll.push({ stage, ids });
 }
 
 /**
  * Completes the stages whose own button's jobs have all ended (store.completed): none of them stopped, and something
- * made. A prop that failed does not hold its stage back: it is the one to make again by itself.
+ * made. A prop that failed does not hold its stage back: it is the one to make again by itself. (A job that was left no
+ * props was not stopped.)
  */
 export function completeStages() {
   runsForAll = runsForAll.filter(({ stage, ids }) => {
     const jobs = ids.map((id) => store.jobs.find((j) => j.id === id));
     if (jobs.some((j) => !j || ACTIVE_JOB.has(j.status))) return true;
-    if (jobs.every((j) => j.status !== 'cancelled') && jobs.some((j) => Object.values(statesOf(j)).includes('done'))) {
+    if (jobs.every((j) => j.status !== 'cancelled' || !j.prop_ids.length) && jobs.some((j) => Object.values(statesOf(j)).includes('done'))) {
       store.completed[stage] = true;
     }
     return false;
@@ -778,7 +784,13 @@ export function completeStages() {
 }
 
 export async function cancelJob(job) {
-  if (job.prop_ids.length > 1) {
+  const run = runOf(job);
+  let stop = [job];
+  if (run.length > 1) {
+    stop = await askWhatToStop(job, run);
+    if (!stop) return;
+    for (const { id } of stop) if (id !== job.id) stoppedAlong.add(id);
+  } else if (job.prop_ids.length > 1) {
     const ok = await confirmDialog({
       title: 'Stop this batch?',
       message: `This stops the whole batch of ${plural(job.prop_ids.length, 'prop')}. Props that are already finished keep their results.`,
@@ -786,8 +798,10 @@ export async function cancelJob(job) {
     });
     if (!ok) return;
   }
-  const updated = await api('POST', `/api/jobs/${encodeURIComponent(job.id)}/cancel`);
-  store.jobs = store.jobs.map((j) => (j.id === updated.id ? updated : j));
+  for (const { id } of stop) {      // (the last one first: none of them begins meanwhile)
+    const updated = await api('POST', `/api/jobs/${encodeURIComponent(id)}/cancel`);
+    store.jobs = store.jobs.map((j) => (j.id === updated.id ? updated : j));
+  }
   emit('jobs');
   pollJobsNow();
 }

@@ -41,7 +41,7 @@ export function hubJob(job, { cutShort = 0 } = {}) {
     const fraction = working ? own : s !== 'waiting' && i < ended ? 1 : 0;
     return [id, { state: s, fraction, message: working ? progress.message || '' : '' }];
   }));
-  return { loading: '', stopping: false, ...job, props, part: null };
+  return { loading: '', stopping: false, after: [], skipped: [], ...job, props, part: null };
 }
 
 // The steps the 3D generator takes every prop of a job through, as its launcher reports them: key -> [label, the
@@ -74,7 +74,7 @@ export function batchJob(id, states, { part = null, position = 1, of = null, ...
   return {
     id, stage: 'mesh', tool: 'pixal3d', project: 'Props', status: 'running', prop_ids: ids, current_prop: working,
     progress: { done: ended.length, total: ids.length, fraction: mean, message: working ? props[working].message : '' },
-    errors: {}, warnings: {}, props, loading: '', stopping: false,
+    errors: {}, warnings: {}, props, loading: '', stopping: false, after: [], skipped: [],
     part: part ? { key: part, label: PARTS[part][0], position, of: of ?? ids.length } : null,
     ...extra,
   };

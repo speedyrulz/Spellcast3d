@@ -103,7 +103,7 @@ Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's
 
 | Method | Path | What |
 |---|---|---|
-| POST | `/api/jobs` | queue a job: `{"stage", "project", "prop_ids", "params"?, "tool"?}` |
+| POST | `/api/jobs` | queue a job: `{"stage", "project", "prop_ids", "params"?, "tool"?, "after"?}` |
 | GET | `/api/jobs?project=…` | recent jobs (up to 50). With `&outdated=1`, each ended job with errors also has `outdated`: the ids of its props whose error a newer result made untrue |
 | GET | `/api/jobs/{job_id}` | one job, with per-prop states |
 | GET | `/api/jobs/{job_id}/preview` | the picture being drawn so far (Qwen-Image only; 404 otherwise) |
@@ -111,6 +111,11 @@ Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's
 
 A job's state is one of `queued`, `starting_tool`, `running`, `done`, `error` or `cancelled`. Each prop in a job has
 `{"state", "fraction", "message"}`, with state `waiting`, `working`, `resting`, `done`, `failed` or `cancelled`.
+
+`"after": [job ids]` names earlier jobs of the same project that this one builds on. When its turn comes, it leaves out
+the props that one of them had but did not finish; a `projection` job also leaves out props with no picked clean mesh.
+They move from the job's `prop_ids` to its `skipped`. If none is left, the job ends as `cancelled` without starting its
+tool. An id the hub no longer knows is a 400. Without `after`, nothing is left out.
 
 3D-Refine has no stage id of its own: it queues `mesh` jobs with `"refine": true` in `params`. They may add `refiner`
 (`direct3d`, the default, or `hi3d`), `refine_way` (`faithful` / `bold`), `refine_unseen` (`keep` / `redraw`) and

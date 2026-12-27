@@ -1686,7 +1686,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
     # ---- jobs (async: the queue lives on the event loop) ------------------------------------
     @app.post("/api/jobs")
     async def submit_job(body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        """{"stage", "project", "prop_ids", "params"?, "tool"?}: queue a job (jobs.JobQueue.submit). In Retopo each
+        """{"stage", "project", "prop_ids", "params"?, "tool"?, "after"?}: queue a job (jobs.JobQueue.submit). In Retopo each
         prop picks its tool, so the page sends one job per method, with its "tool". Images runs on the image
         generator the config file picks: 409 with the file's problems when it has a mistake (no generator then).
         Omni-Texture runs on Qwen-Image 2.1 alone: 409 while the file picks another one."""
@@ -1701,7 +1701,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         hub.check_not_copying(body.get("project"), body.get("prop_ids"))
         with hub.submitting_job(body.get("project"), body.get("prop_ids")):
             return await hub.jobs.submit(body.get("stage"), body.get("project"), body.get("prop_ids"),
-                                         body.get("params"), body.get("tool"))
+                                         body.get("params"), body.get("tool"), body.get("after"))
 
     @app.get("/api/jobs")
     async def list_jobs(project: str | None = None, outdated: bool = False) -> list[dict[str, Any]]:

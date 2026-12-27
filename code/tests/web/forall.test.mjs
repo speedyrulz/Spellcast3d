@@ -136,8 +136,9 @@ registerHooks({
 const { viewer } = await import(VIEWER);
 const load = (path) => import(new URL(`../../spellcast/static/js/${path}`, import.meta.url));
 const { store } = await load('store.js');
-const { flushSettings } = await load('actions.js');
+const { cancelJob, completeStages, flushSettings, pollJobs, startForAll } = await load('actions.js');
 const { SHARED, nameList, planForAll, takenOver } = await load('stages/forall.js');
+const { nightPlan } = await load('stages/onego.js');
 const { default: PROJECTION } = await load('stages/projection.js');
 const { default: MESH } = await load('stages/mesh.js');
 const { default: RETOPO } = await load('stages/retopo.js');
@@ -166,14 +167,22 @@ function prop(id, extra = {}) {
 }
 
 // The hub: its own copy of the project's props and its jobs; refuse(prop id): the status a PATCH of it fails with, or 0.
-// noJobs: its list of jobs cannot be read.
-const hub = { patches: [], jobs: [], props: [], running: [], noJobs: false, refuse: () => 0, toasts: null };
+// noJobs: its list of jobs cannot be read. after: what each job names as before it; refuseJob(body): why one is refused.
+const hub = { patches: [], jobs: [], after: [], cancelled: [], props: [], running: [], noJobs: false, refuse: () => 0, refuseJob: () => '', toasts: null };
 const answer = (body, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (path, init = {}) => {
   const method = init.method || 'GET';
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : null;
+  const stopped = /^\/api\/jobs\/([^/]+)\/cancel$/.exec(path);
+  if (stopped) {
+    hub.cancelled.push(stopped[1]);
+    hub.running = hub.running.map((j) => (j.id === stopped[1] ? hubJob({ ...j, status: 'cancelled' }) : j));
+    return answer(hub.running.find((j) => j.id === stopped[1]));
+  }
   if (path.startsWith('/api/jobs')) {
     if (method !== 'POST') return hub.noJobs ? answer({ error: 'No.' }, 500) : answer(hub.running);
+    if (hub.refuseJob(body)) return answer({ detail: hub.refuseJob(body) }, 409);
+    hub.after.push(body.after ?? null);
     hub.jobs.push([body.stage, body.prop_ids, body.tool, body.params ?? null]);
     return answer(hubJob({ id: `j_${hub.jobs.length}`, status: 'queued', progress: {}, errors: {}, ...body }));
   }
@@ -210,7 +219,7 @@ async function mount(view, props) {
     },
     project: { id: 'Props', name: 'Props', props, ui: {} },
   });
-  Object.assign(hub, { patches: [], jobs: [], props: structuredClone(props), running: [], noJobs: false, refuse: () => 0, toasts: new FakeEl('div') });
+  Object.assign(hub, { patches: [], jobs: [], after: [], cancelled: [], props: structuredClone(props), running: [], noJobs: false, refuse: () => 0, refuseJob: () => '', toasts: new FakeEl('div') });
   const host = new FakeEl('div');
   const ctx = { selectedId: props[0].id, stageId: view.id, project: store.project, select() {}, goto() {}, moving: false };
   onScreen = view;
@@ -611,4 +620,345 @@ test('the row over the props shows only in a stage that offers it; each button o
 test('a long list of names is cut', () => {
   const named = (n) => Array.from({ length: n }, (_, i) => ({ name: `P${i + 1}` }));
   assert.deepEqual([1, 2, 6, 8].map((n) => nameList(named(n))), ['P1', 'P1 and P2', 'P1, P2, P3, P4, P5 and P6', 'P1, P2, P3, P4, P5 and 3 more']);
+});
+
+// ---- the buttons for every prop and what was made by hand (stages/handmade.js) ---------------------------------------
+
+/** Presses the stage's own button of the stage on screen, or what `press` runs. */
+async function go(view, props, className) {
+  const { host } = await mount(view, props);
+  host.byClass(className)[0].click();
+  await settle();
+}
+const sent = () => hub.jobs.map(([stage, ids]) => [stage, ids]);
+const stale = { images: { chosen: 'images/0002.png', candidates: ['images/0001.png', 'images/0002.png'] } };
+const shaped = { obj: 'retopo/retopo.obj', method: 'imesh', settings: { method: 'imesh' },
+  variants: [{ size: 2, obj: 'retopo/retopo.obj', stats: { has_uv: true } }] };
+
+test('"Generate All 3D again" names the props worked on by hand and leaves them out unless switched on', async () => {
+  const props = () => [prop('Barrel'), prop('Chest', { mesh: { sculpted: 5 } }), prop('Lamp', { omnitexture: { painted: true } })];
+  await go(MESH, props(), 'ms-go');
+  assert.match(words(), /Make the 3D model again\?/);
+  assert.match(words(), /Also Chest and Lamp, which you worked on or refined/);
+  assert.doesNotMatch(words(), /refined ones too/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['mesh', ['Barrel']]]);
+  assert.match(toasts().join(), /Left as they are: Chest and Lamp \(worked on or refined\)\./);
+  await go(MESH, props(), 'ms-go');
+  await flip();
+  assert.match(words(), /Make 3 3D models again\?/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['mesh', ['Barrel', 'Chest', 'Lamp']]]);
+});
+
+test('every prop made by hand: nothing to press until they are switched on', async () => {
+  await go(MESH, [prop('a', { mesh: { sculpted: 5 } }), prop('b', { projection: { painted: '1' } })], 'ms-go');
+  assert.match(words(), /Only props you worked on or refined are left\. Switch them on below\./);
+  assert.deepEqual(buttons(), ['Cancel']);
+  await flip();
+  assert.deepEqual(buttons(), ['Cancel', 'Make them again']);
+  await press('Cancel');
+  assert.deepEqual(hub.jobs, []);
+});
+
+test('the plain "Generate All 3D" and the way on to Retopo ask before an out-of-date sculpted model is made anew', async () => {
+  const props = () => [prop('New', { mesh: { glb: null } }), prop('Chest', { ...stale, mesh: { sculpted: 5 } })];
+  await go(MESH, props(), 'ms-go');
+  assert.match(words(), /Also Chest, which you worked on or refined/);
+  await press('Make the 3D model');
+  assert.deepEqual(sent(), [['mesh', ['New']]]);
+  await mount(MESH, props());
+  const carried = RETOPO.enter.run();
+  await settle();
+  assert.match(words(), /Also Chest,/);
+  await press('Make the 3D model');
+  await carried;
+  assert.deepEqual(sent(), [['mesh', ['New']]]);
+});
+
+test('"Retopo All" names a shaped mesh whose 3D model is newer, not one it only adds a size to', async () => {
+  const old = prop('Chest', { retopo: { ...shaped, stale: true } });
+  await go(RETOPO, [prop('New', { retopo: { obj: null, variants: [] } }), old], 'rt-go');
+  assert.match(words(), /Also Chest, which you shaped by hand/);
+  await press('Retopologize 1 prop');
+  assert.deepEqual(sent(), [['retopo', ['New']]]);
+  await go(RETOPO, [prop('Chest', { retopo: { ...shaped, settings: { method: 'imesh', sizes: [2, 4] } } })], 'rt-go');
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(sent(), [['retopo', ['Chest']]]);
+});
+
+test('"Retopo All again" names shaped meshes and painted bakes', async () => {
+  await go(RETOPO, [prop('Barrel'), prop('Chest', { retopo: shaped }), prop('Lamp', { projection: { painted: '1' } })], 'rt-go');
+  assert.match(words(), /Retopologize 1 prop again\?/);
+  assert.match(words(), /Also Chest and Lamp, which you painted or shaped by hand/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['retopo', ['Barrel']]]);
+});
+
+test('the bakes of every prop name the painted ones; one painted elsewhere while the question is open is not baked', async () => {
+  const unbaked = { projection: { glb: null } };
+  const props = () => [prop('New', unbaked), prop('Other', unbaked), prop('Lamp', { projection: { painted: '1', stale: true } })];
+  await mount(PROJECTION, props());
+  for (const run of [() => PROJECTION.enter.run(), () => PROJECTION.rowAction().run()]) {
+    hub.jobs = [];
+    hub.props = structuredClone(props());
+    const done = run();
+    await settle();
+    assert.match(words(), /Also Lamp, which you painted/);
+    onHub('Other').projection = { ...onHub('New').projection, glb: 'projection/bake_001/projection.glb', stale: true, painted: '2' };
+    await press('Bake 2 props');
+    await done;
+    assert.deepEqual(sent(), [['projection', ['New']]]);
+  }
+});
+
+test('with nothing made by hand the buttons do what they did', async () => {
+  await go(MESH, [prop('a', { mesh: { glb: null } })], 'ms-go');
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(sent(), [['mesh', ['a']]]);
+  await go(MESH, [prop('a')], 'ms-go');
+  assert.match(words(), /replaces them, refined ones too/);
+  assert.deepEqual(buttons(), ['Cancel', 'Make them again']);
+  await press('Cancel');
+});
+
+// ---- "Night run" (stages/onego.js) and stopping one of its jobs (chain.js) ------------------------------------------------
+
+const night = { pending: () => false, open: () => true, multiview: false, skipped: [] };
+const noMesh = { mesh: { glb: null, source: null }, retopo: { obj: null, accepted: false, variants: [] }, projection: { glb: null } };
+const oldPicture = { ...stale, projection: {} };
+const stopsOf = (made) => made.stops.map(({ prop: p, at, why }) => [p.id, at, why]);
+
+test('night run: only what is missing or out of date, a step for every prop that lost the one before', () => {
+  const made = nightPlan([
+    prop('new', noMesh), prop('done'), prop('old', oldPicture),
+    prop('lato', { ...noMesh, retopo: { ...noMesh.retopo, settings: { method: 'lato2' } } }),
+    prop('clean', { retopo: { obj: null, accepted: false, variants: [] }, projection: { glb: null } }),
+    prop('bake', { projection: { stale: true } }),
+  ], night);
+  assert.deepEqual(made.jobs, [
+    ['mesh', ['new', 'old', 'lato'], 'pixal3d'],
+    ['retopo', ['new', 'old', 'clean'], 'triflow'], ['retopo', ['lato'], 'lato2'],
+    ['projection', ['new', 'old', 'lato', 'clean', 'bake'], 'imesh'],
+  ]);
+  assert.deepEqual([made.stops, made.busy, made.fresh], [[], [], 1]);
+});
+
+test('night run: who is left out of which step, and why', () => {
+  const several = { settings: { sizes: [2, 4] } };
+  const made = nightPlan([
+    prop('nopic', { ...noMesh, images: { chosen: null, candidates: [] } }), prop('tiles', { ...noMesh, images: { settings: { tileable: true } } }),
+    prop('sculpted', { ...oldPicture, mesh: { sculpted: 5 } }), prop('omni', { ...oldPicture, omnitexture: { glb: 'o.glb', painted: true } }),
+    prop('several', { ...noMesh, retopo: { ...noMesh.retopo, ...several } }),
+    prop('empty', { ...noMesh, retopo: { ...noMesh.retopo, settings: { sizes: [] } } }),
+    prop('shaped', { retopo: { ...shaped, stale: true } }), prop('painted', { projection: { painted: '1', stale: true } }),
+    prop('unpicked', { retopo: { accepted: false, settings: { sizes: [2, 4] }, variants: [2, 4].map((size) => ({ size, obj: `retopo/${size}k/triflow.obj` })) },
+      projection: { glb: null } }),
+    prop('newsize', { retopo: { settings: { sizes: [5] } }, projection: { painted: '1' } }),
+  ], night);
+  assert.deepEqual(made.jobs, [['mesh', ['several', 'empty'], 'pixal3d'], ['retopo', ['several'], 'triflow']]);
+  assert.deepEqual(stopsOf(made), [
+    ['nopic', 'mesh', 'no picture yet'], ['tiles', 'mesh', 'a tileable texture'],
+    ['sculpted', 'mesh', 'out of date, but worked on or refined by you'], ['omni', 'mesh', 'out of date, but worked on or refined by you'],
+    ['several', 'projection', 'several sizes: pick one in Retopo first'], ['empty', 'retopo', 'its size boxes in Retopo are empty'],
+    ['shaped', 'retopo', 'painted or shaped by hand'], ['painted', 'projection', 'its bake is painted'],
+    ['unpicked', 'projection', 'several sizes: pick one in Retopo first'], ['newsize', 'retopo', 'painted or shaped by hand'],
+  ]);
+});
+
+test('night run: a picked mesh stays and is baked, shaped by hand or beside a size that is added; LODs alone keep the painting', () => {
+  const made = nightPlan([
+    prop('shaped', { retopo: { ...shaped, variants: [{ size: 3.4, obj: 'retopo/retopo.obj' }] }, projection: { glb: null } }),
+    prop('added', { retopo: { settings: { sizes: [2, 4] } }, projection: { glb: null } }),
+    prop('lods', { retopo: { settings: { sizes: [2, 1] }, variants: [{ size: 2, obj: 'retopo/2k/triflow.obj' }, { size: 1, obj: 'retopo/1k/triflow.obj' }] },
+      projection: { painted: '1', settings: { lods: true } } }),
+    prop('other', { retopo: { settings: { sizes: [5] } } }),
+  ], night);
+  assert.deepEqual(made.jobs, [['retopo', ['added', 'other'], 'triflow'],
+    ['projection', ['shaped', 'added', 'lods', 'other'], 'imesh', { only_lods: ['lods'] }]]);
+  assert.deepEqual(made.stops, []);
+});
+
+test('night run: work on its way counts; a skipped stage or a tool that cannot work ends the run there', () => {
+  const boxes = [prop('a', noMesh), prop('b', { retopo: { obj: null, accepted: false, variants: [] }, projection: { glb: null } })];
+  const after = (more) => nightPlan(boxes, { ...night, ...more });
+  assert.deepEqual(after({ pending: (stage, p) => stage === 'mesh' && p.id === 'a' }).jobs,
+    [['retopo', ['a', 'b'], 'triflow'], ['projection', ['a', 'b'], 'imesh']]);
+  const all = after({ pending: () => true });
+  assert.deepEqual([all.jobs, all.busy.length, all.fresh], [[], 2, 0]);
+  assert.deepEqual(after({ skipped: ['projection'] }).jobs.map(([s]) => s), ['mesh', 'retopo']);
+  assert.deepEqual(after({ skipped: ['retopo'] }).jobs, [['mesh', ['a'], 'pixal3d']]);
+  assert.deepEqual(stopsOf(after({ skipped: ['retopo'] }))[1], ['b', 'retopo', 'Retopo is skipped in the header']);
+  for (const tool of ['triflow', 'imesh']) {    // (the clean meshes' UVs are Instant Meshes')
+    assert.deepEqual(after({ open: (stage, t) => t !== tool }).jobs, [['mesh', ['a'], 'pixal3d']], tool);
+  }
+  assert.deepEqual(after({ open: (stage) => stage !== 'mesh' }).jobs, [['retopo', ['b'], 'triflow'], ['projection', ['b'], 'imesh']]);
+});
+
+test('night run: whatever a prop is like, it is made, told about or up to date, and nothing by hand is replaced', () => {
+  const pick = (list, n) => [list[n % list.length], Math.floor(n / list.length)];
+  const boxes = [];
+  for (let n = 0; n < 4 * 5 * 5 * 4 * 5; n++) {
+    let left = n;
+    const take = (list) => { const [one, rest] = pick(list, left); left = rest; return one; };
+    const base = take([{}, stale, { images: { chosen: null, candidates: [] } }, { images: { settings: { tileable: true } } }]);
+    const mesh = take([{}, { glb: null }, { sculpted: 1 }, { imported: {} }, { refinements: [{ glb: 'x.glb' }] }]);
+    const retopo = take([{}, { stale: true }, { obj: null, accepted: false, variants: [] }, shaped, { ...shaped, stale: true }]);
+    const sizes = take([null, [], [2, 4], [5]]);
+    const projection = take([{}, { stale: true }, { glb: null }, { painted: '1' }, { painted: '1', stale: true }]);
+    boxes.push(prop(`p${n}`, { ...base, mesh, retopo: { ...retopo, settings: { ...retopo.settings, ...(sizes ? { sizes } : {}) } }, projection }));
+  }
+  const made = nightPlan(boxes, night);
+  const goes = (stage) => new Set(made.jobs.filter(([s]) => s === stage).flatMap(([, ids]) => ids));
+  const [mesh, retopo, bake] = ['mesh', 'retopo', 'projection'].map(goes);
+  const told = new Set(made.stops.map((s) => s.prop.id));
+  assert.equal(boxes.filter((p) => !mesh.has(p.id) && !retopo.has(p.id) && !bake.has(p.id) && !told.has(p.id)).length, made.fresh);
+  assert.ok(mesh.size && retopo.size && bake.size && made.fresh);
+  for (const p of boxes) {
+    const byHand = p.retopo.variants.some((v) => v.obj === 'retopo/retopo.obj');
+    if (mesh.has(p.id)) assert.ok(!p.mesh.sculpted && !p.projection.painted && !byHand, p.id);
+    if (retopo.has(p.id)) assert.ok(!p.projection.painted && !byHand, p.id);
+    if (bake.has(p.id)) {
+      assert.ok(!p.projection.painted, p.id);
+      const { sizes } = p.retopo.settings;
+      assert.ok(retopo.has(p.id) ? (sizes.length === 1 || !mesh.has(p.id)) : !mesh.has(p.id) && p.retopo.accepted && !p.retopo.stale, p.id);
+    }
+  }
+});
+
+test('Night run asks once, says what is made and left out, and queues each step after the ones before it', async () => {
+  const props = () => [prop('Barrel', noMesh), prop('Chest', { ...noMesh, retopo: { ...noMesh.retopo, settings: { method: 'lato2' } } }), prop('Lamp'),
+    prop('Tiles', { ...noMesh, images: { settings: { tileable: true } } }), prop('Vase', { ...oldPicture, mesh: { sculpted: 5 } })];
+  const { host } = await mount(MESH, props());
+  const [button] = host.byClass('ms-night');
+  assert.deepEqual([hub.jobs, button.disabled, host.byClass('ms-go')[0].classList.contains('primary'), button.classList.contains('primary')],
+    [[], false, true, false]);
+  button.click();
+  button.click();
+  await settle();
+  assert.equal(document.body.all((e) => e.tagName === 'DIALOG' && e.open).length, 1);
+  assert.equal(document.activeElement.textContent, 'Cancel');
+  for (const said of [/3D: models for 2 props/, /Retopo: clean meshes for 2 props/, /Projection: textures baked for 2 props/,
+    /Left out: Tiles \(a tileable texture\); Vase \(out of date, but worked on or refined by you\)\./, /Up to date already: 1 prop\./,
+    /Omni-Texture and 3D-Refine are not part of this run\./]) assert.match(words(), said);
+  await press('Cancel');
+  assert.deepEqual(hub.jobs, []);
+  button.click();
+  await settle();
+  await press('Start');
+  assert.deepEqual(hub.jobs, [['mesh', ['Barrel', 'Chest'], 'pixal3d', null], ['retopo', ['Barrel'], 'triflow', null],
+    ['retopo', ['Chest'], 'lato2', null], ['projection', ['Barrel', 'Chest'], 'imesh', null]]);
+  assert.deepEqual(hub.after, [null, ['j_1'], ['j_1', 'j_2'], ['j_1', 'j_2', 'j_3']]);
+});
+
+test('Night run after a job that works already: its clean mesh and bake build on that job too', async () => {
+  const { host } = await mount(MESH, [prop('a', noMesh)]);
+  hub.running = [{ ...jobOn('a', 'mesh'), id: 'theirs' }];
+  host.byClass('ms-night')[0].click();
+  await settle();
+  await press('Start');
+  assert.deepEqual([sent(), hub.after], [[['retopo', ['a']], ['projection', ['a']]], [['theirs'], ['theirs', 'j_1']]]);
+  // Not on an Omni-Texture: should that fail, the prop still gets its clean mesh and its bake.
+  const again = await mount(MESH, [prop('b', { retopo: { obj: null, variants: [] } })]);
+  hub.running = [{ ...jobOn('b', 'omnitexture'), id: 'omni' }];
+  hub.after.length = 0;
+  again.host.byClass('ms-night')[0].click();
+  await settle();
+  await press('Start');
+  assert.ok(hub.after.length);
+  assert.ok(!hub.after.flat().includes('omni'));
+});
+
+test('Night run: a prop painted or changed while the question is open gets nothing the question did not name', async () => {
+  const { host } = await mount(MESH, [prop('a', noMesh), prop('b', { projection: { stale: true } }), prop('c', { projection: { stale: true } })]);
+  host.byClass('ms-night')[0].click();
+  await settle();
+  onHub('b').projection.painted = '1';
+  onHub('c').images.chosen = 'images/0002.png';      // (it would need a new 3D model now)
+  hub.props.push(prop('new', noMesh));
+  await press('Start');
+  assert.deepEqual(sent(), [['mesh', ['a']], ['retopo', ['a']], ['projection', ['a']]]);
+});
+
+test('Night run: textures off and Omni-Texture not painted are said; Hi3D without its models asks for them', async () => {
+  const { host } = await mount(MESH, [prop('a', { ...noMesh, mesh: { glb: null, settings: { geometry: 'hi3d' } }, omnitexture: { settings: { chosen: true } } })]);
+  store.project.ui.textures = { mesh: false };
+  store.status.hi3d = { available: false, code: true };
+  const [button] = host.byClass('ms-night');
+  button.click();
+  await settle();
+  assert.match(words(), /Textures now is NO: the new 3D models are plain grey, and so are their bakes\./);
+  assert.match(words(), /Chosen for Omni-Texture, but not painted: a\./);
+  await press('Start');
+  assert.match(words(), /Use Hi3D for this prop\?/);
+  await press('Cancel');
+  assert.deepEqual(hub.jobs, []);
+  store.status.hi3d = { available: true, code: true };
+  button.click();
+  await settle();
+  await press('Start');
+  assert.deepEqual(hub.jobs.map(([stage, , , params]) => [stage, params]), [['mesh', { textured: false }], ['retopo', null], ['projection', null]]);
+});
+
+test('Night run: nothing to make is said with the reasons; a step the hub refuses is told with what was started', async () => {
+  const nothing = await mount(MESH, [prop('a'), prop('b', { ...noMesh, images: { chosen: null, candidates: [] } })]);
+  nothing.host.byClass('ms-night')[0].click();
+  await settle();
+  assert.match(words(), /Nothing to make.*Left out: b \(no picture yet\)\..*Up to date already: 1 prop\./);
+  assert.deepEqual(buttons(), ['OK']);
+  await press('OK');
+  const { host } = await mount(MESH, [prop('a', noMesh), prop('b', noMesh)]);
+  hub.refuseJob = (body) => (body.stage === 'retopo' ? 'TriFlow is not installed.' : '');
+  host.byClass('ms-night')[0].click();
+  await settle();
+  await press('Start');
+  assert.deepEqual(sent(), [['mesh', ['a', 'b']]]);
+  assert.match(words(), /Started: 3D models for 2 props\.Not started: clean meshes for 2 props, bakes for 2 props\.The reason: TriFlow is not installed\./);
+  await press('OK');
+});
+
+test('Stop on one job of a run offers to stop them all, after a reload too: the last one first', async () => {
+  const run = () => [['j3', 'projection', ['j1', 'j2']], ['j2', 'retopo', ['j1']], ['j1', 'mesh', []]].map(([id, stage, after]) => hubJob({
+    id, stage, after, project: 'Props', status: id === 'j1' ? 'running' : 'queued', prop_ids: ['a', 'b'], progress: {}, errors: {}, skipped: [],
+  }));
+  for (const [label, cancelled] of [['Go on', []], ['Stop only this step', ['j1']], ['Stop the whole run', ['j3', 'j2', 'j1']]]) {
+    await mount(MESH, [prop('a', noMesh), prop('b', noMesh)]);
+    store.jobs = hub.running = run();
+    const done = cancelJob(store.jobs[2]);
+    await settle();
+    assert.match(words(), /Not finished yet: 3D models for 2 props, clean meshes for 2 props, bakes for 2 props\./);
+    assert.equal(document.activeElement.textContent, 'Go on');
+    await press(label);
+    await done;
+    assert.deepEqual(hub.cancelled, cancelled, label);
+  }
+  // A later step stops with the ones before it as well; a job of its own asks what it always did.
+  store.jobs = hub.running = run();
+  hub.cancelled = [];
+  const later = cancelJob(store.jobs[0]);
+  await settle();
+  await press('Stop the whole run');
+  await later;
+  assert.deepEqual(hub.cancelled, ['j3', 'j2', 'j1']);
+  store.jobs = hub.running = run().slice(2);
+  const alone = cancelJob(store.jobs[0]);
+  await settle();
+  assert.match(words(), /Stop this batch\?/);
+  await press('Cancel');
+  await alone;
+});
+
+test('a job the run left no props ends without a word, and does not hold its stage back', async () => {
+  await mount(RETOPO, [prop('a', { retopo: { obj: null, variants: [] } }), prop('b')]);
+  await startForAll('retopo', [['retopo', ['a'], 'triflow'], ['retopo', ['b'], 'lato2']], null, ['j0']);
+  const list = (status) => [['j_2', ['b']], ['j_1', ['a']]].map(([id, ids]) => ({ ...hubJob({ id, stage: 'retopo', project: 'Props', status, prop_ids: ids,
+    progress: { done: status === 'done' ? 1 : 0 }, errors: {} }), after: ['j0'], skipped: [] }));
+  hub.running = list('queued');
+  await pollJobs();
+  hub.running = [{ ...list('done')[0], status: 'cancelled', prop_ids: [], props: {}, skipped: ['b'] }, list('done')[1]];
+  await pollJobs();
+  await settle();
+  completeStages();
+  assert.equal(store.completed.retopo, true);
+  assert.deepEqual(toasts(), ['Clean mesh ready for a.']);
 });
