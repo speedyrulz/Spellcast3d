@@ -137,6 +137,8 @@ def _entry() -> dict[str, dict[str, Any]]:
         "projection": {"glb": "projection/bake_001/projection.glb", "fbx": "projection/bake_001/projection.fbx",
                        "obj": "projection/bake_001/projection.obj", "source_mesh": "mesh/mesh.glb",
                        "source_detail": "mesh/mesh.detail.npz", "source_retopo": "retopo/2k/retopo.obj",
+                       "unpainted": {"of": "projection/bake_001/projection.glb", "sha256": {}},
+                       "low_remade": "projection/bake_001/projection.glb",
                        "maps": [{"id": "basecolor", "label": "Base color",
                                  "path": "projection/bake_001/maps/basecolor.png"}],
                        "lods": [{"size": 1, "of": "projection/bake_001/projection.glb",

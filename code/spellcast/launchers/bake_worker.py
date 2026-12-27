@@ -6,7 +6,9 @@ It runs in the imesh venv and imports only its sibling package spellbake and ins
 never the hub. The request is one of
 
     {"cmd": "bake", "high": <model file>, "low": <low-poly OBJ or GLB>, "detail": <its detail surface> | null,
-     "out_dir": <.../bake_NNN.tmp>, "final_dir": <.../bake_NNN>, "settings": {...}, "threads": N}
+     "out_dir": <.../bake_NNN.tmp>, "final_dir": <.../bake_NNN>, "settings": {...}, "threads": N,
+     "painting": {"from": <the prop's bake folder>, "maps": {<map>: <SHA-256> | null | false}, "or_replace": bool}
+     (optional)}
     {"cmd": "import", "src": <model file>, "dst": <.glb to write>, "overrides": {...}}
 
 It prints JSON lines on stdout: {"progress": 0..1, "message": str} while it works, then
@@ -16,9 +18,10 @@ which the launcher logs).
 
 A bake writes into out_dir and renames it to final_dir once every file is written, so a folder
 named bake_NNN is always complete. Its result names the files relative to that folder (see
-spellbake.bake.BakeResult.to_json). A bake that fails or is cancelled deletes out_dir. It is
-cancelled when a file named ``cancel`` appears in out_dir; the launcher usually just kills the
-process tree instead.
+spellbake.bake.BakeResult.to_json). With "painting" what the artist painted on that bake is put
+onto the new one before the renaming (paint_carry.carry), and the result's "painting" says what
+became of it. A bake that fails or is cancelled deletes out_dir. It is cancelled when a file named
+``cancel`` appears in out_dir; the launcher usually just kills the process tree instead.
 """
 
 from __future__ import annotations
@@ -42,6 +45,8 @@ from spellbake.settings import BakeSettings
 CANCEL_FILE = "cancel"
 # Progress lines at most this often (a bake reports thousands of steps).
 PROGRESS_INTERVAL = 0.25
+# The share of the progress bar the bake itself fills when a painting is put onto it afterwards.
+BAKE_SHARE = 0.9
 # A just-written folder can be held briefly by a virus scanner or the search indexer.
 RENAME_ATTEMPTS = 40
 
@@ -97,18 +102,31 @@ def run_bake(request: dict[str, Any], out: Output) -> dict[str, Any]:
     detail = request.get("detail")
     if detail is not None and (not isinstance(detail, str) or not detail):
         raise RequestError("'detail' must be a path or null")
+    painting = request.get("painting")
+    if painting is not None and not (isinstance(painting, dict) and isinstance(painting.get("from"), str)
+                                     and isinstance(painting.get("maps"), dict)):
+        raise RequestError("'painting' must name the bake it is 'from' and its 'maps'")
+    share = BAKE_SHARE if painting is not None else 1.0
     try:
         settings = BakeSettings.from_json(request.get("settings") or {})
         result = bake(_path(request, "high"), _path(request, "low"), out_dir, settings,
-                      detail=Path(detail) if detail is not None else None, progress=out.progress,
-                      cancelled=cancel_file.exists, threads=threads)
+                      detail=Path(detail) if detail is not None else None,
+                      progress=lambda fraction, message: out.progress(share * fraction, message),
+                      cancelled=cancel_file.exists, threads=threads).to_json()
+        if painting is not None:
+            import paint_carry          # (only here: a bake without a painting does not wait for it)
+
+            result["painting"] = paint_carry.carry(
+                Path(painting["from"]), out_dir, painting["maps"], painting.get("or_replace") is True,
+                lambda fraction, message: out.progress(share + (1.0 - share) * fraction, message), cancel_file.exists)
+            out.progress(1.0, "Baked.")
         if final_dir.exists():
             raise RequestError(f"{final_dir} exists already")
         _rename(out_dir, final_dir)
     except BaseException:
         shutil.rmtree(out_dir, ignore_errors=True)
         raise
-    return result.to_json()
+    return result
 
 
 def run_import(request: dict[str, Any], out: Output) -> dict[str, Any]:

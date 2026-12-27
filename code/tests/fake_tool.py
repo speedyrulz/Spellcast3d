@@ -73,6 +73,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import faulthandler
+import hashlib
 import json
 import os
 import signal
@@ -155,7 +156,9 @@ class Bakes:
             task_id = f"t{len(self.tasks) + 1}"
             self.tasks[task_id] = {"id": task_id, "request": body, "out_root": out_root, "state": "running",
                                    "started": time.monotonic(), "number": number, "error": fake_error(low),
-                                   "hold": "FAKE_HOLD" in fake_text(low)}
+                                   "hold": "FAKE_HOLD" in fake_text(low),
+                                   "fits": "FAKE_NO_FIT" not in fake_text(low),
+                                   "knows_paintings": "FAKE_OLD_BAKER" not in fake_text(low)}
         return 200, {"task_id": task_id}
 
     def status(self, task_id: str) -> tuple[int, dict[str, Any]]:
@@ -188,7 +191,21 @@ class Bakes:
             return [{"id": t["id"], "state": t["state"], "request": t["request"]} for t in self.tasks.values()]
 
     @staticmethod
+    def _keepable(task: dict[str, Any], painting: dict[str, Any]) -> tuple[list[str], list[str]]:
+        """(the maps whose painting goes onto the new bake, why others' does not), as launchers/paint_carry.py tells
+        them, but by the files' names alone. FAKE_NO_FIT in the low poly: its UVs are others than the old bake's."""
+        maps = Path(painting["from"]) / "maps"
+        have = [f.name.split(".")[0] for f in maps.glob("*.unpainted.png")]
+        gone = [kind for kind, own in painting["maps"].items() if own is False or kind not in have]
+        lost = [f"there is no copy of {kind} (fake)" for kind in gone] + ["other UVs (fake)"] * (not task["fits"])
+        return [kind for kind in have if kind not in gone and task["fits"]], lost
+
+    @staticmethod
     def _finish(task: dict[str, Any]) -> None:
+        painting = task["request"].get("painting") if task["knows_paintings"] else None
+        kept, lost = Bakes._keepable(task, painting) if painting else ([], [])
+        if lost and not painting["or_replace"]:
+            task["error"] = task["error"] or f"Your painting does not fit the new bake: {'; '.join(lost)}."
         if task["error"]:
             task["state"], task["detail"] = "error", task["error"]
             return
@@ -215,6 +232,16 @@ class Bakes:
                           "obj": obj, "maps": maps,
                           "stats": {"seconds": 1.5, "resolution": settings["texture_size"], "coverage": 0.8,
                                     "miss_fraction": 0.0, "warnings": []}}
+        if painting:
+            for kind in kept:
+                own = (folder / f"maps/{kind}.png").read_bytes()
+                write(f"maps/{kind}.unpainted.png", own)
+                write(f"maps/{kind}.png", (Path(painting["from"]) / f"maps/{kind}.png").read_bytes())
+            task["result"]["painting"] = {
+                "maps": {kind: hashlib.sha256((folder / f"maps/{kind}.unpainted.png").read_bytes()).hexdigest()
+                         for kind in kept},
+                "lost": lost, "changed": "FAKE_NEW_COLOURS" in fake_text(Path(task["request"]["high"])),
+                "dimmed": False}
         task["state"] = "done"
 
 

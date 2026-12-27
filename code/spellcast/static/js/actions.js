@@ -784,7 +784,10 @@ function finishJob(job, shown = new Set(), taken = new Set()) {
     if (job.prop_ids.every((id) => getProp(id)?.draft)) return;
     const one = job.prop_ids.length === 1;
     const who = one ? names(job.prop_ids)[0] : plural(job.prop_ids.length, 'prop');
-    toast(`${MADE[job.stage]?.[one ? 0 : 1] || 'Results'} ready for ${who}.`, 'success');
+    // (what a bake says of the painting itself, a warning, was shown above)
+    const kept = (job.painting_kept || []).filter((id) => !job.warnings?.[id]);
+    const painting = !kept.length ? '' : one ? ' Your painting was kept.' : ` Your painting was kept on ${plural(kept.length, 'prop')}.`;
+    toast(`${MADE[job.stage]?.[one ? 0 : 1] || 'Results'} ready for ${who}.${painting}`, 'success');
   }
 }
 

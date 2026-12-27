@@ -37,7 +37,8 @@ you. It first shows how many props each step works on, and which props are left 
 press **Start**.
 
 - It makes only what is **missing or out of date**.
-- It never replaces your work by hand: such a prop is left out and named.
+- It never replaces your work by hand: such a prop is left out and named. A painted bake is made again only if the new
+  one [keeps your painting](Stage-5-Projection-and-Export#baking-a-painted-prop-again).
 - Left out as well: tileable textures and props without a picture.
 - **One size box** filled in on Retopo: the prop goes all the way to its bake. **No size**: it gets its 3D model only.
 - **Several sizes**: a switch in the question, on at first, bakes these props too. The size you picked before is used,

@@ -79,7 +79,8 @@ nothing is renamed.
 | `omnitexture/ot_NNN/` | Omni-Texture results, each with its painted views, sheets and repaints; the two newest are kept |
 | `omnitexture/given/` | the pictures you gave Omni-Texture to go by, one a side |
 | `retopo/<size>k/` | one clean mesh per size, e.g. `retopo/2k/triflow.obj`, `retopo/0.25k/lato2.obj` |
-| `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; the two newest are kept |
+| `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; the two newest are kept, and always the one the prop shows |
+| `projection/bake_NNN/maps/*.unpainted.png` | a map as it was baked, kept once you paint on it; the next bake needs it to keep your painting |
 | `projection/lods/<size>k/bake_NNN/` | the bakes of its [LODs](Stage-5-Projection-and-Export#lods), the two newest of each size |
 | `thumbs/<stage>.*` | small pictures for the props list and stage headings |
 | `export_cache/<stage>/<format>/` | FBX/OBJ conversions kept so a re-save is instant |
@@ -116,11 +117,15 @@ Each block has `settings` (what you chose) and its results:
 | `mesh` | `seed`, `resolution` (1024/1536), `decimation_target`, `texture_size`, `geometry` (`pixal3d`/`hi3d`), `refine_chosen`, `refine_passes`, `refine_all_round` | `glb`, `source`, `imported`, `geometry`, `textured`, `stats`, `detail`, `sculpted`, `unsculpted`, `refined`, `unrefined` |
 | `omnitexture` | `chosen`, `detail` (`original`/`upscaled`/`detailed`), `detail_boldness`, `examples` | `glb`, `source_mesh`, `views`, `sheets`, `steps`, `repaints`, `bases`, `stale`, `painted`, … |
 | `retopo` | `method` (`triflow`/`lato2`/`imesh`), `sizes`, Instant Meshes' viewer settings, `lato2_seed`, `triflow_quad_ratio`, `triflow_seed`, `uv_leniency` | `obj`, `method`, `source`, `variants`, `accepted`, `stale` |
-| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx`, `lods` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_detail`, `source_retopo`, `source_size`, `stale`, `lods` |
+| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx`, `lods`, `keep_painting` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_detail`, `source_retopo`, `source_size`, `stale`, `lods`, `painted`, `painted_maps`, `unpainted`, `low_remade` |
 
 `projection.lods` lists the baked LODs, largest first: `size` (thousands of vertices), `of` (the bake it was made
 beside), `source_retopo`, `glb`, `fbx`, `obj`, `maps` and `stats`. A new bake starts it empty, and a LOD whose files
 are gone is taken out when the project is opened.
+
+A painted bake has `painted` (a stamp that changes with every save), `painted_maps` (which maps, and whether a copy of each
+without the painting is `kept`) and `unpainted` (the checksums of those copies). `low_remade` names the bake whose clean
+mesh was made again since.
 
 ### Freshness
 
@@ -137,5 +142,6 @@ list. It becomes a normal prop, at the end of the list, the moment it gets its f
 ### A new prop's settings
 
 A new prop copies the settings of the last prop, except results and per-prop choices: the prompt, *Tileable*, the
-3D-Refine ticks, `omnitexture.chosen` and its pictures, the clean-mesh sizes and `projection.lods`.
+3D-Refine ticks, `omnitexture.chosen` and its pictures, the clean-mesh sizes, `projection.lods`
+and `projection.keep_painting`.
 The retopology method comes from your last pick in any project. The 3D *Shape* comes from the project's last pick.

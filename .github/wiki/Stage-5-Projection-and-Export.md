@@ -11,8 +11,9 @@ Press **Project textures ↓** on the Retopo page. It bakes every prop that lack
 stage:
 
 - **Bake N props** bakes the ones still waiting.
-- If **Project textures** or **Bake N props** would bake over your painting, it asks first and names those props. They
-  are left out unless you switch them on in the question.
+- A prop you painted keeps its painting (see [Baking a painted prop again](#baking-a-painted-prop-again)). If
+  **Project textures** or **Bake N props** can't keep it, it asks first and names those props. They are left out unless
+  you switch them on in the question.
 - **Bake textures** (or **Bake again**) bakes the selected prop with its *Bake settings* (it appears once the props
   were baked together, or once no prop is left to bake).
 - A bake made before the 3D model, its Omni-Texture or the clean mesh changed gets an out-of-date chip.
@@ -55,6 +56,7 @@ there.
 | **Repack UVs** | on | repack the clean mesh's UV islands before baking |
 | **Height map** | off | also bake a 16-bit height map |
 | **Also bake the smaller sizes as LODs** | off | see [LODs](#lods); shown for a prop with more than one size |
+| **Keep my painting** | on | see [Baking a painted prop again](#baking-a-painted-prop-again) |
 | **Also write FBX** / **Also write OBJ** | on | write these formats beside the GLB |
 
 *Tangent basis*, the hard edges, *Repack UVs*, the height map and the two *Also write* settings are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
@@ -73,8 +75,9 @@ the ones under *Advanced* too. It asks first and names the props whose settings 
 those back. If LODs are off here, props that had LODs no longer export them.
 
 New settings don't change a bake that is already made. So the question also offers to **bake these props again now**.
-Props you painted are left out of that unless you switch them on there. Props that are being worked on, and tileable
-textures, are left as they are.
+Props whose painting would not fit the new settings are left out of that unless you switch them on there. Props that
+are being worked on, and tileable textures, are left as they are. **Keep my painting** is not taken over: each prop keeps
+its own.
 
 ## Bakes that need a look
 
@@ -126,7 +129,31 @@ The baked low poly can be touched up right in the viewport with the **marker** a
 
 - They paint the map the view shows: base colour, roughness, metallic, AO, normal or emissive.
 - Strokes are saved into the bake's files a moment after each change.
-- Baking again starts from fresh textures, so Spellcast3D asks first if the prop was painted.
+- A prop can't be painted while it is being baked.
+
+### Baking a painted prop again
+
+A new bake starts from fresh textures. With **Keep my painting** on (it is, for every prop), what you painted is then put
+onto them: for example at 4K instead of 2K, in a better quality or after a new Omni-Texture. Only the spots you painted
+are taken over, the rest is the new bake. At another size the painted spots are enlarged or reduced with it.
+
+It works while the new bake has the same UVs. Your painting **can't be kept** if:
+
+- the prop has another clean mesh now, or its clean mesh was made again,
+- **Repack UVs** was switched, or with *Repack UVs* on, the **Texture size** changed from or to 512 or 1K (2K and 4K share
+  their UVs),
+- you painted the normal map, and the **Tangent basis** or the **Hard edges** changed,
+- you painted the AO map, and the new bake has none,
+- you painted it in an older version that kept no copy of the textures without your painting, or that copy is missing or
+  damaged.
+
+Then, or with *Keep my painting* off, Spellcast3D asks before it replaces the painting. If it only turns out while baking,
+the bake stops with a message and the prop keeps its painted bake. Only if you said yes before is the rest replaced; what
+still fits is kept, and the message says what is missing.
+
+If the colours under your painting changed a lot, as after a new Omni-Texture, a message says so: soft edges and light
+strokes may then show the old colours. Look at the painted spots. A spot you painted in exactly the colour it already had
+does not count as painted.
 
 ## Saving files
 

@@ -263,6 +263,7 @@ class Job:
     # The props of which a part of the result is saved (StageContext.save), and what each of those cut short lacks
     # (StageContext.lacks): said when it ends without it
     saved: set[str] = field(default_factory=set)
+    kept: list[str] = field(default_factory=list)       # the props whose new bake has what was painted on the one before
     lacks: dict[str, str] = field(default_factory=dict)
     # A job whose tool takes all its props at once (ToolAdapter.batch_stages), from the moment it runs: where each
     # prop is, as the adapter reports it ({prop id: {"state", "fraction", "message"}}); the step the props are taken
@@ -349,6 +350,7 @@ class Job:
             "loading": self.loading or "", "stopping": self.cancel_requested and self.status in ACTIVE,
             # An Omni-Texture repaint of what was masked, not a whole Omni-Texture (the page shows models beside it)
             "retouch": bool((self.params or {}).get("retouch")),
+            **({"painting_kept": list(self.kept)} if self.kept else {}),        # (bakes of painted props alone)
             "errors": dict(self.errors), "warnings": dict(self.warnings), "created": self.created,
             "finished": self.finished, "after": [job.id for job in self.after], "skipped": list(self.skipped),
         }
@@ -366,6 +368,8 @@ class JobQueue:
         # are (and that say they run the stage).
         self._stage_tools = {stage: runs for stage, tools in paths.STAGE_TOOLS.items()
                              if (runs := tuple(t for t in tools if t in adapters and stage in adapters[t].stages))}
+        # before_prop(job, prop id): waited for before the prop is read for its turn (Hub.strokes_saved)
+        self.before_prop: Callable[[Job, str], Awaitable[None]] | None = None
         self._jobs: dict[str, Job] = {}          # insertion order == creation order
         self._wake = asyncio.Event()             # a job was submitted
         self._worker: asyncio.Task[None] | None = None
@@ -1166,6 +1170,8 @@ class JobQueue:
         restart = False
         ctx: StageContext | None = None
         try:
+            if self.before_prop is not None:
+                await self.before_prop(job, prop_id)
             prop, prop_dir, params = await self._prop_input(job, prop_id)
 
             def let_go(fraction: float, words: str) -> bool:
@@ -1197,6 +1203,8 @@ class JobQueue:
             def write(patch: dict[str, Any]) -> dict[str, Any]:
                 after = self.store.apply_stage_patch(job.project, prop_id, job.stage, patch)
                 job.saved.add(prop_id)      # (here, in the thread: it is saved even if the prop is cut short meanwhile)
+                if (patch.get("painting") or {}).get("maps"):
+                    job.kept.append(prop_id)
                 return after
 
             async def save(patch: dict[str, Any]) -> dict[str, Any]:
@@ -1214,6 +1222,8 @@ class JobQueue:
             finished = not job.cancel_requested or ctx.completed
             if patch:
                 await asyncio.to_thread(self.store.apply_stage_patch, job.project, prop_id, job.stage, patch)
+                if (patch.get("painting") or {}).get("maps"):
+                    job.kept.append(prop_id)
             if tried is not None:
                 job.warn(prop_id, fault_words(RETRIED, adapter, tried))
         except asyncio.CancelledError:

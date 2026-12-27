@@ -221,10 +221,12 @@ STAGE_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
     },
     "projection": {
         # quality = supersampling 1/2/3 (Fast/Good/Best); ray_distance None = automatic, else % of the diagonal.
+        # keep_painting: what was painted on the bake goes onto the next one where it fits (launchers/paint_carry.py).
         # Checked by adapters/projection.py; keep in sync with launchers/spellbake/settings.py.
         "settings": {"texture_size": TEXTURE_SIZE, "quality": 2, "ray_distance": None, "ao": True, "height": False,
                      "hard_edge_angle": 60, "tangent_basis": "mikk", "normal_y": "opengl",
-                     "repack_uvs": True, "export_obj": True, "export_fbx": True, "lods": False},
+                     "repack_uvs": True, "export_obj": True, "export_fbx": True, "lods": False,
+                     "keep_painting": True},
         # source_detail: the model's detail surface the bake took its shape from (projects.model_detail), or None.
         # source_size: the size of the clean mesh it was made from (lods.note_size), or None: not known.
         # lods: the prop's smaller clean meshes baked beside this bake, while settings.lods asks for them (lods.py).
@@ -332,6 +334,8 @@ MAX_VIEWPORT_BYTES = 16 * 1024 * 1024
 MAX_PAINT_SIZE = 4096
 MAX_PAINT_BYTES = MAX_PAINT_SIZE * MAX_PAINT_SIZE * 4 + 1024
 BAKED_AGAIN = "This prop was baked again meanwhile, so the painting on the old textures was not saved."
+PAINTED_MEANWHILE = ("This prop was painted on while it was baked, so the new bake was not used: it would lack those "
+                     "strokes. Bake it again.")
 # The artist's sculpting of a 3D model (PUT .../mesh/shape): its vertices' positions and normals, float32. The model
 # as it was made is kept beside it the first time (UNSCULPTED), for "Reset shape".
 MAX_SHAPE_VERTICES = 4_000_000
@@ -434,6 +438,48 @@ def painted_maps(block: Mapping[str, Any], maps: Path) -> dict[str, str]:
         return {}
     kept = {kind: OWN_KEPT for kind in PAINTED_MAPS if (maps / unpainted_name(kind)).is_file()}
     return {"basecolor": OWN_UNKNOWN, **kept}
+
+
+def _unpainted_sums(block: Mapping[str, Any]) -> dict[str, str]:
+    """{map: SHA-256 of the copy kept of the bake's own map}, as far as the bake of `block` has them recorded (one
+    painted by an older version does not)."""
+    noted = block.get("unpainted")
+    sums = noted.get("sha256") if isinstance(noted, dict) and noted.get("of") == block.get("glb") else None
+    return {kind: value for kind, value in sums.items() if isinstance(value, str)} if isinstance(sums, dict) else {}
+
+
+def unpainted_known(block: Mapping[str, Any], maps: Path) -> dict[str, str | bool | None]:
+    """The maps painted on the bake of `block` (painted_maps) as launchers/paint_carry.py takes them: {map: the SHA-256
+    of the copy kept of the bake's own, None when it was not recorded, False when there is none}."""
+    sums = _unpainted_sums(block)
+    return {kind: sums.get(kind) if own == OWN_KEPT else False for kind, own in painted_maps(block, maps).items()}
+
+
+def _sha256(path: Path) -> str:
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def _paint_stamp(previous: Any) -> int:
+    """projection.painted, a new stamp: milliseconds, and it only ever grows."""
+    stamp = int(time.time() * 1000)
+    return max(stamp, previous + 1) if isinstance(previous, int) else stamp
+
+
+def _carried(block: Mapping[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    """What a new bake's patch says of the prop's painting, its "painting" ({"of": the bake whose painting was read,
+    "was": that bake's "painted" then, "maps": {map put onto the new bake: SHA-256 of the copy of its own}}), taken out
+    of it -> the keys that go into the prop's `block` with it. 409 when the prop shows another bake by now or was
+    painted on since: the new bake lacks those strokes, so the old one stays."""
+    painting = patch.pop("painting", None)
+    if painting is None:
+        return {}
+    if (block.get("glb"), block.get("painted")) != (painting["of"], painting["was"]):
+        raise ProjectError(PAINTED_MEANWHILE, 409)
+    if not painting["maps"]:
+        return {}
+    return {"painted": _paint_stamp(block.get("painted")), "painted_maps": dict.fromkeys(painting["maps"], OWN_KEPT),
+            "unpainted": {"of": patch["glb"], "sha256": dict(painting["maps"])}}
 
 
 def _check_paintable(kind: str) -> None:
@@ -1702,6 +1748,7 @@ def _new_prop(prop_id: str, name: str, previous: dict[str, Any] | None, geometry
     prop["retopo"]["settings"]["sizes"] = list(DEFAULT_STAGE_SETTINGS["retopo"]["sizes"])
     prop["retopo"]["settings"].pop("size_boxes", None)
     prop["projection"]["settings"]["lods"] = False
+    prop["projection"]["settings"]["keep_painting"] = True
     prop["mesh"]["settings"]["geometry"] = geometry
     for stage, _tool in paths.STAGES:
         prop.setdefault(stage, {})   # stages without a tool yet (rig)
@@ -2593,9 +2640,11 @@ class ProjectStore:
         A new mesh or low poly makes the prop's projection out of date ("stale") until it is baked
         again, and so does a mesh patch that gives the model another detail surface or none (model_detail: the bake's
         shape); a projection result says itself whether it is (its inputs may change while it bakes), and
-        drops "painted" and "painted_maps" (set_painted): the new bake's textures are unpainted. A projection patch
-        without "glb" is a LOD baked beside the bake (lods.merged): the bake, its painting and whether it is out of
-        date stay as they are. A new bake has no LODs yet, and a clean mesh made again loses its own (lods.without).
+        drops "painted" and "painted_maps" (set_painted): the new bake's textures are unpainted, but for what its
+        "painting" says was put onto them (_carried). A projection patch without "glb" is a LOD baked beside the bake
+        (lods.merged): the bake, its painting and whether it is out of date stay as they are. A new bake has no LODs
+        yet, and a clean mesh made again loses its own (lods.without); the bake made from the one before it is noted
+        (projection.low_remade: that bake's GLB), as the name of the file does not tell.
         A new mesh also makes an existing retopo and Omni-Texture stale (Pixal3D always writes mesh/mesh.glb, so
         their source path alone cannot tell) until a new one arrives. A new Omni-Texture makes the bake stale too
         while the prop uses it (omnitexture_used), says itself whether it is stale (like a bake), and its older
@@ -2622,8 +2671,10 @@ class ProjectStore:
                 # their views) stay.
                 have = list(block.get("candidates") or [])
                 patch["candidates"] = [*have, *(c for c in patch["candidates"] if c not in have)]
+            carried: dict[str, Any] = {}
             if stage == "projection" and "glb" in patch:
                 patch.update(lods=[], source_size=None)     # (its size is noted as the project is read next)
+                carried = _carried(block, patch)
             elif stage == "projection" and "lods" in patch:
                 patch["lods"] = lods.merged(block, patch["lods"])
             remade: list[str] = []
@@ -2639,6 +2690,8 @@ class ProjectStore:
                 remade = [patch["obj"]]
             if remade:
                 prop["projection"]["lods"] = lods.without(prop["projection"], remade)
+                if prop["projection"].get("source_retopo") in remade:
+                    prop["projection"]["low_remade"] = prop["projection"].get("glb")
             if stage == "retopo" and "obj" in patch:
                 _make_room_for_retopo(block, patch.get("method") if patch.get("method") in RETOPO_METHODS
                                       else FIRST_RETOPO_METHOD)
@@ -2683,8 +2736,11 @@ class ProjectStore:
             if stage == "projection" and patch.get("source_retopo") not in (None, prop["retopo"].get("obj")):
                 block["stale"] = True       # the artist picked another clean mesh while this one was baked
             if stage == "projection" and "glb" in patch:
-                block.pop("painted", None)
-                block.pop("painted_maps", None)
+                for key in ("painted", "painted_maps", "unpainted"):
+                    block.pop(key, None)
+                if block.pop("low_remade", None) and block["stale"]:
+                    block["low_remade"] = patch["glb"]      # (it may have been made again while this one was baked)
+                block.update(carried)
             if stage != "projection" and _PROJECTION_INPUTS.get(stage) in patch and prop["projection"].get("glb") \
                     and (stage != "omnitexture" or was_used or omnitexture_used(prop)):   # one not used changes no bake
                 prop["projection"]["stale"] = True
@@ -2954,10 +3010,13 @@ class ProjectStore:
             if not block.get("glb") or block["glb"] != glb:
                 raise ProjectError(BAKED_AGAIN, 409)
             maps = self.prop_dir(project, prop_id) / PurePosixPath(glb).parent / "maps"
-            block["painted_maps"] = {kind: OWN_KEPT} | painted_maps(block, maps)
-            previous = block.get("painted")
-            stamp = int(time.time() * 1000)
-            block["painted"] = max(stamp, previous + 1) if isinstance(previous, int) else stamp
+            known = painted_maps(block, maps)
+            if kind not in known and (maps / unpainted_name(kind)).is_file():
+                # What the copy kept of the bake's own map holds: one changed later tells no painting any more.
+                block["unpainted"] = {"of": glb, "sha256": {**_unpainted_sums(block), kind: _sha256(
+                    maps / unpainted_name(kind))}}
+            block["painted_maps"] = {kind: OWN_KEPT} | known
+            block["painted"] = _paint_stamp(block.get("painted"))
             prop["thumbs"].pop("projection", None)
             return copy.deepcopy(prop)
 

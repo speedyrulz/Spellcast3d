@@ -168,7 +168,8 @@ function prop(id = 'p_1', { sizes = [22, 4, 2], picked = 22, on = true, have = [
 
 // params: the newest job's; hold: what a save of the painting waits for
 // saved: what an export answers; props: the project's, as it is read again
-const hub = { calls: [], params: undefined, hold: null, saved: null, props: null };
+// refusePaint: the status a save of the painting fails with
+const hub = { calls: [], params: undefined, hold: null, saved: null, props: null, refusePaint: 0 };
 const answer = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (path, init = {}) => {
   const method = init.method || 'GET';
@@ -181,6 +182,7 @@ globalThis.fetch = async (path, init = {}) => {
   }
   if (path.includes('/projection/paint')) {
     await hub.hold;
+    if (hub.refusePaint) return { ok: false, status: hub.refusePaint, text: async () => JSON.stringify({ detail: 'The disk is full.' }) };
     return answer({ ...store.project.props[0], projection: { ...store.project.props[0].projection, painted: '1' } });
   }
   if (path.endsWith('/export') || path.endsWith('/export-all')) return answer(hub.saved);
@@ -319,14 +321,100 @@ test('"Bake the LODs" never replaces the bake: it saves the strokes made a momen
   PROJECTION.unmount();
 });
 
-test('"Bake again" beside it asks about the painting, and then says that the bake itself is meant', async () => {
-  const stage = await mount([prop('p_1', { have: [4], bake: { painted: '1' } })]);
+test('"Bake again" beside it asks about a painting that can\'t be kept, and then says that the bake itself is meant', async () => {
+  const props = [prop('p_1', { have: [4], bake: { painted: '1' } })];
+  const stage = await mount(props);
+  hub.props = props;
   await stage.press('Bake again');
   await answerDialog('Cancel');
   assert.deepEqual(hub.calls, []);
   await stage.press('Bake again');
   await answerDialog('Bake again');
-  assert.deepEqual([hub.calls, hub.params], [['POST /api/jobs'], { again: true }]);
+  assert.deepEqual([hub.calls, hub.params], [['POST /api/jobs'], { again: true, replace_painting: { p_1: '1' } }]);
+  PROJECTION.unmount();
+});
+
+/** A bake painted on `kinds`, each with the bake's own map kept. */
+const kept = (more = {}, kinds = ['basecolor']) => ({ painted: 7, painted_maps: Object.fromEntries(kinds.map((k) => [k, 'kept'])), ...more });
+
+test('"Bake again" keeps the painting: no question and no yes sent, once the stroke made a moment ago is in the bake', async () => {
+  const stage = await mount([prop('p_1')], { held: true });
+  paint(stage);
+  hub.props = [prop('p_1', { bake: kept() })];
+  await stage.press('Bake again');
+  assert.deepEqual([dialogs(), hub.params, paints().length], [0, undefined, 1], 'the bake waits for the stroke');
+  assert.deepEqual(stage.bakes(), ['-Bake again'], '(one press, one job)');
+  stage.release();
+  await settle();
+  assert.equal(dialogs(), 0);
+  assert.deepEqual([hub.calls.at(-1), hub.params], ['POST /api/jobs', { again: true }]);
+  PROJECTION.unmount();
+});
+
+test('a stroke that could not be saved stops "Bake again", and it is said', async () => {
+  const stage = await mount([prop('p_1')]);
+  paint(stage);
+  hub.refusePaint = 500;
+  await stage.press('Bake again');
+  hub.refusePaint = 0;
+  assert.deepEqual([dialogs(), hub.params, stage.bakes()], [0, undefined, ['Bake again']], 'no job; it can be pressed again');
+  hub.props = [prop('p_1', { bake: kept() })];
+  await stage.press('Bake again');
+  assert.deepEqual([paints().length, hub.params], [2, { again: true }], 'the stroke is sent once more, then the job');
+  PROJECTION.unmount();
+});
+
+test('strokes the hub refused, still on screen: "Bake again" asks about them, and the yes covers no other painting', async () => {
+  const stage = await mount([prop('p_1', { bake: kept() })]);
+  paint(stage);
+  hub.refusePaint = 409;
+  hub.props = [prop('p_1', { bake: kept() })];
+  await stage.press('Bake again');
+  hub.refusePaint = 0;
+  assert.match(document.body.all((e) => e.tagName === 'DIALOG' && e.open)[0].textContent, /Your last strokes could not be saved\./);
+  await answerDialog('Bake again');
+  assert.deepEqual(hub.params, { again: true });
+  PROJECTION.unmount();
+});
+
+test('"Bake again" asks where the painting can\'t be kept, says why, and the yes is for the painting there was', async () => {
+  const cases = [
+    [kept({ settings: { keep_painting: false } }), /Keep my painting is off/],
+    [kept({ stats: { resolution: 4096, repacked: true }, settings: { texture_size: 1024 } }), /Texture size or Repack UVs/],
+    [kept({ source_retopo: obj(4) }), /another clean mesh/],
+    [kept({ painted_maps: { basecolor: 'unknown' } }), /older version/],
+  ];
+  for (const [bake, why] of cases) {
+    const stage = await mount([prop('p_1', { bake })]);
+    // Painted on in another tab a moment ago: the question is about that painting too.
+    hub.props = [prop('p_1', { bake: { ...bake, painted: 8 } })];
+    await stage.press('Bake again');
+    const [dialog] = document.body.all((e) => e.tagName === 'DIALOG' && e.open);
+    assert.match(dialog.textContent, why);
+    assert.match(dialog.textContent, /what you painted on this prop (is replaced\.Keep|can’t be kept, or only in part\.)/);
+    // ... and one painted while it is open is not covered: the hub gets the stamp the question was about.
+    store.project.props = [prop('p_1', { bake: { ...bake, painted: 9 } })];
+    await answerDialog('Bake again');
+    assert.deepEqual(hub.params, { again: true, replace_painting: { p_1: 8 } });
+  }
+  // Another project was opened while the question was on screen: nothing is baked there.
+  const stage = await mount([prop('p_1', { bake: cases[0][0] })]);
+  hub.props = [prop('p_1', { bake: cases[0][0] })];
+  await stage.press('Bake again');
+  store.project = { ...store.project, id: 'Others' };
+  await answerDialog('Bake again');
+  assert.equal(hub.params, undefined);
+  PROJECTION.unmount();
+});
+
+test('"Keep my painting" is one of the bake settings: on unless switched off, saved like the others', async () => {
+  const stage = await mount([prop('p_1')]);
+  const on = () => stage.host.byClass('switch').find((e) => /Keep my painting/.test(e.textContent));
+  const [input] = on().all((e) => e.tagName === 'INPUT');
+  assert.equal(input.checked, true, 'a prop of an older project has no such setting');
+  input.checked = false;
+  input.fire('change');
+  assert.equal(store.project.props[0].projection.settings.keep_painting, false);
   PROJECTION.unmount();
 });
 
