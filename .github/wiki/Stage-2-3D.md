@@ -9,6 +9,10 @@ Arriving at the 3D stage makes nothing by itself. Use the controls in the viewpo
 
 - **Generate All 3D** makes the model of every prop that doesn't have an up-to-date one yet. Once every prop has
   one, it reads **Generate All 3D again** and asks before it makes them all anew.
+- **Your work by hand is safe.** If a model to be replaced was refined, brushed or painted, or its prop has a mesh you
+  [shaped by hand](Stage-4-Retopo#shaping-a-mesh-by-hand-instant-meshes) or a painted bake, the button asks first and
+  names the prop. It is left out unless you switch it on in the question. The same goes for an out-of-date model, and
+  when going on to Retopo makes the missing models.
 - **Textures now: YES | NO**: with **NO**, only the shape is made, with its UVs and plain grey maps. It's quicker,
   and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 

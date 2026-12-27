@@ -70,10 +70,12 @@ export const liveDeps = () => ({
 /**
  * Takes every prop down to the stage `upTo` ('mesh' | 'retopo' | 'projection'): queues the work every prop still
  * lacks on the way there (rules.carryPlan: the missing 3D models, or the bakes). A tool that can't run here
- * queues nothing.
+ * queues nothing. check(work): the jobs of work() that are to be queued, or null (handmade.js asks before a job
+ * replaces something made by hand).
  */
-export async function carryDown(upTo) {
-  for (const [stage, ids, tool] of carryPlan(upTo, boxesOf(), liveDeps())) await startJob(stage, ids, { tool });
+export async function carryDown(upTo, check = async (work) => work()) {
+  const jobs = await check(() => carryPlan(upTo, boxesOf(), liveDeps()));
+  for (const [stage, ids, tool] of jobs || []) await startJob(stage, ids, { tool });
 }
 
 /** Some prop has a result of `upTo`, or carryDown(upTo) would give it one. */

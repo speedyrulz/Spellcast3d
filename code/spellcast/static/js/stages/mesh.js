@@ -23,7 +23,7 @@ import { icon } from '../icons.js';
 import { boxesOf, getProp, jobFor, projectId, store } from '../store.js';
 import { downloadMultiview, queueSettings, setSteps, startForAll, startJob } from '../actions.js';
 import { countInput, progressBar, rowField, segmented, seedInput, sliderField, spinner } from '../controls.js';
-import { ShellRefusal, attempt, confirmDialog, toast } from '../ui.js';
+import { ShellRefusal, attempt, toast } from '../ui.js';
 import {
   afterMove, boxFile, boxHeading, busyLayer, completeStage, donateCorner, emptyState, errorLine, fadeIn, focusBox,
   forOneShows, gateLine, gateOpen, jobState, liveDeps, modelHeld, stageButton, stageJob, texturesBox,
@@ -35,6 +35,7 @@ import {
 } from './rules.js';
 import { fasterSwitch } from './faster.js';
 import { forAllButton } from './forall.js';
+import { sparingHandWork } from './handmade.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
@@ -177,24 +178,22 @@ function goButtons() {
     if (starting) return;
     const textured = texturesOn('mesh');
     const deps = liveDeps();
-    let plan = meshPlan(boxesOf(), deps);
-    if (!plan.length) {
-      completeStage('mesh');
-      plan = meshPlan(boxesOf(), deps, { again: true });
-      const n = planCount(plan, 'mesh');
-      if (!n || !(await confirmDialog({
-        title: `Make ${n === 1 ? 'the 3D model' : `${n} 3D models`} again${textured ? '' : ', without textures'}?`,
-        ok: 'Make them again',
-        message: 'Every prop has its 3D model already. Making them again replaces them, refined ones too; their '
-          + `clean meshes, Omni-Textures and bakes are then of the old models and need making again too. ${ONE_AGAIN}`,
-      }))) {
-        render();
-        return;
-      }
-    }
-    starting = true;
-    sync();
-    await attempt(() => startForAll('mesh', plan, textured ? null : { textured: false }));
+    const anew = !meshPlan(boxesOf(), deps).length;
+    if (anew) completeStage('mesh');
+    const again = anew ? {
+      title: (n) => `Make ${n === 1 ? 'the 3D model' : `${n} 3D models`}`,
+      suffix: textured ? '' : ', without textures',
+      ok: 'Make them again',
+      message: (hand) => `Every prop has its 3D model already. Making them again replaces them${hand ? '' : ', refined ones too'}; `
+        + `their clean meshes, Omni-Textures and bakes are then of the old models and need making again too. ${ONE_AGAIN}`,
+    } : null;
+    await attempt(async () => {
+      const jobs = await sparingHandWork('mesh', () => meshPlan(boxesOf(), liveDeps(), { again: anew }), again);
+      if (!jobs) return;
+      starting = true;
+      sync();
+      await startForAll('mesh', jobs, textured ? null : { textured: false });
+    });
     starting = false;
     render();
   }

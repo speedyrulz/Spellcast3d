@@ -612,3 +612,103 @@ test('a long list of names is cut', () => {
   const named = (n) => Array.from({ length: n }, (_, i) => ({ name: `P${i + 1}` }));
   assert.deepEqual([1, 2, 6, 8].map((n) => nameList(named(n))), ['P1', 'P1 and P2', 'P1, P2, P3, P4, P5 and P6', 'P1, P2, P3, P4, P5 and 3 more']);
 });
+
+// ---- the buttons for every prop and what was made by hand (stages/handmade.js) ---------------------------------------
+
+/** Presses the stage's own button of the stage on screen, or what `press` runs. */
+async function go(view, props, className) {
+  const { host } = await mount(view, props);
+  host.byClass(className)[0].click();
+  await settle();
+}
+const sent = () => hub.jobs.map(([stage, ids]) => [stage, ids]);
+const stale = { images: { chosen: 'images/0002.png', candidates: ['images/0001.png', 'images/0002.png'] } };
+const shaped = { obj: 'retopo/retopo.obj', method: 'imesh', settings: { method: 'imesh' },
+  variants: [{ size: 2, obj: 'retopo/retopo.obj', stats: { has_uv: true } }] };
+
+test('"Generate All 3D again" names the props worked on by hand and leaves them out unless switched on', async () => {
+  const props = () => [prop('Barrel'), prop('Chest', { mesh: { sculpted: 5 } }), prop('Lamp', { omnitexture: { painted: true } })];
+  await go(MESH, props(), 'ms-go');
+  assert.match(words(), /Make the 3D model again\?/);
+  assert.match(words(), /Also Chest and Lamp, which you worked on or refined/);
+  assert.doesNotMatch(words(), /refined ones too/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['mesh', ['Barrel']]]);
+  assert.match(toasts().join(), /Left as they are: Chest and Lamp \(worked on or refined\)\./);
+  await go(MESH, props(), 'ms-go');
+  await flip();
+  assert.match(words(), /Make 3 3D models again\?/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['mesh', ['Barrel', 'Chest', 'Lamp']]]);
+});
+
+test('every prop made by hand: nothing to press until they are switched on', async () => {
+  await go(MESH, [prop('a', { mesh: { sculpted: 5 } }), prop('b', { projection: { painted: '1' } })], 'ms-go');
+  assert.match(words(), /Only props you worked on or refined are left\. Switch them on below\./);
+  assert.deepEqual(buttons(), ['Cancel']);
+  await flip();
+  assert.deepEqual(buttons(), ['Cancel', 'Make them again']);
+  await press('Cancel');
+  assert.deepEqual(hub.jobs, []);
+});
+
+test('the plain "Generate All 3D" and the way on to Retopo ask before an out-of-date sculpted model is made anew', async () => {
+  const props = () => [prop('New', { mesh: { glb: null } }), prop('Chest', { ...stale, mesh: { sculpted: 5 } })];
+  await go(MESH, props(), 'ms-go');
+  assert.match(words(), /Also Chest, which you worked on or refined/);
+  await press('Make the 3D model');
+  assert.deepEqual(sent(), [['mesh', ['New']]]);
+  await mount(MESH, props());
+  const carried = RETOPO.enter.run();
+  await settle();
+  assert.match(words(), /Also Chest,/);
+  await press('Make the 3D model');
+  await carried;
+  assert.deepEqual(sent(), [['mesh', ['New']]]);
+});
+
+test('"Retopo All" names a shaped mesh whose 3D model is newer, not one it only adds a size to', async () => {
+  const old = prop('Chest', { retopo: { ...shaped, stale: true } });
+  await go(RETOPO, [prop('New', { retopo: { obj: null, variants: [] } }), old], 'rt-go');
+  assert.match(words(), /Also Chest, which you shaped by hand/);
+  await press('Retopologize 1 prop');
+  assert.deepEqual(sent(), [['retopo', ['New']]]);
+  await go(RETOPO, [prop('Chest', { retopo: { ...shaped, settings: { method: 'imesh', sizes: [2, 4] } } })], 'rt-go');
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(sent(), [['retopo', ['Chest']]]);
+});
+
+test('"Retopo All again" names shaped meshes and painted bakes', async () => {
+  await go(RETOPO, [prop('Barrel'), prop('Chest', { retopo: shaped }), prop('Lamp', { projection: { painted: '1' } })], 'rt-go');
+  assert.match(words(), /Retopologize 1 prop again\?/);
+  assert.match(words(), /Also Chest and Lamp, which you painted or shaped by hand/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['retopo', ['Barrel']]]);
+});
+
+test('the bakes of every prop name the painted ones; one painted elsewhere while the question is open is not baked', async () => {
+  const unbaked = { projection: { glb: null } };
+  const props = () => [prop('New', unbaked), prop('Other', unbaked), prop('Lamp', { projection: { painted: '1', stale: true } })];
+  await mount(PROJECTION, props());
+  for (const run of [() => PROJECTION.enter.run(), () => PROJECTION.rowAction().run()]) {
+    hub.jobs = [];
+    hub.props = structuredClone(props());
+    const done = run();
+    await settle();
+    assert.match(words(), /Also Lamp, which you painted/);
+    onHub('Other').projection = { ...onHub('New').projection, glb: 'projection/bake_001/projection.glb', stale: true, painted: '2' };
+    await press('Bake 2 props');
+    await done;
+    assert.deepEqual(sent(), [['projection', ['New']]]);
+  }
+});
+
+test('with nothing made by hand the buttons do what they did', async () => {
+  await go(MESH, [prop('a', { mesh: { glb: null } })], 'ms-go');
+  assert.equal(dialog(), undefined);
+  assert.deepEqual(sent(), [['mesh', ['a']]]);
+  await go(MESH, [prop('a')], 'ms-go');
+  assert.match(words(), /replaces them, refined ones too/);
+  assert.deepEqual(buttons(), ['Cancel', 'Make them again']);
+  await press('Cancel');
+});

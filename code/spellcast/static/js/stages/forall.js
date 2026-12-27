@@ -38,10 +38,10 @@ const onOff = (on) => (on ? 'on' : 'off');
 // Per stage: the words of its button and its question; says(values): the settings that count, in one line; hand(prop):
 // something the artist made by hand that making the prop again replaces, or puts out of date; whose(names): the props it
 // would make again; does(values, props): what that comes to; loses(set): what the new settings alone change at once.
-const painted = (p) => !!p.projection?.painted;
+export const painted = (p) => !!p.projection?.painted;
 // A clean mesh kept with the Accept of Instant Meshes' viewer (server.py saves it under this name).
 const shapedIn = (made) => (made?.variants || []).some((v) => v.obj === 'retopo/retopo.obj');
-const handShaped = (p) => shapedIn(p.retopo);
+export const handShaped = (p) => shapedIn(p.retopo);
 // (one set aside while the prop is on another method: a new 3D model puts it out of date too)
 const handShapedOnce = (p) => handShaped(p) || Object.values(p.retopo?.kept || {}).some(shapedIn);
 /** The other views of a prop, which Hi3D does not read. */
@@ -49,7 +49,7 @@ const viewsUnused = (values, props) => {
   const several = values.geometry === 'hi3d' ? props.filter((p) => effectiveViews(p.images).length >= 2) : [];
   return several.length ? ` Hi3D works from the front picture alone: the other views of ${nameList(several)} are not used.` : '';
 };
-const STAGES = {
+export const STAGES = {
   mesh: {
     button: 'Use these settings for all props',
     title: 'Gives every other prop this Shape, Quality, High-poly detail and Texture size. It asks first. Seeds stay as they are.',
