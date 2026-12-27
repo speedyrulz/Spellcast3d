@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import hashlib
 import json
 import logging
 import mimetypes
@@ -38,9 +39,9 @@ from .jobs import JobError, JobQueue
 from .procman import INSTALLING, NOT_INSTALLED, READY, UNSUPPORTED, ProcessManager, ToolError, ToolProcess
 from .projects import (MAX_IMAGE_UPLOADS, MAX_IMPORT_FILES, MAX_MODEL_UPLOAD_BYTES, MAX_PAINT_BYTES, MAX_PAINT_SIZE,
                        MAX_REFERENCES, MAX_SHAPE_VERTICES, MAX_THUMB_BYTES, MAX_UPLOAD_BYTES, MAX_VIEWPORT_BYTES,
-                       REFINE_SIDES, ProjectError,
-                       ProjectStore, box_name_from_file, save_model_files, omnitexture_fresh, omnitexture_own,
-                       SHAPED_OBJ, retopo_size_of, too_many_references)
+                       PAGE_OUTDATED, REFINE_SIDES, ProjectError,
+                       ProjectStore, box_name_from_file, map_version, save_model_files, omnitexture_fresh,
+                       omnitexture_own, SHAPED_OBJ, retopo_size_of, too_many_references)
 from .settings import SettingsError, SettingsStore
 
 log = logging.getLogger(__name__)
@@ -79,6 +80,8 @@ NO_OMNITEXTURE = (f"Omni-Texture paints with Qwen-Image 2.1, which {paths.CONFIG
 BEING_BAKED = ("This prop is being baked again, so what you just painted was not saved. Paint once the bake is done.")
 # The painting's raw pixels wait in the prop's folder under this name while the worker reads them.
 PAINT_TEMP = ".paint-"
+# The answer's header that names the version of a bake's map (projects.map_version): of the one read, or just saved.
+MAP_VERSION = "X-Map-Version"
 # The stages whose jobs replace a prop's 3D model or read it: 3D (3D-Refine's too), Omni-Texture, retopology, the bake.
 MODEL_STAGES = ("mesh", "omnitexture", "retopo", "projection")
 
@@ -419,8 +422,8 @@ class Hub:
 
     async def paint_omnitexture(self, project: str, prop_id: str, glb: str, width: int, height: int,
                                  data: bytes, kind: str = "basecolor") -> dict[str, Any]:
-        """A hand painting of the prop's Omni-Texture step `glb` (`data`: the page's patch, raw RGBA; of another map
-        `kind` than the base colour, its whole texture) saved into its model (adapters/omnitexture.py hand_paint: the
+        """A hand painting of the prop's Omni-Texture step `glb` (`data`: the page's patch of the map
+        `kind`, raw RGBA) saved into its model (adapters/omnitexture.py hand_paint: the
         worker alone, no image generator; hand_paint_map) -> the prop, whose
         thumbnail and bake follow it as they follow a repaint (ProjectStore.omnitexture_painted). Meanwhile no
         job, fade or picture taken off of the prop starts (check_not_painting)."""
@@ -788,7 +791,9 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     # ---- errors ----------------------------------------------------------------------------
     async def user_error(request: Request, exc: Exception) -> JSONResponse:
-        return JSONResponse({"detail": str(exc)}, status_code=getattr(exc, "status_code", 400))
+        code = getattr(exc, "code", None)       # (what the page acts on by itself: projects.PaintedElsewhere)
+        return JSONResponse({"detail": str(exc), **({"code": code} if code else {})},
+                            status_code=getattr(exc, "status_code", 400))
 
     for error_type in (ProjectError, ToolError, JobError, SettingsError):
         app.add_exception_handler(error_type, user_error)
@@ -1256,22 +1261,29 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         return await asyncio.to_thread(hub.store.set_thumb, project, prop_id, stage, data, part, of or None)
 
     @app.put("/api/projects/{project}/props/{prop_id}/projection/paint")
-    async def put_paint(project: str, prop_id: str, request: Request, width: int, height: int,
-                        glb: str, kind: str = Query("basecolor", alias="map")) -> dict[str, Any]:
+    async def put_paint(project: str, prop_id: str, request: Request, response: Response, width: int, height: int,
+                        glb: str, kind: str = Query("basecolor", alias="map"),
+                        version: str | None = None) -> dict[str, Any]:
         """Body: the bake's map ?map= (projects.PAINTED_MAPS; "orm": AO in R, roughness in G, metallic in B) as
         the artist painted it, raw RGBA8 (width x height x 4 bytes, row 0 = the first row of maps/<map>.png);
         its alpha is the map's own (painting never changes it). ?glb=: the bake it was painted on (the prop's
         projection.glb). It goes into the bake's map files, GLB and FBX (exports.run_repaint_worker; the first
         painting of a map keeps the bake's own beside it, maps/<map>.unpainted.png) -> the prop, with the map
-        among projection.painted_maps, projection.painted a new stamp and no projection thumbnail. 404 not baked, 409 baked again meanwhile or a
-        bake that may replace this one waiting or running, 413 too big, 422 no map to paint, not the map's size, or
-        an alpha that is not the map's (not painted on this bake's maps: the page lost them)."""
+        among projection.painted_maps, projection.painted a new stamp and no projection thumbnail. 404 not baked,
+        409 baked again meanwhile or a bake that may replace this one waiting or running, 413 too big, 422 no map to
+        paint, not the map's size, or an alpha that is not the map's (not painted on this bake's maps: the page lost
+        them).
+
+        The body is the whole map, so ?version= names the one it was painted on (the header MAP_VERSION of the GET
+        below, or of the save before): 409 with "code": "painted_elsewhere" when the file holds another by now
+        (another window saved its strokes), and nothing is written. The answer's MAP_VERSION is the new one's."""
         await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
         hub.check_paint(project, prop_id)           # both before the body is read
         data = await _read_painting(request, width, height)
         async with hub.export_lock:                 # an export never copies half-written bake files
             with hub.importing_into(project):       # nor is the project renamed meanwhile
                 folder = await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
+                await asyncio.to_thread(hub.store.check_painted_on, project, prop_id, glb, kind, version)
                 hub.check_paint(project, prop_id)
                 hub.bake_painting[(project, prop_id)] += 1      # (at once with the check: a bake now waits for it)
                 try:
@@ -1284,9 +1296,24 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                         await asyncio.to_thread(hub.repaint, folder, raw, width, height, unpainted, kind)
                     finally:
                         await asyncio.to_thread(raw.unlink, missing_ok=True)
-                    return await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb, kind)
+                    prop = await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb, kind)
+                    painted = folder / "maps" / f"{kind}.png"
+                    response.headers[MAP_VERSION] = await asyncio.to_thread(map_version, painted)
+                    return prop
                 finally:
                     hub.bake_painting[(project, prop_id)] -= 1
+
+    @app.get("/api/projects/{project}/props/{prop_id}/projection/paint")
+    async def get_paint(project: str, prop_id: str, glb: str,
+                        kind: str = Query("basecolor", alias="map")) -> Response:
+        """The bake's map ?map= as its file holds it now, with every window's painting: maps/<map>.png, and which
+        version of it that is in the header MAP_VERSION (both of the very same bytes). ?glb= as for the PUT. 404 not
+        baked, 409 baked again meanwhile, 422 no map to paint."""
+        path = await asyncio.to_thread(hub.store.painted_map, project, prop_id, glb, kind)
+        data = await asyncio.to_thread(path.read_bytes)
+        return Response(data, media_type="image/png", headers={
+            MAP_VERSION: hashlib.sha256(data).hexdigest(), "Cache-Control": "no-store",
+            "Content-Security-Policy": "sandbox"})
 
     @app.put("/api/projects/{project}/props/{prop_id}/mesh/shape")
     async def put_shape(project: str, prop_id: str, request: Request, glb: str, vertices: int) -> dict[str, Any]:
@@ -1340,15 +1367,19 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.put("/api/projects/{project}/props/{prop_id}/omnitexture/paint")
     async def put_omnitexture_paint(project: str, prop_id: str, request: Request, width: int, height: int,
-                                     glb: str, kind: str = Query("basecolor", alias="map")) -> dict[str, Any]:
+                                     glb: str, kind: str = Query("basecolor", alias="map"),
+                                     patch: bool = False) -> dict[str, Any]:
         """Body: what was painted by hand on a step of the prop's Omni-Texture (?glb=: one of its kept steps, the
         one shown or one the page stepped away from since) since the page last saved it, raw RGBA8 (width x height
         x 4 bytes, row 0 = the texture's first row): the colour of each texel changed, alpha 255 there, alpha 0
-        everywhere else; of another map ?map= (projects.PAINTED_MAPS) its whole texture as painted, alpha as the
-        model's. It goes into the step's model (Hub.paint_omnitexture) -> the prop. 404 no Omni-Texture,
-        409 `glb` no kept step or an Omni-Texture job of the prop waiting or running or a fade or a picture taken
-        off under way, 413 too big, 422 not the texture's size or incomplete."""
+        everywhere else, so what another window painted meanwhile stays. ?map=: the map (projects.PAINTED_MAPS); for
+        another than the base colour ?patch=1 says that it is such a patch - a page from before that sent the whole
+        map, which could take such painting away: 409. It goes into the step's model (Hub.paint_omnitexture) -> the
+        prop. 404 no Omni-Texture, 409 `glb` no kept step or an Omni-Texture job of the prop waiting or running or a
+        fade or a picture taken off under way, 413 too big, 422 not the texture's size or incomplete."""
         await asyncio.to_thread(hub.store.omnitexture_paint_target, project, prop_id, glb, width, height, kind)
+        if kind != "basecolor" and not patch:
+            raise ProjectError(PAGE_OUTDATED, 409)
         hub.check_steps_stay(project, prop_id)      # both before the body is read
         return await hub.paint_omnitexture(project, prop_id, glb, width, height,
                                             await _read_painting(request, width, height), kind)

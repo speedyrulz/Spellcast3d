@@ -93,6 +93,7 @@
 /* None | All | <maps> under a 3D preview, and the Wireframe toggle a stage adds after them (mapbar.js). */
 .map-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
 .map-row > .chip.toggle { height: 28px; padding: 0 12px; font-size: 12.5px; white-space: nowrap; }
+.map-row > .map-file:not(:hover) { background: transparent; }     /* the bake's map as a file, out and in (stages/editedmap.js) */
 .map-bar { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: var(--field); border: 1px solid var(--line-2); border-radius: var(--radius-sm); }
 .map-btn {
   height: 28px; padding: 0 10px; border: 0; border-radius: 7px;

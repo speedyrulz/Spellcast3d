@@ -470,6 +470,19 @@ def test_a_map_painted_on_a_model_alone_goes_into_each_model_in_its_own_format(t
         document, binary = parse(one)
         image = image_bytes(document, binary, document["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"])
         assert np.array_equal(np.asarray(Image.open(io.BytesIO(image))), painted[..., :3])
+    # A patch goes over the map as the model holds it by now: only the texels it covers change.
+    patch = np.zeros((512, 512, 4), np.uint8)
+    patch[100:140, 60:90] = (9, 8, 7, 255)
+    patch.tofile(raw)
+    path.write_text(json.dumps({"cmd": "repaint_model", "models": [str(model), str(twin)], "rgba": str(raw), "patch": True,
+                                "width": 512, "height": 512, "map": "orm"}), encoding="utf-8")
+    assert export_worker.main([str(path)], io.StringIO()) == 0
+    expected = painted[..., :3].copy()
+    expected[100:140, 60:90] = (9, 8, 7)
+    for one in (model, twin):
+        document, binary = parse(one)
+        image = image_bytes(document, binary, document["materials"][0]["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"])
+        assert np.array_equal(np.asarray(Image.open(io.BytesIO(image))), expected)
     path.write_text(json.dumps({"cmd": "repaint_model", "models": [str(model)], "rgba": str(raw), "width": 512,
                                 "height": 512, "map": "emissive"}), encoding="utf-8")
     stdout = io.StringIO()

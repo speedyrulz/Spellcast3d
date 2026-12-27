@@ -215,9 +215,11 @@ def run_repaint_worker(bake_dir: Path, rgba: Path, width: int, height: int,
 
 
 def run_model_repaint_worker(models: list[Path], rgba: Path, width: int, height: int, kind: str) -> dict[str, Any]:
-    """Save the painting in the raw RGBA file `rgba` of the map `kind` ("orm", "normal" or "emissive") into the GLB
-    `models` alone with launchers/export_worker.py's repaint_model -> its result. Blocking. Raises ProjectError."""
-    request = {"cmd": "repaint_model", "models": [str(m) for m in models], **_painting(rgba, width, height, kind)}
+    """Save the painting in the raw RGBA file `rgba` (a patch: alpha 255 on the texels painted, 0 elsewhere) of the map
+    `kind` ("orm", "normal" or "emissive") into the GLB `models` alone with launchers/export_worker.py's repaint_model
+    -> its result. Blocking. Raises ProjectError."""
+    request = {"cmd": "repaint_model", "models": [str(m) for m in models], "patch": True,
+               **_painting(rgba, width, height, kind)}
     return _run_paint_worker(request, rgba)
 
 

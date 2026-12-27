@@ -93,11 +93,17 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | PUT / DELETE | `…/mesh/shape` | save the shape the Smooth and Sharpen brushes gave the model / get the shape as made back |
 | POST | `…/mesh/refinement?glb=…&use=N` | make a kept version the prop's model (`0` the one as made, `N` the N-th refinement) |
 | POST | `…/retopo/pick` | pick a clean mesh variant |
-| PUT | `…/projection/paint` | save painting on a bake; 409 while a job may still replace it, or once another bake replaced that one |
-| PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint |
+| GET | `…/projection/paint?glb=…&map=…` | a bake's map as it is painted now (PNG), with its version in the header `X-Map-Version` |
+| PUT | `…/projection/paint` | save painting on a bake: the whole map, with `version`, the one it was painted on (see below); 409 while a job may still replace the bake, or once another bake replaced it |
+| PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint: only the painted texels (alpha 255). For another map than the base colour, `patch=1` says so; without it, a 409 |
 | POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
 | GET | `…/omnitexture/examples` | the pictures Omni-Texture goes by, one a side |
 | PUT / DELETE | `…/omnitexture/examples/{side}` | give / take back your own picture of `front`, `back`, `left` or `right` |
+
+A painting saved with a `version` that is no longer the map's gets a 409 with `"code": "painted_elsewhere"`: another
+window painted on that map meanwhile, and nothing was saved. Read the map again, put your changes over it and save with the
+new version; a save's answer has the next one in `X-Map-Version`. Each map has its own version. Without `version`, a save is
+taken only for a map nobody has painted yet.
 
 Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's `temp/` is ever served.
 

@@ -2320,17 +2320,17 @@ def hand_paint(prop_dir: Path, glb: str, patch: Path, width: int, height: int) -
         _let_go_of(prop_dir, glb)               # (one that read the model meanwhile: a repaint's, kept again)
 
 
-def hand_paint_map(prop_dir: Path, glb: str, painting: Path, width: int, height: int, kind: str) -> None:
-    """A hand painting of another map than the base colour (`kind`: "orm", "normal", "emissive"; `painting` raw RGBA
-    of the whole texture) saved into the step `glb`: into its model and into the model as it was made beside it
-    (projects.UNPAINTED_MODEL, where the base colour's paint layer goes over again): every model Omni-Texture makes
-    while the step is shown holds it (maps_model), a new job's too."""
+def hand_paint_map(prop_dir: Path, glb: str, patch: Path, width: int, height: int, kind: str) -> None:
+    """A hand painting of another map than the base colour (`kind`: "orm", "normal", "emissive"; `patch` as
+    hand_paint's: what another window painted stays) saved into the step `glb`: into its model and into the model as
+    it was made beside it (projects.UNPAINTED_MODEL, where the base colour's paint layer goes over again): every model
+    Omni-Texture makes while the step is shown holds it (maps_model), a new job's too."""
     from .. import exports
 
     model = prop_dir / glb
     unpainted = model.with_name(projects.UNPAINTED_MODEL)
     _let_go_of(prop_dir, glb)
-    exports.run_model_repaint_worker([model, *([unpainted] if unpainted.is_file() else [])], painting, width, height,
+    exports.run_model_repaint_worker([model, *([unpainted] if unpainted.is_file() else [])], patch, width, height,
                                      kind)
 
 

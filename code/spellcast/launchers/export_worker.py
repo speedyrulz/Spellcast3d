@@ -210,6 +210,25 @@ def _painted(old: Image.Image, raw: Path, width: int, height: int, whose: str, k
     return painting[..., :3] if alpha is None else np.concatenate([painting[..., :3], alpha[..., None]], axis=-1)
 
 
+def _patched(old: Image.Image, raw: Path, width: int, height: int, kind: str) -> np.ndarray:
+    """The map `old` (read whole) with a patch over it: the colour of the raw RGBA in `raw` where its alpha is 255, the
+    map as it is where it is 0 (what another window painted since stays); the map's own alpha and mode are kept."""
+    words = PAINTED_MAPS[kind]["words"]
+    if old.size != (width, height):
+        raise BakeError(f"The painting is {width} x {height} pixels, but the model's {words} map is {old.size[0]} x "
+                        f"{old.size[1]}. Reload the page and paint again.")
+    if old.mode not in ("RGB", "RGBA"):
+        raise BakeError(f"The model's {words} map is not an RGB picture, so it cannot be painted.")
+    patch = np.fromfile(raw, np.uint8)
+    if patch.size != width * height * 4:
+        raise BakeError("The painting arrived incomplete, so it was not saved. Save it again.")
+    patch = patch.reshape(height, width, 4)
+    pixels = np.array(old)
+    painted = patch[..., 3] == 255
+    pixels[painted, :3] = patch[painted, :3]
+    return pixels
+
+
 def run_repaint(request: dict[str, Any], out: Output) -> dict[str, Any]:
     folder = request.get("dir")
     if not isinstance(folder, str) or not folder:
@@ -277,7 +296,8 @@ def _fbx_with_maps(data: bytes, keys: tuple[str, ...], pictures: dict[str, bytes
 
 def run_repaint_model(request: dict[str, Any], out: Output) -> dict[str, Any]:
     """A painting of a map other than the base colour saved into GLB models alone (Omni-Texture's step): each of
-    "models" gets the image of that map painted, encoded as its own was (PNG, or lossless WebP)."""
+    "models" gets the image of that map painted, encoded as its own was (PNG, or lossless WebP). With "patch": true
+    the raw file holds the texels painted alone (_patched), else the whole map."""
     models = request.get("models")
     if not isinstance(models, list) or not models or not all(isinstance(m, str) and m for m in models):
         raise RequestError("the request needs the 'models' paths")
@@ -291,7 +311,8 @@ def run_repaint_model(request: dict[str, Any], out: Output) -> dict[str, Any]:
         raise BakeError(f"This model has no {spec['words']} map, so the painting could not be saved.")
     with Image.open(io.BytesIO(stored)) as old:
         old.load()
-        image = _painted(old, raw, width, height, "model", kind)
+        image = (_patched(old, raw, width, height, kind) if request.get("patch") is True
+                 else _painted(old, raw, width, height, "model", kind))
         encoded = _webp(image) if old.format == "WEBP" else _png(image)
     files: dict[Path, bytes] = {}
     for path in map(Path, models):

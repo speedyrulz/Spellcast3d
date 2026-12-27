@@ -393,7 +393,8 @@ def test_a_stroke_on_its_way_when_the_bake_is_queued_is_in_the_new_bake(hub: Any
     # The page still shows the old bake: a stroke on that is refused too, and the new one can be painted on.
     new.write_bytes(tiny_png(4, 2))
     assert client.put(url, content=strokes[1]).status_code == 409
-    assert client.put(url.replace(FIRST, SECOND), content=strokes[1]).status_code == 200
+    now = client.get(url.replace(FIRST, SECOND)).headers["X-Map-Version"]
+    assert client.put(f"{url.replace(FIRST, SECOND)}&version={now}", content=strokes[1]).status_code == 200
 
 
 # ---- the folders ------------------------------------------------------------------------------------------

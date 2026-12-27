@@ -4,9 +4,10 @@
 import { inProject } from './renames.js';
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code = null) {
     super(message);
     this.status = status;
+    this.code = code;        // what the page acts on by itself (the hub's "code"), or null
   }
 }
 
@@ -24,14 +25,18 @@ export function api(method, path, body) {
   return inProject(path, (to) => ask(to, init));
 }
 
-async function ask(path, init) {
+async function ask(path, init, heard = null) {
   let res;
+  let text;
   try {
     res = await fetch(path, init);
+    text = await res.text();
   } catch {
     throw new ApiError(0, OFFLINE);
   }
-  return answer(res.status, await res.text());
+  const data = answer(res.status, text);
+  heard?.(res.headers);
+  return data;
 }
 
 /**
@@ -59,9 +64,27 @@ export function uploadFiles(path, files, { field = 'files', onProgress, fields =
   }));
 }
 
-/** PUTs raw bytes (application/octet-stream) and settles like api(). */
-export function putBytes(path, bytes) {
-  return inProject(path, (to) => ask(to, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes }));
+/** PUTs raw bytes (application/octet-stream) and settles like api(); heard(headers): the answer's, once it is good. */
+export function putBytes(path, bytes, heard = null) {
+  return inProject(path, (to) => ask(to, {
+    method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes,
+  }, heard));
+}
+
+/** GETs a file's bytes -> {bytes, headers}; an error as api()'s. */
+export function getBytes(path) {
+  return inProject(path, async (to) => {
+    let res;
+    let bytes;
+    try {
+      res = await fetch(to, { cache: 'no-store' });
+      bytes = new Uint8Array(await res.arrayBuffer());
+    } catch {
+      throw new ApiError(0, OFFLINE);
+    }
+    if (res.status !== 200) answer(res.status, new TextDecoder().decode(bytes));
+    return { bytes, headers: res.headers };
+  });
 }
 
 function answer(status, text) {
@@ -69,7 +92,7 @@ function answer(status, text) {
   if (text) {
     try { data = JSON.parse(text); } catch { data = null; }
   }
-  if (status < 200 || status >= 300) throw new ApiError(status, detailOf(data, status));
+  if (status < 200 || status >= 300) throw new ApiError(status, detailOf(data, status), data?.code || null);
   return data;
 }
 

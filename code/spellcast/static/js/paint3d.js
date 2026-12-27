@@ -44,12 +44,18 @@
 // keeps the files' bytes as the card holds them: read back from its texture once it is filled from their picture, then
 // the pixels saved last; readAll compares them with the texture's own, read at that moment (stages/paintstroke.js
 // patchOf). Never a picture decoded a second way: a texel nobody painted is never sent.
+//
+// A painting saved whole may only replace the very map it was made on: another window may have painted on it since. A
+// session knows which version of each map its files' bytes are (known: the hub's, told by paintbar.js), and takes the
+// map as it is in the file by now under its own strokes (takeIn; stages/mapmerge.js puts the two together). The undo
+// steps of that map, tiles of the map as it was before, are forgotten then: they would bring the older map back.
 
 import * as THREE from 'three';
 import {
   PAINTED_LAYERS, createFootprint, createStroke, createUndo, dabsBox, dirtyTiles, mapOfLayer, patchOf, screenCorners,
   texelHex, tileRects,
 } from './stages/paintstroke.js';
+import { changedTiles, cut, paintedOn, pictureOnto, stateOf, takeTheirs } from './stages/mapmerge.js';
 import { undoStamp } from './undo.js';
 
 const TILES = 32;            // undo tiles per side of the texture
@@ -74,6 +80,18 @@ function lostError() {
   const error = new Error(LOST);
   error.lost = true;
   return error;
+}
+
+/** The rows of a `size` px RGBA8 map in the other order, in place. */
+function turnRows(data, size) {
+  const row = size * 4;
+  const tmp = new Uint8Array(row);
+  for (let a = 0, b = size - 1; a < b; a++, b--) {
+    tmp.set(data.subarray(a * row, a * row + row));
+    data.copyWithin(a * row, b * row, b * row + row);
+    data.set(tmp, b * row);
+  }
+  return data;
 }
 
 /** The layer an undo step (or a kept tile) belongs to. */
@@ -447,6 +465,11 @@ class Session {
     const perSaved = () => Object.fromEntries(SAVED.map((name) => [name, 0]));
     this.version = perSaved();   // per saved layer: changes with every stroke, undo and redo ...
     this.saved = perSaved();     // ... and the one in the files (paintbar.js saves the difference)
+    this.known = {};             // per saved layer: the hub's version of the map in its files (none: not asked yet)
+    this.sent = {};              // ... and paintings sent whose save was never answered: they may be in the file
+    this.back = {};              // ... and what undos put back since the last save (undo, takeIn)
+    this.stroking = null;        // the layer a stroke is being painted in
+    this.cut = false;            // ... which a save read half done
     this.holds = 0;              // reads and saves under way (dispose waits for them: hold)
     this.disposed = false;
     this.lost = false;           // the context went since the texture was filled: it is not this one's any more
@@ -657,6 +680,8 @@ class Session {
     for (const flags of Object.values(this.touched)) flags.fill(0);
     this.strokes = perLayer(() => 0);
     this.fills++;
+    this.sent = {};              // (nothing of them is on the model any more)
+    this.back = {};
     for (const name of Object.keys(this.version)) this.saved[name] = ++this.version[name];
     this.lost = this.gl.isContextLost();
     if (this.patches) this.files = this.stored[BASE].data ? Promise.resolve(this.stored[BASE].data) : this.readFiles();
@@ -665,9 +690,9 @@ class Session {
 
   /**
    * Fills a saved layer's target with what the files hold (stored: a picture, or saved RGBA bytes in the PNG's row
-   * order; uploaded raw, no sRGB decoding).
+   * order; uploaded raw, no sRGB decoding), or another target `into`.
    */
-  fillLayer(name) {
+  fillLayer(name, into = this.layer(name)) {
     const size = this.size;
     const stored = this.stored[name];
     const raw = stored.data ? new THREE.DataTexture(stored.data, size, size) : new THREE.Texture(stored);
@@ -681,7 +706,7 @@ class Session {
       depthTest: false, depthWrite: false, blending: THREE.NoBlending,
     });
     this.quad.material = copy;
-    this.pass(this.layer(name), this.quadScene);
+    this.pass(into, this.quadScene);
     copy.dispose();
     raw.dispose();
   }
@@ -695,6 +720,33 @@ class Session {
     const read = this.readWhole(this.paint);
     read.then((data) => { if (fills === this.fills) this.stored[BASE] = { data }; }, () => {});
     return read;
+  }
+
+  /** The bytes the files hold of a saved layer, in the PNG's row order: of their picture as the card decodes it. */
+  async filed(layer) {
+    if (this.freed) throw lostError();
+    const stored = this.stored[layer];
+    if (stored.data) return stored.data;
+    const { fills } = this;
+    const copy = target(this.size, this.size);
+    try {
+      this.fillLayer(layer, copy);
+      const data = await this.readWhole(copy, this.flips[layer]);
+      if (fills === this.fills) this.stored[layer] = { data };
+      return data;
+    } finally {
+      copy.dispose();
+    }
+  }
+
+  /** A saved layer as it is now, in the PNG's row order, between two strokes: it may be written anew right then. */
+  async readStill(layer) {
+    for (;;) {
+      const version = this.version[layer];
+      const data = await this.readWhole(this.layer(layer), this.flips[layer]);
+      if (this.stroking !== layer && version === this.version[layer]) return data;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
   }
 
   /** The context is back after a loss: the texture is filled again (once, whoever hears of it first). */
@@ -855,7 +907,10 @@ class Session {
     if (!this.intact()) return false;
     const step = this.history.undo();
     if (step) {
-      this.write(step.rects, true, layerOf(step));
+      const layer = layerOf(step);
+      const back = step.rects.map((rect) => ({ ...rect }));
+      this.write(step.rects, true, layer);
+      if (layer in this.version && !this.patches) this.putBack(layer, step, back);
       this.tally(step, true);
     }
     return !!step;
@@ -866,9 +921,49 @@ class Session {
     const step = this.history.redo();
     if (step) {
       this.write(step.rects, true, layerOf(step));
+      step.on = this.version[layerOf(step)];
       this.tally(step);
     }
     return !!step;
+  }
+
+  /**
+   * An undo of `step` put the colours `rects` back on `layer`: kept until they are in the file, with alpha 255 on the
+   * texels it changed (0 elsewhere). They are no painting: what another window painted there meanwhile stays (takeIn).
+   */
+  putBack(layer, step, rects) {
+    rects.forEach(({ data }, n) => {
+      const was = step.rects[n].data;        // (the stroke, for Ctrl+Y)
+      for (let i = 0; i < data.length; i += 4) {
+        data[i + 3] = data[i] === was[i] && data[i + 1] === was[i + 1] && data[i + 2] === was[i + 2] ? 0 : 255;
+      }
+    });
+    (this.back[layer] ||= []).push({ rects, on: step.on, at: this.version[layer] });
+  }
+
+  /**
+   * The texels of `now` (`layer` in the PNG's row order) that show what an undo put back, 1 each, of the strokes that
+   * were in the file by the change `version` -> a byte per texel, or null: none. Painted over or redone since, a texel
+   * shows another colour; a stroke that was never in a file left nothing there to take back.
+   */
+  takenBack(layer, now, version) {
+    const { size } = this;
+    let out = null;
+    for (const { rects, on } of this.back[layer] || []) {
+      if (!(on <= version)) continue;
+      out ||= new Uint8Array(size * size);
+      for (const { x, y, w, h, data } of rects) {
+        for (let row = 0, i = 0; row < h; row++) {
+          let t = (this.flips[layer] ? size - 1 - y - row : y + row) * size + x;
+          for (let col = 0; col < w; col++, i += 4, t++) {
+            const o = t * 4;
+            if (!data[i + 3]) continue;
+            if (data[i] === now[o] && data[i + 1] === now[o + 1] && data[i + 2] === now[o + 2]) out[t] = 1;
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /** `layer` changed: one change more to save, when the files keep it. */
@@ -881,8 +976,18 @@ class Session {
     return Object.keys(this.version).filter((name) => this.version[name] !== this.saved[name]);
   }
 
-  /** A stroke, or a wipe, done on the model joins the history. */
+  /** The undo steps of `layer` are of a map that is no more: they go -> whether there were any. */
+  forget(layer) {
+    const { steps, undone } = this.history.all;
+    const others = (step) => layerOf(step) !== layer;
+    this.history.take({ steps: steps.filter(others), undone: undone.filter(others) });
+    return !(steps.every(others) && undone.every(others));
+  }
+
+  /** A stroke, or a wipe, done on the model joins the history (`on`: the change of its layer that has it, edited). */
   record(step) {
+    step.on = this.version[layerOf(step)] - (this.cut ? 1 : 0);     // (a save has some of it already)
+    this.cut = false;
     this.history.add(step);
     this.tally(step);
   }
@@ -962,17 +1067,22 @@ class Session {
 
   /**
    * The whole of a saved layer (the base colour by default; never the overlay) as RGBA8 in the PNG's row order ->
-   * {width, height, data, version, fills, layer, map (the map it is saved as: PAINTED_LAYERS)}, and of the base colour
-   * in a session for patches `patch`: what of it differs from the files, as patchOf gives it (null: none). Refused
-   * (lostError) when the texture is not intact, before the read or after it: pixels read across a context loss are
-   * zeros.
+   * {width, height, data, version, fills, layer, map (the map it is saved as: PAINTED_LAYERS), on (the version of the
+   * file's map it was painted on: known)}, and in a session for patches `patch`: what of it differs from the files, as
+   * patchOf gives it (null: none), and every texel of a patch sent and never answered. Refused (lostError) when the
+   * texture is not intact, before the read or after it: pixels read across a context loss are zeros.
    */
   async readAll(layer = BASE) {
     const { size, fills, files } = this;      // (the card reads the texture as it is at this call)
     const version = this.version[layer];
-    const data = await this.readWhole(this.layer(layer), this.flips[layer]);
-    const image = { width: size, height: size, data, version, fills, layer, map: PAINTED_LAYERS[layer].file };
-    if (files && layer === BASE) image.patch = patchOf(image.data, await files);
+    const held = this.patches && (layer === BASE ? files : this.filed(layer));
+    if (held) held.catch(() => {});
+    const unanswered = this.sent[layer]?.[0]?.patch;
+    if (this.stroking === layer) this.cut = true;
+    const { file } = PAINTED_LAYERS[layer];
+    const image = { width: size, height: size, version, fills, layer, map: file, on: this.known[layer] };
+    image.data = await this.readWhole(this.layer(layer), this.flips[layer]);
+    if (held) image.patch = patchOf(image.data, await held, unanswered);
     return image;
   }
 
@@ -1008,16 +1118,86 @@ class Session {
       release();
     }
     if (failed) throw failed;
-    if (flip) {
-      const row = size * 4;
-      const tmp = new Uint8Array(row);
-      for (let a = 0, b = size - 1; a < b; a++, b--) {
-        tmp.set(data.subarray(a * row, a * row + row));
-        data.copyWithin(a * row, b * row, b * row + row);
-        data.set(tmp, b * row);
-      }
-    }
+    if (flip) turnRows(data, size);
     return data;
+  }
+
+  /**
+   * The file of a saved layer holds `theirs` by now ({data: RGBA8 in its row order, version}): the model takes what
+   * another window painted there under its own strokes that are not saved yet, and saves on that from now on ->
+   * takeTheirs' counts, and forgot: undo steps went. One of its own paintings that was sent and never answered may be
+   * in the file too: that is nobody else's.
+   */
+  async takeIn(layer, theirs) {
+    const held = await this.filed(layer);
+    const now = await this.readStill(layer);
+    const maybe = [{ data: held, version: this.saved[layer] }, ...(this.sent[layer] || [])];
+    const from = paintedOn(theirs.data, maybe.map(({ data }) => data));
+    const { version } = maybe.find(({ data }) => data === from);       // (what of this page's is in the file)
+    const took = { ...takeTheirs(now, from, theirs.data, this.takenBack(layer, now, version)), forgot: false };
+    this.stored[layer] = { data: theirs.data };
+    this.known[layer] = theirs.version;
+    if (took.theirs) {
+      if (this.flips[layer]) turnRows(now, this.size);
+      this.write([{ x: 0, y: 0, w: this.size, h: this.size, data: now }], false, layer);
+      took.forgot = this.forget(layer);
+    }
+    this.saved[layer] = took.mine ? version : this.version[layer];
+    if (!took.mine) this.back[layer] = [];
+    return took;
+  }
+
+  /**
+   * `image` (readAll's) was sent, and whether it is in the file is not known: that is asked before the next save, or
+   * the next patch covers it too (its own covers the ones before).
+   */
+  sentBlind({ layer, data, version, patch, fills }) {
+    this.known[layer] = undefined;
+    if (fills !== this.fills) return;
+    this.sent[layer] = this.patches ? [{ patch }] : [{ data, version }, ...(this.sent[layer] || [])].slice(0, 2);
+  }
+
+  /**
+   * A whole picture (RGBA8 in the PNG's row order, the texture's size) in place of the map `map` (paintedMap's answer;
+   * its layer is there: useLayer), as one step of the history -> pictureOnto's answer, without its data, with the state
+   * the map is in then (stateOf); the caller tells the ui of the change at once. Nothing changed: {noRoom: true}, this
+   * computer has no memory for the step Ctrl+Z needs (`noWayBack` then puts it on without one: the map's older steps go
+   * too); {painted: true}, the map is in none of the states `known` (a Set; null: any will do); {gone: true}, wanted()
+   * said so when it was read (the model may be off the screen by then, or be baked again).
+   */
+  async putPicture(map, picture, { noWayBack = false, wanted = () => true, known = null } = {}) {
+    const { size } = this;
+    const { layer } = map;
+    const flip = this.flips[layer];
+    const mask = target(size, size);
+    try {
+      follow(this.exactScene);
+      this.pass(mask, this.exactScene, true);
+      const islands = await this.readWhole(mask, flip);
+      const now = await this.readStill(layer);
+      if (!wanted()) return { gone: true };
+      const { data, ...made } = pictureOnto(now, picture, map, islands);
+      if (made.refused || !made.changed) return made;
+      if (known && !known.has(stateOf(now, map.channels))) return { painted: true };
+      made.state = stateOf(data, map.channels);
+      const places = tileRects(changedTiles(now, data, size, TILES, flip), TILES, size);
+      const rects = (from) => places.map((rect) => ({ ...rect, data: cut(from, size, rect, flip) }));
+      const fresh = rects(data);
+      const old = noWayBack ? null : rects(now);        // (both made before anything is written)
+      this.write(fresh, false, layer);
+      const bytes = old?.reduce((n, rect) => n + rect.data.length, 0);
+      if (old) this.record({ rects: old, bytes, at: undoStamp(), layer });
+      else {
+        this.forget(layer);
+        this.strokes[layer]++;
+      }
+      return made;
+    } catch (e) {
+      if (e instanceof RangeError && !noWayBack) return { noRoom: true };
+      throw e;
+    } finally {
+      mask.dispose();
+    }
   }
 
   /**
@@ -1026,8 +1206,11 @@ class Session {
    */
   savedAs(image) {
     this.stored[image.layer] = { data: image.data };       // (its patch, if it had one, is not kept)
+    this.known[image.layer] = image.savedAs;               // (the hub's version of it, where it has them)
+    this.sent[image.layer] = [];
     if (image.fills === this.fills) {
       this.saved[image.layer] = image.version;
+      this.back[image.layer] = (this.back[image.layer] || []).filter(({ at }) => at > image.version);
       if (this.patches && image.layer === BASE) this.files = Promise.resolve(image.data);
     } else if (!this.disposed && this.intact()) {
       this.fill();
@@ -1246,6 +1429,8 @@ export function createPainter(viewer, ui) {
     dabMaterial.uniforms.screenSize.value.set(size.x, size.y);
     dabMaterial.uniforms.hardness.value = HARDNESS[tool];
     ui.strokeStart();
+    s.stroking = layer;
+    s.cut = false;
     stroke = {
       id: e.pointerId, session: s, tool, layer, viewProj, size, painted: false,
       box: { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity },
@@ -1272,13 +1457,14 @@ export function createPainter(viewer, ui) {
     drawDabs(stroke.path.end());
     const done = stroke;
     stroke = null;
+    done.session.stroking = null;
     ui.strokeEnd();
     if (!done.painted || done.session.disposed || !done.session.intact()) return;
     const { x, y } = done.size;
     const step = done.session.undoStep(done.viewProj, done.box, x, y, done.layer);
     if (!step) return;                       // it touched no triangle: nothing changed
-    done.session.record(step);
     done.session.edited(done.layer);
+    done.session.record(step);
     ui.changed(done.layer);
   }
 
