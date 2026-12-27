@@ -104,7 +104,7 @@ Files are served from `GET /files/{project}/{file_path}`. Nothing in a project's
 | Method | Path | What |
 |---|---|---|
 | POST | `/api/jobs` | queue a job: `{"stage", "project", "prop_ids", "params"?, "tool"?}` |
-| GET | `/api/jobs?project=…` | recent jobs (up to 50) |
+| GET | `/api/jobs?project=…` | recent jobs (up to 50). With `&outdated=1`, each ended job with errors also has `outdated`: the ids of its props whose error a newer result made untrue |
 | GET | `/api/jobs/{job_id}` | one job, with per-prop states |
 | GET | `/api/jobs/{job_id}/preview` | the picture being drawn so far (Qwen-Image only; 404 otherwise) |
 | POST | `/api/jobs/{job_id}/cancel` | cancel |

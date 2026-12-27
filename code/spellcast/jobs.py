@@ -59,13 +59,14 @@ import itertools
 import logging
 import os
 import secrets
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, TypeVar
 
 import httpx
 
-from . import gpu, paths, ram, toolwatch, vram
+from . import awake, gpu, paths, ram, toolwatch, vram
 from .adapters import base
 from .adapters.base import (AfterContext, BatchContext, BatchItem, StageContext, StageError, ToolAdapter,
                             ToolNeedsRestart)
@@ -208,6 +209,19 @@ def _prop_entry(state: str, fraction: float = 0.0, message: str = "") -> dict[st
     return {"state": state, "fraction": round(fraction, 4), "message": str(message)}
 
 
+class Errors(dict[str, str]):
+    """A job's errors by prop id, and when each came (`at`): the artist may have a newer result of a prop that failed
+    before the job is through with the others (pasterrors)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.at: dict[str, float] = {}
+
+    def __setitem__(self, prop_id: str, words: str) -> None:
+        super().__setitem__(prop_id, words)
+        self.at[prop_id] = time.time()
+
+
 @dataclass
 class Job:
     id: str
@@ -221,12 +235,13 @@ class Job:
     done: int = 0
     fraction: float = 0.0
     message: str = WAITING
-    errors: dict[str, str] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=lambda: Errors())
     # prop id -> what the artist should know about its finished result (StageContext.warn)
     warnings: dict[str, str] = field(default_factory=dict)
     created: str = field(default_factory=now_iso)
     finished: str | None = None
     end_order: int = 0      # counts up as jobs end (JobQueue._prune: `finished` has whole seconds only)
+    ended_at: float = 0.0   # when it ended, to tell files made after it (pasterrors; a prop: errors.at)
     cancel_requested: bool = False
     cut_short: int = 0      # props the cancel stopped half-way (counted in `done`, but not finished)
     prop_fraction: float = 0.0      # how far the prop being worked on is (a job that runs prop by prop)
@@ -470,6 +485,11 @@ class JobQueue:
         """Most recent first, including queued and running jobs."""
         return [j.to_dict() for j in reversed(self._jobs.values()) if project is None or j.project == project]
 
+    def failed_at(self) -> dict[str, dict[str, float]]:
+        """Ended job id -> prop id -> when the prop failed there (time.time), or else when the job ended."""
+        return {job.id: {prop_id: getattr(job.errors, "at", {}).get(prop_id, job.ended_at) for prop_id in job.prop_ids}
+                for job in list(self._jobs.values()) if job.status not in ACTIVE}
+
     def get(self, job_id: str) -> dict[str, Any]:
         return self._job(job_id).to_dict()
 
@@ -535,6 +555,7 @@ class JobQueue:
         job.preview = None
         job.finished = now_iso()
         job.end_order = next(_ENDED)
+        job.ended_at = time.time()
 
     def _prune(self) -> None:
         """Only the JOB_HISTORY jobs that ended last stay. The waiting ones do not count: with a long queue, a job would
@@ -570,7 +591,8 @@ class JobQueue:
                     pass
                 continue
             try:
-                await self._run(job)
+                async with awake.held(self.settings):     # the PC does not go to sleep meanwhile
+                    await self._run(job)
             except asyncio.CancelledError:
                 self._finish(job, CANCELLED, "Cancelled because Spellcast3D was closed.")
                 raise

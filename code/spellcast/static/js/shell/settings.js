@@ -1,5 +1,5 @@
-// Settings: Advanced (Forge Neo's extra model folders, GPU sharing; GET/PATCH /api/settings - and the animations,
-// the tooltips and the 3D view's anti-aliasing, which this browser keeps) and Debugging (each tool's state with
+// Settings: Advanced (Forge Neo's extra model folders, GPU sharing, keeping the PC awake; GET/PATCH /api/settings -
+// and the animations, the tooltips and the 3D view's anti-aliasing, which this browser keeps) and Debugging (each tool's state with
 // Start / Stop, its live log, the video memory in use). The tools start and stop by themselves; Debugging is where
 // to look when something seems stuck. Last, folded away, the Omni-Texture test (omnilab.js): a 3D model from a
 // file, OmniTextured without Images and 3D first.
@@ -40,6 +40,7 @@ export async function openSettings(section = 'advanced') {
   }
   store.settings = s;
   let gpuExclusive = s.gpu_exclusive !== false;
+  let keepAwake = s.keep_awake !== false;
   let motion = motionPref();
   let tooltips = tooltipsOn();
   let plain = plainEdges();
@@ -68,6 +69,9 @@ export async function openSettings(section = 'advanced') {
         toggle(gpuExclusive, (v) => { gpuExclusive = v; }, 'Share the GPU: one AI tool at a time (recommended)',
           'Before an AI tool starts (the image generator, the 3D generator, LATO.2, TriFlow), the one on the graphics '
           + 'card is stopped and its video memory freed. Turn this off only with 24 GB of video memory or more.'),
+        toggle(keepAwake, (v) => { keepAwake = v; }, 'Keep this PC awake while jobs run',
+          'Windows does not go to sleep by itself while a job is at work; the screen may still switch off. It does '
+          + 'not stop a sleep you choose yourself, a closed laptop lid, or a restart by Windows Update. On battery some laptops go to sleep all the same.'),
         field('Animations', segmented(MOTION, motion, (v) => { motion = v; }),
           'Full slides the whole page up or down from one stage to the next. Reduced keeps every move short and '
           + 'plain: the stages cross-fade. Only this browser remembers the choice.'),
@@ -118,6 +122,7 @@ export async function openSettings(section = 'advanced') {
           const patch = {};
           const restart = [];   // running tools that only see the change after a restart
           if (gpuExclusive !== (s.gpu_exclusive !== false)) patch.gpu_exclusive = gpuExclusive;
+          if (keepAwake !== (s.keep_awake !== false)) patch.keep_awake = keepAwake;
           if (JSON.stringify(ckpt) !== JSON.stringify(s.forge?.ckpt_dirs || [])) {
             patch.forge = { ckpt_dirs: ckpt };
             restart.push('forge');

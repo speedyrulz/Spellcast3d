@@ -1555,3 +1555,80 @@ test('a modal is named by its heading, for screen readers', async () => {
   second.close();
   assert.deepEqual(names, ['Settings', 'Delete Barrel?']);
 });
+
+// ---- the reasons why props failed, after a reload or another project --------------------------------------
+
+test('a project read anew says again why props failed: the newest job decides, and a newer result silences an old reason', async () => {
+  const hub = fakeHub('Past');
+  try {
+    toasts.replaceChildren();
+    const ended = (id, stage, props, extra = {}) => ({ id, stage, tool: 'pixal3d', project: 'Past', status: 'error', prop_ids: Object.keys(props),
+      props: Object.fromEntries(Object.entries(props).map(([p, state]) => [p, { state }])), errors: {}, warnings: {},
+      progress: { message: '' }, outdated: [], ...extra });
+    hub.props = [prop(1), prop(2), prop(3), prop(4), prop(5)];
+    // Newest first, as the hub lists them.
+    hub.jobs = [
+      ended('new', 'mesh', { p_2: 'done' }, { status: 'done' }),
+      ended('crash', 'retopo', { p_4: 'done', p_5: 'cancelled' }, { progress: { message: 'Something went wrong.' } }),
+      ended('old', 'mesh', { p_1: 'failed', p_2: 'failed', p_3: 'failed' }, { errors: { p_1: 'No.', p_2: 'Old.', p_3: 'Imported since.' }, outdated: ['p_3'] }),
+      ended('unchecked', 'projection', { p_1: 'failed' }, { errors: { p_1: 'Who knows.' }, outdated: undefined }),
+    ];
+    const urls = [];
+    const fetch = globalThis.fetch;
+    globalThis.fetch = (path, init) => (urls.push(path), fetch(path, init));
+    await openProject('Past');
+    await hub.tick();
+    const why = { 'mesh:p_1': 'No.', 'retopo:p_5': 'Something went wrong.' };
+    assert.deepEqual(store.jobErrors, why);
+    assert.deepEqual(said(), [], 'nothing is announced');
+    assert.equal(hub.reads, 1, 'the project is not read again for it');
+    await hub.poll();
+    assert.deepEqual(store.jobErrors, why);
+    assert.deepEqual(urls.filter((u) => u.startsWith('/api/jobs')).map((u) => u.includes('outdated=1')), [true, false]);
+    // The same project opened again (picked in the menu): read anew, not wiped.
+    await openProject('Past');
+    await hub.tick();
+    assert.deepEqual(store.jobErrors, why);
+  } finally {
+    hub.close();
+  }
+});
+
+test('an answer asked for before the project was opened again does not take its reasons away', async () => {
+  const hub = fakeHub('Race');
+  try {
+    hub.props = [prop(1)];
+    hub.jobs = [{ id: 'old', stage: 'mesh', tool: 'pixal3d', project: 'Race', status: 'error', prop_ids: ['p_1'], props: { p_1: { state: 'failed' } },
+      errors: { p_1: 'No.' }, warnings: {}, progress: { message: '' }, outdated: [] }];
+    await openProject('Race');
+    await hub.tick();
+    const fetch = globalThis.fetch;
+    let letGo;
+    // The hub's answer to a plain poll says nothing of what is outdated; this one comes late.
+    globalThis.fetch = async (path, init) => {
+      if (!path.startsWith('/api/jobs?') || path.includes('outdated=1')) return fetch(path, init);
+      await new Promise((resolve) => { letGo = resolve; });
+      return { status: 200, text: async () => JSON.stringify(hub.jobs.map(({ outdated, ...job }) => job)) };
+    };
+    const late = hub.poll();
+    await hub.tick();
+    assert.ok(letGo, 'the plain poll is on its way');
+    const held = globalThis.fetch;
+    let anew;
+    globalThis.fetch = async (path, init) => {
+      if (path.includes('outdated=1')) await new Promise((resolve) => { anew = resolve; });
+      return held(path, init);
+    };
+    const opened = openProject('Race');
+    await hub.tick();
+    letGo();
+    await late;
+    await hub.tick();
+    anew?.();
+    await opened;
+    await hub.tick();
+    assert.deepEqual(store.jobErrors, { 'mesh:p_1': 'No.' });
+  } finally {
+    hub.close();
+  }
+});

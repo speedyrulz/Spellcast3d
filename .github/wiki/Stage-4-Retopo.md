@@ -52,6 +52,8 @@ Arriving at Retopo makes nothing by itself. The first method's tool starts loadi
 
 - Press **Retopo All** in the viewport's lower-left corner. It queues **one job per method** (TriFlow, then LATO.2,
   then Instant Meshes), so each tool loads once.
+- **Stop** during a mesh: TriFlow and Instant Meshes can't stop in the middle of one, so they finish and save it
+  first. No further mesh is started.
 - Once it has done its work, the panel on the right also has a button for the one prop (**Make clean mesh** or
   **Make it again**).
 

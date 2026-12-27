@@ -28,8 +28,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, config, dialogs, exports, gamefolder, gpu, model_downloads, multiview, paths, projectroutes,
-               projectzip, promptlib, propfiles, toolwatch, ziproutes)
+from . import (__version__, config, dialogs, exports, gamefolder, gpu, model_downloads, multiview, pasterrors, paths,
+               projectroutes, projectzip, promptlib, propfiles, toolwatch, ziproutes)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
 from .install import sdcpp as engine_pin
@@ -1704,8 +1704,13 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                                          body.get("params"), body.get("tool"))
 
     @app.get("/api/jobs")
-    async def list_jobs(project: str | None = None) -> list[dict[str, Any]]:
-        return hub.jobs.list(project)
+    async def list_jobs(project: str | None = None, outdated: bool = False) -> list[dict[str, Any]]:
+        """The jobs, newest first. outdated=1 (with a project): each ended job with errors also says which of its
+        props' errors a newer result made untrue (pasterrors.mark)."""
+        jobs = hub.jobs.list(project)
+        if outdated and project:
+            await asyncio.to_thread(pasterrors.mark, jobs, hub.store, project, hub.jobs.failed_at())
+        return jobs
 
     @app.get("/api/jobs/{job_id}")
     async def get_job(job_id: str) -> dict[str, Any]:
