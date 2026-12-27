@@ -489,14 +489,21 @@ export function retopoDropsShaped(box, pending = () => false) {
 }
 
 /**
+ * A bake of `made` pixels is another size than the one set. Never "2K bake, 4K setting": opening a project of before the
+ * 4K default sets its 2K to 4K once (projects.py, _OLD_TEXTURE_SIZE), and the page can't tell that from a 4K the artist
+ * picked.
+ */
+export const otherSize = (made, size) => typeof made === 'number' && made !== size && !(made === 2048 && size === 4096);
+
+/**
  * The prop's own bake was made with another Texture size or Quality than the prop has now (stats.resolution and
  * stats.supersample: spellbake). A bake that does not say is not "changed".
  */
 export function bakeSettingsChanged(box) {
   const { glb, stats, settings } = box?.projection || {};
-  const differs = (made, now) => typeof made === 'number' && made !== Number(now);
-  return !!glb && (differs(stats?.resolution, settings?.texture_size ?? 4096)
-    || differs(stats?.supersample, settings?.quality ?? 2));
+  const quality = stats?.supersample;
+  return !!glb && (otherSize(stats?.resolution, Number(settings?.texture_size ?? 4096))
+    || (typeof quality === 'number' && quality !== Number(settings?.quality ?? 2)));
 }
 
 /**

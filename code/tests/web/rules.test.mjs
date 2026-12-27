@@ -792,7 +792,8 @@ test('bake settings count as changed only where the bake says what it was made w
   assert.equal(bakeSettingsChanged(box(made, { texture_size: 4096, quality: 2 })), false);
   assert.equal(bakeSettingsChanged(box(made, { texture_size: 2048 })), true);
   assert.equal(bakeSettingsChanged(box(made, { quality: 3 })), true);
-  assert.equal(bakeSettingsChanged(box({ resolution: 2048, supersample: 2 })), true);    // the default is 4K
+  assert.equal(bakeSettingsChanged(box({ resolution: 1024, supersample: 2 })), true);    // the default is 4K
+  assert.equal(bakeSettingsChanged(box({ resolution: 2048, supersample: 2 })), false);   // (may be an old project's 2K default)
   assert.equal(bakeSettingsChanged(box({}, { texture_size: 512, quality: 1 })), false);
   assert.equal(bakeSettingsChanged(box(made, { quality: 3 }, null)), false);
 });

@@ -6,7 +6,8 @@
 // asks whether the run is to pick for them (wantedSize; the hub does it as their bake's turn comes). 3D-Refine and
 // Omni-Texture are no part of it. Each job names the ones before it, and the hub leaves out of it the props those did
 // not make (chain.py): never a clean mesh or a bake of an older 3D model. A bake that is up to date but was made with
-// another Texture size or Quality is made again only where the question's switch for it is on (off at first).
+// another Texture size or Quality is made again only where the question's switch for it is on (off at first), and never
+// where its painting can't be kept: the question names those.
 
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
@@ -21,7 +22,8 @@ import { handShaped, nameList, painted, readAnew, STAGES } from './forall.js';
 import { handWorkSaved, only } from './handmade.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  bakedSize, bakeFresh, bakeSettingsChanged, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen, omniTextured, paintingLost, planCount,
+  bakedSize, bakeFresh, bakeSettingsChanged, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen,
+  omniTextured, paintingLost, planCount,
   planSummary, retopoMethod, retopoMissing, retopoPlan, retopoReady, retopoSizes, retopoSkipped, retopoUsed, retopoVariant,
   tileable,
 } from './rules.js';
@@ -47,16 +49,18 @@ function withPick(p, size) {
 }
 
 /**
- * How far one prop goes: {mesh, retopo, projection: whether that step makes something of it, again: its up-to-date bake
- * is made again for its changed settings, stop: null or {at: the step it does not get to, why}, busy: a job of the prop is on its way, keeps: it goes on using the clean mesh it has, remade:
- * its bake is out of date once the run gets there, pick: the size the hub is to pick before that bake, or null, then: the
- * prop as its bake finds it}. deps: common.liveDeps, and skipped: the stages the header's "Skip" passes over, early(prop):
- * a clean mesh or bake of it is on its way that comes before the new 3D model it is getting (tooEarly), anySize: props
- * with several sizes are baked too, in their wantedSize, rebake: bakes made with another Texture size or Quality are
- * made again.
+ * How far one prop goes: {mesh, retopo, projection: whether that step makes something of it, again: its up-to-date
+ * bake is made again for its changed settings, refused: '' or why it is not though they changed, stop: null or {at:
+ * the step it does not get to, why}, busy: a job of the prop is on its way, keeps: it goes on using the clean mesh it
+ * has, remade: its bake is out of date once the run gets there, pick: the size the hub is to pick before that bake,
+ * or null, then: the prop as its bake finds it}. deps: common.liveDeps, and skipped: the stages the header's "Skip"
+ * passes over, early(prop): a clean mesh or bake of it is on its way that comes before the new 3D model it is getting
+ * (tooEarly), anySize: props with several sizes are baked too, in their wantedSize, rebake: bakes made with another
+ * Texture size or Quality are made again.
  */
 function wayOf(p, deps) {
-  const way = { mesh: false, retopo: false, projection: false, stop: null, busy: false, keeps: false, remade: false, again: false, pick: null, then: p };
+  const way = { mesh: false, retopo: false, projection: false, stop: null, busy: false, keeps: false, remade: false,
+    again: false, refused: '', pick: null, then: p };
   const stop = (at, why) => ({ ...way, stop: { at, why } });
   const coming = (stage) => deps.pending(stage, p);
   // An older job of the prop would do its step too early, on what this run is about to replace, and the plans queue no
@@ -95,7 +99,13 @@ function wayOf(p, deps) {
   way.remade = !way.keeps || coming('omnitexture');
   if ((way.retopo || adds) && way.keeps) way.then = withMissing(p);
   if (coming('projection')) return way.retopo && (!way.keeps || lods) ? later() : way;
-  let again = !!deps.rebake && !way.remade && retopoReady(p) && bakeFresh(p) && bakeSettingsChanged(p);
+  // (a clean mesh being made anew gets the name of the one the painting is on)
+  const loses = () => painted(p) && (!way.keeps || !!paintingLost(way.then));
+  const lossWords = p.projection?.settings?.keep_painting === false ? 'its bake is painted, and Keep my painting is off'
+    : 'its painting can’t be kept';
+  const changed = !way.remade && !deps.skipped.includes('projection') && retopoReady(p) && bakeFresh(p) && bakeSettingsChanged(p);
+  if (changed && loses()) way.refused = lossWords;
+  const again = !!deps.rebake && changed && !way.refused;
   if (!way.remade && !again && bakeFresh(p) && !lodsMissing(way.then).length) return way;
   if (deps.skipped.includes('projection')) return stop('projection', 'Projection is skipped in the header');
   if (!again && sizes.length !== 1 && !stays) {
@@ -106,15 +116,7 @@ function wayOf(p, deps) {
     way.remade = true;
     if (way.keeps) way.then = withPick(p, way.pick);
   }
-  // (a clean mesh being made anew gets the name of the one the painting is on)
-  const loses = painted(p) && (!way.keeps || !!paintingLost(way.then));
-  if (loses && (way.remade || again || !bakeFresh(p))) {
-    const why = p.projection.settings?.keep_painting === false ? 'its bake is painted, and Keep my painting is off'
-      : 'its painting can’t be kept';
-    if (!again || !lodsMissing(way.then).length) return stop('projection', why);
-    way.stop = { at: 'projection', why };     // (its bake stays: the LODs it lacks are still made beside it)
-    again = false;
-  }
+  if (loses() && (way.remade || !bakeFresh(p))) return stop('projection', lossWords);
   if (way.keeps && way.then.retopo?.stats?.has_uv === false) return stop('projection', 'its clean mesh has no UVs');
   if (!deps.open('projection', 'imesh')) return stop('projection', 'the baking tool can’t work now');
   way.again = again;
@@ -126,7 +128,7 @@ function wayOf(p, deps) {
 /**
  * The run for `boxes` -> {jobs: [[stage, ids, tool, params?], ...] in their order (rules.js' own plans), picks: {prop id:
  * the size its bake is to pick}, stops: [{prop, at, why}], busy: [prop]: at work already, fresh: how many props lack
- * nothing}.
+ * nothing, refused: like stops, the up-to-date bakes with other settings that are not made again for their painting}.
  */
 export function nightPlan(boxes, deps) {
   const ways = new Map(boxes.map((p) => [p.id, wayOf(p, deps)]));
@@ -153,7 +155,8 @@ export function nightPlan(boxes, deps) {
     picks: Object.fromEntries(goes('projection').filter((p) => ways.get(p.id).pick !== null).map((p) => [p.id, ways.get(p.id).pick])),
     stops: boxes.filter((p) => ways.get(p.id).stop).map((prop) => ({ prop, ...ways.get(prop.id).stop })),
     busy: boxes.filter((p) => ways.get(p.id).busy && !works(p)),
-    fresh: boxes.filter((p) => !works(p) && !ways.get(p.id).stop && !ways.get(p.id).busy).length,
+    refused: boxes.filter((p) => ways.get(p.id).refused && !ways.get(p.id).stop).map((prop) => ({ prop, at: 'projection', why: ways.get(prop.id).refused })),
+    fresh: boxes.filter((p) => !works(p) && !ways.get(p.id).stop && !ways.get(p.id).busy && !ways.get(p.id).refused).length,
   };
 }
 
@@ -175,7 +178,7 @@ function stopLine(stops, at) {
 }
 
 /** What the question says after the numbers, a paragraph each. */
-function notes({ jobs, stops, busy, fresh }, textured) {
+function notes({ jobs, stops, refused, busy, fresh }, textured) {
   const baked = idsOf(jobs, 'projection');
   const made = idsOf(jobs, 'mesh');
   const unpainted = boxesOf().filter((p) => baked.has(p.id) && omniChosen(p) && !liveDeps().pending('omnitexture', p)
@@ -188,6 +191,7 @@ function notes({ jobs, stops, busy, fresh }, textured) {
     none && `Left out: ${none}.`,
     noMesh && `No clean mesh and no bake: ${noMesh}.`,
     noBake && `Not baked: ${noBake}.`,
+    refused.length ? `Texture size or Quality changed, but not baked again: ${stopLine(refused, 'projection')}.` : '',
     withPaint.length ? `Baked again with what you painted on the bake: ${nameList(withPaint)}.` : '',
     busy.length ? `Being worked on already: ${nameList(busy)}.` : '',
     fresh ? `Up to date already: ${plural(fresh, 'prop')}.` : '',

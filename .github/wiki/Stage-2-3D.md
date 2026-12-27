@@ -49,8 +49,9 @@ press **Start**.
   stop after Retopo until you pick a size.
 - **Changed bake settings**: a second switch, **off** at first, also bakes again the props that are up to date but whose
   **Texture size** or **Quality** you changed since their bake. It is there only when there is such a prop, and names
-  them. What you painted goes onto the new bake; a prop whose painting can't be kept is not baked and is named. A bake
-  that doesn't say what it was made with counts as unchanged.
+  them. What you painted goes onto the new bake; a prop whose painting can't be kept keeps its bake and is named, also
+  while the switch is off. A bake that doesn't say what it was made with counts as unchanged, and so does a 2K bake of a
+  prop set to 4K ([why](Stage-5-Projection-and-Export)).
 - **LODs** follow the size that is baked. If you add a smaller size to a prop that is baked already, with LODs on, only
   the new LOD is baked, also when a Retopo job for that size is waiting already. The bake and what you painted on it stay.
 - If an **older Retopo or Projection job** of a prop is still waiting or running, and the run would have to do that step

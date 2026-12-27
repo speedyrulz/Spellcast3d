@@ -1274,6 +1274,12 @@ def _variants_patch(block: dict[str, Any], patch: dict[str, Any]) -> dict[str, A
 SHAPED_OBJ = "retopo/retopo.obj"
 
 
+def _shaped_picked(prop: Mapping[str, Any]) -> bool:
+    """The prop uses a clean mesh the artist shaped by hand and accepted: it stays, whatever its size, until they type
+    another size or say yes to a new one."""
+    return prop["retopo"].get("accepted") is True and prop["retopo"].get("obj") == SHAPED_OBJ
+
+
 def _use_the_only_size(prop: dict[str, Any]) -> None:
     """A prop that asks for one size and has its clean mesh, up to date, uses that one, picked: there is nothing for
     the artist to choose (a job's result says so itself, _variants_patch; this is for sizes or a method saved since,
@@ -1948,8 +1954,8 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
             prop.setdefault(stage, {})
         _set_looks_fine(prop, {})
         lods.note_size(prop)
-        if not (prop["retopo"].get("accepted") is True and prop["retopo"].get("obj") == SHAPED_OBJ):
-            _use_the_only_size(prop)        # (one shaped by hand and accepted stays, whatever its size)
+        if not _shaped_picked(prop):
+            _use_the_only_size(prop)
         _drop_stale_thumb(prop)
     # A draft that has its picture is a prop: the page before auto-pack left that step to the artist.
     for prop in [p for p in data["props"] if p["draft"] and p["images"].get("chosen")]:
@@ -2343,7 +2349,8 @@ class ProjectStore:
                     prop[key]["settings"].update(settings[key])
                     if key == "retopo" and "method" in settings[key]:
                         _switch_retopo(prop)    # each method has its own clean mesh
-                    if key == "retopo" and {"method", "sizes"} & set(settings[key]):
+                    if key == "retopo" and ("sizes" in settings[key]
+                                            or ("method" in settings[key] and not _shaped_picked(prop))):
                         _use_the_only_size(prop)
             shared = {key: value for key, value in settings.get("omnitexture", {}).items() if key in OMNITEXTURE_SHARED}
             if shared:                                       # the project's: every prop's from now on

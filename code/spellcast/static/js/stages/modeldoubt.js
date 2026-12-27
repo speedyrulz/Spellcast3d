@@ -49,8 +49,11 @@ const inWords = (faults) => {
 /** What is wrong with a clean mesh of these stats, ticked off or not; '' when nothing is. */
 export const faultWords = (stats) => inWords(faultsOf(stats));
 
-/** What "Looks fine" ticks off of the prop's picked clean mesh: none while no pick is made. */
-export const cleanMeshTicks = (prop) => (retopoFresh(prop) && retopoReady(prop)
+/**
+ * What "Looks fine" ticks off of the prop's picked clean mesh: none while no pick is made, nor for one without UVs, which
+ * can't be baked however it looks.
+ */
+export const cleanMeshTicks = (prop) => (retopoFresh(prop) && retopoReady(prop) && prop.retopo.stats?.has_uv !== false
   ? faultsOf(prop.retopo.stats).map(({ id }) => ({ id, of: stamp(prop.retopo.obj, prop.retopo.stats) })) : []);
 
 /**

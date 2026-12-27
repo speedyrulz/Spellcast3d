@@ -62,6 +62,8 @@ test('nothing can be ticked off while no clean mesh is picked', () => {
   const p = prop();
   p.retopo.accepted = false;
   assert.deepEqual(cleanMeshTicks(p), []);
+  // A clean mesh without UVs can't be baked however it looks.
+  assert.deepEqual(cleanMeshTicks({ ...prop(), retopo: { ...prop().retopo, stats: { has_uv: false, boundary_edges: 0.1 } } }), []);
   p.looks_fine = { retopo: {} };
   assert.equal(cleanMeshDoubts(p).length, 1);
 });

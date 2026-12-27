@@ -90,7 +90,8 @@ Point at the tile to see why; the panel on the right says what to try. It shows 
 
 Instant Meshes checks only the UVs. Look at its meshes yourself: no triangle does not mean that they have no holes.
 
-Looked at the picked clean mesh and it is good? Press [**Looks fine**](Getting-Started#looks-fine) under the warning.
+Looked at the picked clean mesh and it is good? Press [**Looks fine**](Getting-Started#looks-fine) under the warning. One
+without UVs can't be ticked off: it can't be baked.
 
 The clean mesh you picked is the one that counts. While none is picked, every size counts, and the tile names the ones to
 check. More or fewer vertices than you asked for marks nothing. The mark stops nothing: apart from a mesh without UVs,

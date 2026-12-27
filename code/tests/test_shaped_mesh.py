@@ -21,5 +21,8 @@ def test_a_mesh_shaped_by_hand_stays_whatever_the_size_set(tmp_path: Path) -> No
             "picked": picked, "method": "imesh", "source": "mesh/mesh.glb"})
     for block in (store.get_prop("Demo", pid)["retopo"], store.patch_prop("Demo", pid, {"name": "Box"})["retopo"]):
         assert (block["obj"], block["accepted"]) == ("retopo/retopo.obj", True)
+    for method in ("lato2", "imesh"):       # another method and back
+        block = store.patch_prop("Demo", pid, {"retopo": {"settings": {"method": method}}})["retopo"]
+    assert (block["obj"], block["accepted"]) == ("retopo/retopo.obj", True)
     block = store.patch_prop("Demo", pid, {"retopo": {"settings": {"sizes": [2]}}})["retopo"]
     assert block["obj"] == "retopo/2k/retopo.obj"

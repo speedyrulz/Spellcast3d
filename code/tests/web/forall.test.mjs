@@ -1362,13 +1362,17 @@ test('night run: bakes made with another Texture size or Quality are baked again
     prop('same', { projection: made4k() }), prop('silent', { projection: { settings: { texture_size: 512, quality: 1 } } }),
     prop('painted', { projection: kept({ stats: { resolution: 4096, supersample: 2 }, settings: { texture_size: 512 } }) }),
     prop('lods', { retopo: twoSizes({ obj: 'retopo/4k/triflow.obj' }), projection: { settings: { lods: true } } }),
+    prop('old', { projection: made4k({ stats: { resolution: 2048, supersample: 2 } }) }),
   ];
   const off = nightPlan(boxes, night);
   assert.deepEqual(off.jobs, [['projection', ['lods'], 'imesh', { only_lods: ['lods'] }]]);
   assert.deepEqual([off.stops, off.fresh], [[], 5]);
+  // (one whose painting can't be kept is named with the switch on or off; a 2K bake set to 4K may be an old project's)
+  const refusedOf = (plan) => plan.refused.map(({ prop: p, at, why }) => [p.id, at, why]);
+  assert.deepEqual(refusedOf(off), [['painted', 'projection', 'its painting can’t be kept']]);
   const on = nightPlan(boxes, { ...night, rebake: true });
   assert.deepEqual(on.jobs, [['projection', ['lods'], 'imesh', { only_lods: ['lods'] }], ['projection', ['size', 'quality'], 'imesh', { again: true }]]);
-  assert.deepEqual(stopsOf(on), [['painted', 'projection', 'its painting can’t be kept']]);
+  assert.deepEqual([stopsOf(on), refusedOf(on)], [[], [['painted', 'projection', 'its painting can’t be kept']]]);
 });
 
 test('night run: a painting that goes along is baked again; one that does not keeps its bake, its missing LODs still made', () => {
@@ -1379,7 +1383,7 @@ test('night run: a painting that goes along is baked again; one that does not ke
   assert.deepEqual(goes.jobs, [['projection', ['p'], 'imesh', { again: true }]]);
   const stays = nightPlan([lods(kept({ stats, settings: { texture_size: 512, keep_painting: false } }))], { ...night, rebake: true });
   assert.deepEqual(stays.jobs, [['projection', ['p'], 'imesh', { only_lods: ['p'] }]]);
-  assert.deepEqual(stopsOf(stays), [['p', 'projection', 'its bake is painted, and Keep my painting is off']]);
+  assert.deepEqual([stopsOf(stays), stays.refused.map((s) => s.why)], [[], ['its bake is painted, and Keep my painting is off']]);
 });
 
 test('Night run: the switch for changed bake settings is off at first, names the props, and adds no other', async () => {
