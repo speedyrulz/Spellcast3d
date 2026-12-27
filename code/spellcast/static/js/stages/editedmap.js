@@ -71,7 +71,8 @@ export function loadedWords(file, name, made, noWayBack = false, took = null) {
 }
 
 /**
- * The two buttons for the bar `paint` (createPaintBar's; its option `shown` calls sync): {el (their nodes), sync()}.
+ * The two buttons for the bar `paint` (createPaintBar's; its option `shown` calls sync): {el (their nodes), sync(),
+ * done(): a promise for when no map is being saved or loaded, true if it waited for one}.
  * prop() -> the prop as it is now; url(path) -> the address of a file of its bake. Neither button is ever silent:
  * what it did not do, a toast says, and why.
  */
@@ -224,6 +225,12 @@ export function editedMap({ paint, prop, url }) {
     }
   }
 
+  async function done() {
+    const waited = working;
+    while (working) await new Promise((resolve) => setTimeout(resolve, 50));
+    return waited;
+  }
+
   sync();
-  return { el: [save, use, input], sync, load };
+  return { el: [save, use, input], sync, load, done };
 }

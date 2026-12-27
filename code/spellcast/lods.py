@@ -204,7 +204,9 @@ def tidy(prop_dir: Path, prop: Mapping[str, Any]) -> None:
     from .space import _entries as inside, _own_folder, _remove      # (space.py imports projects.py through exports.py)
 
     keep = {projects.retopo_size_name(variant["size"]) for variant in wanted(prop)}
-    keep |= {part for entry in _entries(_block(prop, "projection")) for part in PurePosixPath(entry["glb"]).parts}
+    bake = _block(prop, "projection")       # (and the one kept beside it: otherbake.py)
+    keep |= {part for entry in [*_entries(bake), *_entries(bake.get("previous") or {})]
+             for part in PurePosixPath(entry["glb"]).parts}
     root = prop_dir / FOLDER
     if not all(map(_own_folder, (prop_dir, root.parent, root))):
         return

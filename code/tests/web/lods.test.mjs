@@ -112,13 +112,15 @@ class FakeTemplate extends FakeEl {
   set innerHTML(html) { this.html = html; }
   get content() { return { firstChild: new FakeEl('svg') }; }
 }
+const toastsOn = new FakeEl('div');
+const toasts = () => toastsOn.children.map((c) => c.textContent).join('\n');
 globalThis.Node = FakeNode;
 globalThis.addEventListener ??= () => {};
 globalThis.document = {
   addEventListener() {}, removeEventListener() {},
   hidden: false, activeElement: null, documentElement: { dataset: {} }, body: new FakeEl('body'),
   querySelector: () => null,
-  getElementById: () => new FakeEl('div'),
+  getElementById: (id) => (id === 'toasts' ? toastsOn : new FakeEl('div')),
   createElement: (tag) => (tag === 'template' ? new FakeTemplate(tag) : new FakeEl(tag)),
   createElementNS: (ns, tag) => new FakeEl(tag),
 };
@@ -169,8 +171,10 @@ function prop(id = 'p_1', { sizes = [22, 4, 2], picked = 22, on = true, have = [
 
 // params: the newest job's; hold: what a save of the painting waits for
 // saved: what an export answers; props: the project's, as it is read again
-// refusePaint: the status a save of the painting fails with
-const hub = { calls: [], params: undefined, hold: null, saved: null, props: null, refusePaint: 0 };
+// other: the prop with its two bakes swapped, or null: refused
+// refusePaint: the status a save of the painting fails with; busy: what the swap waits for (a backup, say)
+// refuseSettings: the status a save of the settings fails with
+const hub = { calls: [], params: undefined, hold: null, saved: null, props: null, other: null, refusePaint: 0, busy: null, refuseSettings: 0 };
 const answer = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (path, init = {}) => {
   const method = init.method || 'GET';
@@ -182,10 +186,19 @@ globalThis.fetch = async (path, init = {}) => {
     return answer(hubJob({ id: 'j_1', stage: 'projection', project: 'Props', status: 'queued', prop_ids: body.prop_ids, progress: {}, errors: {} }));
   }
   if (path.includes('/projection/paint') && method === 'GET') return mapAnswer(standInModel(TEX).picture);   // (as baked)
+  if (path.endsWith('/projection/other-bake')) {
+    hub.params = body;
+    await hub.busy;
+    if (!hub.other) return { ok: false, status: 409, text: async () => JSON.stringify({ detail: 'The bakes of this prop changed meanwhile.' }) };
+    return answer(hub.other);
+  }
   if (path.includes('/projection/paint')) {
     await hub.hold;
     if (hub.refusePaint) return { ok: false, status: hub.refusePaint, text: async () => JSON.stringify({ detail: 'The disk is full.' }) };
     return answer({ ...store.project.props[0], projection: { ...store.project.props[0].projection, painted: '1' } });
+  }
+  if (method === 'PATCH' && hub.refuseSettings) {
+    return { ok: false, status: hub.refuseSettings, text: async () => JSON.stringify({ detail: 'This project is being backed up. Wait until that is done.' }) };
   }
   if (path.endsWith('/export') || path.endsWith('/export-all')) return answer(hub.saved);
   if (path === '/api/projects/Props' && hub.props) return answer({ id: 'Props', name: 'Props', props: hub.props, ui: {} });
@@ -203,7 +216,7 @@ async function mount(props = [prop()], { held = false } = {}) {
     status: { tools: { imesh: { state: 'stopped', installed: true, supported: true } }, install: { running: false, components: {} } },
     project: { id: 'Props', name: 'Props', props, ui: {} },
   });
-  Object.assign(hub, { calls: [], params: undefined, hold: null, saved: null, props: null });
+  Object.assign(hub, { calls: [], params: undefined, hold: null, saved: null, props: null, other: null, busy: null, refuseSettings: 0 });
   let release = () => {};
   if (held) hub.hold = new Promise((resolve) => { release = resolve; });
   const host = new FakeEl('div');
@@ -222,6 +235,8 @@ async function mount(props = [prop()], { held = false } = {}) {
   }
   return {
     host, release, update, pickSide,
+    /** Another prop of the project is picked in the list. */
+    pick: async (id) => { ctx.selectedId = id; await update(); },
     sides: () => side().map((b) => (b.classList.contains('on') ? `[${b.textContent}]` : b.textContent)),
     /** The panel's bake buttons on screen: their words, "-" before one that cannot be pressed. */
     bakes: () => buttons(foot()).filter((b) => visible(b) && !b.dataset.format).map((b) => `${b.disabled ? '-' : ''}${b.textContent}`),
@@ -592,4 +607,186 @@ test('which LODs a prop has: beside the bake it has now, from the clean meshes i
   other.projection.lods[0].source_retopo = 'retopo/lato2/4k/retopo.obj';
   assert.deepEqual([numbers(other), lodsMissing(other)], [['2:2'], [4]]);
   assert.deepEqual([bakedSize(prop()), bakedSize({}), lodsMissing({}), lodsBaked({})], [22, null, [], []]);
+});
+
+// ---- the bake before (stages/otherbake.js) -------------------------------------------------------------------------------
+
+const SECOND = 'projection/bake_002/projection.glb';
+const at = new Date(2026, 4, 3, 14, 5).getTime();
+const other = (more = {}) => ({ glb: SECOND, source_mesh: 'mesh/mesh.glb', source_retopo: obj(22), stale: false, maps: [], lods: [],
+  stats: { vertices: 22000, resolution: 1024 }, baked_at: at, ...more });
+const otherRow = (stage) => stage.host.byClass('sv-other')[0];
+const line = (stage) => (otherRow(stage).hidden ? null : otherRow(stage).byClass('hint')[0].textContent);
+/** Two bakes, the older one (bake_001) on screen, and the same prop swapped. */
+const two = (bake = {}, more = {}) => prop('p_1', { on: false, have: [], bake: { ...bake, previous: other(more) } });
+function swapped(p) {
+  const { previous, settings, ...shown } = p.projection;
+  const { settings: own, ...back } = previous;
+  return { ...p, projection: { ...back, settings: { ...settings, ...own }, previous: shown } };
+}
+
+test('one quiet button swaps the two bakes: it says which one it brings, and what that one is', async () => {
+  const stage = await mount([prop('p_1', { on: false })]);
+  assert.deepEqual([stage.bakes(), line(stage)], [['Bake again'], null], 'a prop baked once has none');
+  const when = new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const props = [two({}, { settings: { texture_size: 1024 } })];
+  const two1 = await mount(props);
+  assert.deepEqual([two1.bakes(), line(two1)], [['Bake again', 'Go to the newer bake'], `1K · baked ${when} · not painted`]);
+  hub.other = swapped(props[0]);
+  hub.other.projection.previous.painted = 5;
+  const pressed = two1.press('Go to the newer bake');
+  assert.deepEqual(two1.bakes().map((b) => b[0]), ['-', '-'], 'one press, one swap');
+  await pressed;
+  await two1.update();
+  assert.deepEqual([hub.calls.filter((call) => call.startsWith('POST')), hub.params], [['POST /api/projects/Props/props/p_1/projection/other-bake'], { leave: BAKE, want: SECOND }]);
+  assert.deepEqual([dialogs(), shownFile(), two1.brushes()], [0, SECOND, true], 'nothing is asked, and the other one is on screen');
+  assert.deepEqual([two1.bakes(), line(two1)], [['Bake again', 'Go back to the bake before'], 'painted']);
+  // The panel shows the settings that came with it.
+  const size = two1.host.byClass('seg-btn').filter((b) => b.classList.contains('on')).map((b) => b.textContent);
+  assert.ok(size.includes('1K') && !size.includes('4K'), size.join());
+  PROJECTION.unmount();
+});
+
+test('out of date is said, and while a bake of the prop waits or runs the button cannot be pressed and says why', async () => {
+  const stage = await mount([two({}, { stale: true, stats: {}, baked_at: null, painted: 3 })]);
+  assert.equal(line(stage), 'painted · out of date');
+  store.jobs = [hubJob({ id: 'j_1', stage: 'projection', project: 'Props', status: 'queued', prop_ids: ['p_1'], progress: {}, errors: {} })];
+  await stage.update();
+  assert.ok(stage.bakes().includes('-Go to the newer bake'), stage.bakes().join());
+  assert.equal(line(stage), 'Wait until the bake of this prop is done, or cancel it first.');
+  store.jobs = [];
+  await stage.update();
+  assert.ok(stage.bakes().includes('Go to the newer bake'));
+  PROJECTION.unmount();
+});
+
+test('a stroke made a moment ago is in its bake before the swap; one that cannot be saved stops it', async () => {
+  const stage = await mount([two()], { held: true });
+  hub.other = swapped(two());
+  paint(stage);
+  await stage.press('Go to the newer bake');
+  assert.deepEqual([hub.calls.length, paints().length], [1, 1], 'it waits for the stroke');
+  assert.ok(paints()[0].includes(`glb=${BAKE}&`), paints()[0]);
+  stage.release();
+  await settle();
+  await stage.update();
+  assert.deepEqual([hub.calls.length, shownFile()], [2, SECOND]);
+  for (const status of [500, 409]) {
+    const refused = await mount([two()]);
+    hub.other = swapped(two());
+    paint(refused);
+    hub.refusePaint = status;
+    await refused.press('Go to the newer bake');
+    hub.refusePaint = 0;
+    assert.ok(!hub.calls.some((call) => call.includes('other-bake')), `${status}: this bake stays`);
+    assert.deepEqual([shownFile(), refused.brushes()], [BAKE, true]);
+  }
+  PROJECTION.unmount();
+});
+
+const SWAPPING = 'Swapping as soon as what is being saved or exported in this project is done.';
+const settingsOf = (stage) => stage.host.byClass('sv-settings')[0];
+const sizeButton = (stage, words) => settingsOf(stage).byClass('seg-btn').find((b) => b.textContent === words);
+
+test('while a swap waits for a backup or an export the bake cannot be painted, also not from another prop and back', async () => {
+  for (const goes of [true, false]) {
+    const props = [two(), prop('p_2', { on: false })];
+    const stage = await mount(props);
+    hub.other = goes ? swapped(props[0]) : null;
+    let done;
+    hub.busy = new Promise((resolve) => { done = resolve; });
+    await stage.press('Go to the newer bake');
+    const waits = () => {
+      assert.deepEqual([shownFile(), stage.brushes(), line(stage)], [BAKE, false, SWAPPING]);
+      assert.deepEqual(stage.bakes(), ['-Bake again', '-Go to the newer bake']);
+      assert.equal(settingsOf(stage).inert, true, 'nor are its settings changed');
+    };
+    waits();
+    await stage.pick('p_2');
+    assert.deepEqual([stage.brushes(), stage.bakes(), settingsOf(stage).inert], [true, ['Bake again'], false], 'the other prop is free');
+    await stage.pick('p_1');
+    waits();
+    done();
+    await settle();
+    await stage.update();
+    assert.deepEqual([shownFile(), stage.brushes(), settingsOf(stage).inert, stage.bakes()],
+      [goes ? SECOND : BAKE, true, false, ['Bake again', goes ? 'Go back to the bake before' : 'Go to the newer bake']]);
+    assert.equal(hub.calls.filter((call) => call.includes('other-bake')).length, 1);
+  }
+  PROJECTION.unmount();
+});
+
+test('a bake setting changed a moment ago is saved before the swap, and one that cannot be saved stops it', async () => {
+  const stage = await mount([two()]);
+  hub.other = swapped(two());
+  sizeButton(stage, '2K').click();
+  await stage.press('Go to the newer bake');
+  assert.deepEqual(hub.calls.map((call) => call.split(' ')[0]), ['PATCH', 'POST'], 'the setting is of the bake it was made on');
+  await stage.update();
+  assert.equal(shownFile(), SECOND);
+
+  const held = await mount([two()]);
+  hub.other = swapped(two());
+  hub.refuseSettings = 409;
+  sizeButton(held, '2K').click();
+  await held.press('Go to the newer bake');
+  assert.ok(!hub.calls.some((call) => call.includes('other-bake')), hub.calls.join());
+  assert.deepEqual([shownFile(), held.brushes(), held.bakes()], [BAKE, true, ['Bake again', 'Go to the newer bake']]);
+  assert.match(toasts(), /not saved yet, because this project is being backed up.*Nothing was swapped/);
+  hub.refuseSettings = 0;
+  await held.press('Go to the newer bake');           // (once it can be saved)
+  assert.match(hub.calls.at(-1), /other-bake$/);
+  PROJECTION.unmount();
+});
+
+test('another project opened while the strokes before a swap are saved: nothing is swapped there', async () => {
+  const stage = await mount([two()], { held: true });
+  paint(stage);
+  await stage.press('Go to the newer bake');
+  const { project } = store;
+  store.project = { ...project, id: 'Copy' };
+  stage.release();
+  await settle();
+  assert.ok(!hub.calls.some((call) => call.includes('other-bake')), hub.calls.join());
+  store.project = project;
+  PROJECTION.unmount();
+});
+
+test('a refused swap leaves the bake on screen, with its brushes', async () => {
+  const stage = await mount([two()]);
+  await stage.press('Go to the newer bake');
+  assert.deepEqual([shownFile(), stage.brushes(), stage.bakes()], [BAKE, true, ['Bake again', 'Go to the newer bake']]);
+  PROJECTION.unmount();
+});
+
+test('"Bake again" asks before it deletes a bake with painting of its own, and the yes is for that painting', async () => {
+  const cases = [
+    [{ painted: 8 }, { again: true, replace_other: { p_1: 8 } }],                       // never on this bake
+    [{ painted: 8, painting_shared: { of: BAKE, painted: 5 } }, { again: true, replace_other: { p_1: 8 } }],   // painted on since
+    [{ painted: 8, painting_shared: { of: BAKE, painted: 8 } }, null],                                         // all of it is on this one too
+    [{}, null],
+  ];
+  for (const [more, yes] of cases) {
+    const stage = await mount([two({}, more)]);
+    hub.props = [two({}, more)];
+    await stage.press('Bake again');
+    assert.equal(dialogs(), yes ? 1 : 0, JSON.stringify(more));
+    if (yes) {
+      assert.match(document.body.all((e) => e.tagName === 'DIALOG' && e.open)[0].textContent, /deletes that other bake for good, with its painting/);
+      await answerDialog('Cancel');
+      assert.deepEqual(hub.calls, []);
+      await stage.press('Bake again');
+      store.project.props = [two({}, { painted: 9 })];          // (painted on while it is asked: not covered)
+      await answerDialog('Bake again');
+    }
+    assert.deepEqual(hub.params, yes || { again: true });
+  }
+  // Both at once: each painting has a yes of its own.
+  const both = two({ ...kept(), settings: { keep_painting: false } }, { painted: 8 });
+  const stage = await mount([both]);
+  hub.props = [both];
+  await stage.press('Bake again');
+  await answerDialog('Bake again');
+  assert.deepEqual(hub.params, { again: true, replace_painting: { p_1: 7 }, replace_other: { p_1: 8 } });
+  PROJECTION.unmount();
 });

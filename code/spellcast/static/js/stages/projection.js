@@ -10,6 +10,7 @@
 // bake's map the view shows. Baked again, the prop keeps what was painted ("Keep my painting"; the hub's bake puts it
 // onto the new textures: launchers/paint_carry.py); where that can't be, it asks first. A map edited in another program
 // comes back as painting too (editedmap.js).
+// Baked again, the prop keeps the bake it had, and one button swaps the two (otherbake.js).
 // A prop can have LODs (lods.js): its smaller clean meshes, baked beside its own bake. Baking those alone leaves that
 // bake and its painting as they are; they can be looked at here, never painted.
 
@@ -17,8 +18,9 @@ import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { boxesOf, emit, getProp, jobFor, projectId } from '../store.js';
 import { queueSettings, startForAll, startJob } from '../actions.js';
+import { projectRef } from '../renames.js';
 import { field, segmented, sliderField, toggle } from '../controls.js';
-import { attempt } from '../ui.js';
+import { attempt, toast } from '../ui.js';
 import {
   afterMove, bakeFile, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn,
   focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, rowAction, rowUnfinished, stageJob, statsBlock, thumbUrl,
@@ -26,7 +28,7 @@ import {
 } from './common.js';
 import { engineOf, madeFor, normalNote } from './exportopts.js';
 import {
-  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
+  bakeBefore, bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
   retopoPicksItself, retopoUnpicked, rowPlan,
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
@@ -36,6 +38,7 @@ import { looksFineLine } from './looksfineline.js';
 import { bakeSettingsChange } from './bakesettings.js';
 import { forAllButton } from './forall.js';
 import { mayBakeAgain, sparingHandWork } from './handmade.js';
+import { isSwapping, otherBakeButton, swapBakes } from './otherbake.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
@@ -124,6 +127,7 @@ function buildProp(prop) {
   const cur = () => getProp(id) || prop;
   const settings = () => cur().projection?.settings || {};
   const set = (patch) => {
+    if (isSwapping(id)) return;       // (which bake's settings they would be, nobody knows: they can't be reached either)
     queueSettings(id, 'projection', patch);
     if ('texture_size' in patch || 'quality' in patch) emit('prop', cur());    // the line under "Bake again" follows
   };
@@ -220,10 +224,11 @@ function buildProp(prop) {
     }
   }
 
-  /** The brushes are there while the baked low poly is on screen and no bake of this prop is queued or running. */
+  /** The brushes are there while the baked low poly is on screen, no bake of this prop is queued or running, and its other
+   * bake is not on its way: a stroke made then would be of neither. */
   function syncPaint(p) {
     const viewer = pane.viewer;
-    if (!viewer || !shownBake || shownBake !== p.projection?.glb || jobFor('projection', id)) {
+    if (!viewer || !shownBake || shownBake !== p.projection?.glb || jobFor('projection', id) || isSwapping(id)) {
       paint.unbind();
       return;
     }
@@ -304,6 +309,28 @@ function buildProp(prop) {
   const writeObj = toggle(s.export_obj ?? true, (v) => set({ export_obj: v }), 'Also write OBJ',
     'An OBJ with its MTL and the maps, for programs that read neither GLB nor FBX.');
 
+  let bakeOf = prop.projection?.glb;
+  /** The settings as the prop has them now: the other bake brings its own (all but LODs and Keep my painting). */
+  function showSettings(now) {
+    size.set(now.texture_size ?? 4096);
+    quality.set(now.quality ?? 2);
+    manualRay = now.ray_distance ?? manualRay;
+    raySlider.set(manualRay);
+    raySlider.hidden = now.ray_distance == null;
+    rayMode.set(now.ray_distance == null ? 'auto' : 'manual');
+    normalY.set(now.normal_y ?? 'opengl');
+    basis.set(now.tangent_basis ?? 'mikk');
+    if (now.hard_edge_angle >= 0) hardAngle = now.hard_edge_angle;
+    hardSlider.set(hardAngle);
+    hardSlider.hidden = now.hard_edge_angle === -1;
+    hard.input.checked = now.hard_edge_angle !== -1;
+    ao.input.checked = now.ao ?? true;
+    repack.input.checked = now.repack_uvs ?? true;
+    height.input.checked = !!now.height;
+    writeFbx.input.checked = now.export_fbx ?? true;
+    writeObj.input.checked = now.export_obj ?? true;
+  }
+
   const stats = h('div', { class: 'sv-group tight' });
   const made = madeFor();    // which files "Export all" saves: for every prop, so it is there before any bake
   // High on: the high poly the bake reads (H_ files); Low: the bake (L_ files).
@@ -339,6 +366,33 @@ function buildProp(prop) {
     starting = false;
     await start({ only_lods: [id] });
   }
+  /** The prop shows its other bake, and keeps this one: strokes made a moment ago reach this one's files first. */
+  async function swap() {
+    const other = bakeBefore(cur());
+    if (starting || !other) return;
+    const leave = cur().projection.glb;
+    const project = projectRef();       // (another one may be open by the time all is saved, with a prop of the same id)
+    starting = true;
+    sync(cur());
+    do {        // (a picture on its way onto the map is painting too)
+      await edited.done();
+      await paint.flush();
+    } while (await edited.done());
+    if (projectRef() !== project) return;
+    if (paint.unsaved()) toast('Your last strokes could not be saved, so this bake stays on screen. Undo them, or try again in a moment.', 'warn');
+    else {
+      await attempt(() => {
+        const done = swapBakes(id, leave, other.glb);
+        sync(cur());
+        syncPaint(cur());         // (no brush from here on)
+        return done;
+      });
+    }
+    starting = false;
+    sync(cur());
+    syncPaint(cur());
+  }
+  const otherBtn = otherBakeButton(swap);
   let toDo = false;       // the button says "Bake the LODs", and does that alone
   const bakeLabel = h('span');
   const bakeBtn = h('button', { class: 'btn primary big sv-wide', onclick: () => (toDo ? bakeLods() : bake()) },
@@ -351,7 +405,7 @@ function buildProp(prop) {
   const why = h('div', { class: 'sv-why', hidden: true });
   const gate = gateLine('projection');
   const error = errorLine('projection');
-  const foot = h('div', { class: 'sv-foot' }, error, gate, why, made, exports, bakeRow);
+  const foot = h('div', { class: 'sv-foot' }, error, gate, why, made, exports, bakeRow, otherBtn);
   // While the prop has a fresh bake, its settings fold away (open them to bake again differently).
   const settingsTitle = h('summary', null, 'Bake settings');
   const forAll = forAllButton('projection', id);
@@ -400,15 +454,17 @@ function buildProp(prop) {
     sides.sync(p, side);
     lods.sync(p);
     forAll.sync(p);
+    bakeSettings.inert = isSwapping(id);
     toDo = lodsToDo(p);      // (its LODs do not wait for the others' bakes: "Bake again" stays in reach meanwhile)
     const changed = bakeSettingsChange(p);      // (that line says "bake again": its button is there, no batch would do it)
     bakeRow.hidden = bakeBtn.hidden = !toDo && !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'), !!changed);
-    bakeBtn.disabled = againBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
+    bakeBtn.disabled = againBtn.disabled = starting || isSwapping(id) || !!j || !!reason || !gateOpen(toolGate('projection'));
     bakeBtn.classList.toggle('working', !!j);
     bakeLabel.textContent = j ? (j.phase === 'running' ? 'Baking…' : 'Waiting…')
       : toDo ? 'Bake the LODs' : p.projection?.glb ? 'Bake again' : 'Bake textures';
     bakeBtn.title = toDo && !j ? 'Bakes only the LODs that are missing. The bake itself and what you painted on it stay as they are.' : '';
     againBtn.hidden = !toDo || !!j;
+    otherBtn.sync(p, { baking: !!j, held: starting });
     made.sync();
     engineNote.textContent = normalNote(engineOf());
     engineNote.hidden = !engineNote.textContent;
@@ -432,6 +488,10 @@ function buildProp(prop) {
   }
 
   const update = (p, auto) => {
+    if (bakeOf !== p.projection?.glb) {
+      bakeOf = p.projection?.glb;
+      showSettings(p.projection?.settings || {});
+    }
     renderMedia(p);
     renderStats(p);
     const doubt = status(p).state === 'done' ? bakeFound(p) : { words: '', ticks: [] };

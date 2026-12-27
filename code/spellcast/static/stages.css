@@ -171,6 +171,8 @@
 .sv-with-btn { display: flex; gap: 6px; }
 .sv-with-btn > .input { flex: 1; min-width: 0; }
 .sv-row-btns { display: flex; gap: 8px; }
+.sv-settings[inert] { opacity: 0.45; }
+.sv-other .hint { margin-top: 5px; text-align: center; }
 .sv-foot > .sv-row-btns > .sv-wide { flex: 1; width: auto; min-width: 0; }
 
 /* The shown prop: its picture, name and a line under it (3D, Projection, All Pivots). */

@@ -20,6 +20,10 @@ before its folder counts as finished), unless the prop's "keep_painting" is off.
 the artist's yes: "replace_painting" of the job says for which props they gave it, and for which painting ({prop id: its
 projection.painted}; strokes saved since are not covered). A painting that does not fit the new bake then makes way for
 it, told as a warning; without that yes the prop fails and keeps the bake it has.
+
+The bake the prop had is kept beside the new one, to go back to (otherbake.py), and the one kept until then goes for
+good. When that one has painting of its own the prop fails as well, before anything is baked, unless "replace_other" of
+the job has the artist's yes for it, in the same form ({prop id: projection.previous.painted}).
 """
 
 from __future__ import annotations
@@ -29,13 +33,13 @@ import json
 import math
 import shutil
 import time
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import quote
 
 import httpx
 
-from .. import lods
+from .. import lods, otherbake
 from ..projects import (DEFAULT_STAGE_SETTINGS, PAINTED_MAPS, high_poly, model_detail, omnitexture_used,
                         retopo_size_name, unpainted_known, unpainted_name)
 from . import variants
@@ -70,6 +74,10 @@ PAINTING_STAYS = "Nothing was replaced: the prop keeps its painted bake."
 NOT_AGREED = ("This prop is painted and Keep my painting is off, so baking would lose the painting. Bake it in its own "
               "panel, which asks first, or switch Keep my painting on.")
 PAINTED_SINCE = "This prop was painted on after you agreed to lose its painting. Bake it again."
+OTHER_PAINTED = ("The other bake of this prop holds painting that is not on this one, or not as sharp, and it is deleted when "
+                 "the prop is baked again. Bake the prop in its own panel, which asks first.")
+OTHER_PAINTED_SINCE = ("The other bake of this prop was painted on after you agreed to lose its painting. Bake the prop "
+                       "again.")
 CANNOT_KEEP = ("Instant Meshes baked without your painting. Restart it in Settings > Debugging, then bake again.")
 PARTLY_KEPT = "Not all of your painting was kept: {lost}."
 NONE_KEPT = "Your painting was not kept: {lost}."
@@ -135,7 +143,8 @@ def _number(value: Any, label: str) -> float:
 
 
 def check_params(params: Mapping[str, Any]) -> None:
-    """The job's own parameters, "again", "only_lods" and "replace_painting" (the module doc). Raises StageError."""
+    """The job's own parameters, "again", "only_lods", "replace_painting" and "replace_other" (the module doc). Raises
+    StageError."""
     if not isinstance(params.get("again", False), bool):
         raise StageError('"again" must be true or false.')
     only = params.get("only_lods", [])
@@ -143,6 +152,8 @@ def check_params(params: Mapping[str, Any]) -> None:
         raise StageError('"only_lods" must be a list of prop ids.')
     if not isinstance(params.get("replace_painting", {}), dict):
         raise StageError('"replace_painting" must map prop ids to their projection.painted.')
+    if not isinstance(params.get("replace_other", {}), dict):
+        raise StageError('"replace_other" must map prop ids to their projection.previous.painted.')
 
 
 async def run(ctx: StageContext, prop: Mapping[str, Any], params: Mapping[str, Any]) -> dict[str, Any]:
@@ -177,7 +188,11 @@ async def _bake_all(ctx: StageContext, prop: Mapping[str, Any], settings: dict[s
     it is saved at once and the LODs come after it."""
     high_rel, low_rel = _inputs(ctx, prop)
     detail_rel = model_detail(prop.get("mesh") or {})
-    before = {"was": prop["projection"], "painting": await asyncio.to_thread(_painting, ctx, prop, params)}
+    going, answers = otherbake.lost_by_baking(prop, ctx.prop_dir), params.get("replace_other") or {}
+    if going is not None and answers.get(ctx.prop_id) != going:
+        raise StageError(OTHER_PAINTED_SINCE if ctx.prop_id in answers else OTHER_PAINTED)
+    before = {"was": prop["projection"], "painting": await asyncio.to_thread(_painting, ctx, prop, params),
+              "keep": await asyncio.to_thread(_protected, ctx, prop, otherbake.FOLDER)}
     wanted = [variant["size"] for variant in lods.wanted(prop)]
     if ctx.save is None or not (wanted or (ctx.prop_dir / lods.FOLDER).is_dir()):
         return await _bake(ctx, settings, high_rel, low_rel, detail_rel, **before)
@@ -256,13 +271,13 @@ async def _bake_lods(ctx: StageContext, prop: Mapping[str, Any], settings: dict[
 async def _bake_lod(ctx: StageContext, prop: Mapping[str, Any], settings: dict[str, Any], variant: dict[str, Any],
                     sources: tuple[Any, ...]) -> dict[str, Any]:
     """One LOD, in its own folder -> its entry of projection.lods."""
-    main, size = prop["projection"], variant["size"]
+    main, size, folder = prop["projection"], variant["size"], lods.folder(variant["size"])
     if not (ctx.prop_dir / variant["obj"]).is_file():
         raise StageError("Its clean mesh is missing. Make it again in the Retopo stage.")
-    was = next((entry for entry in main.get("lods") or [] if entry["size"] == size), None)
+    keep = await asyncio.to_thread(_protected, ctx, prop, folder)
     patch = await _bake(ctx, settings, main.get("source_mesh") or high_poly(dict(prop)), variant["obj"],
                         main.get("source_detail") if main.get("source_mesh") else model_detail(prop.get("mesh") or {}),
-                        lods.folder(size), was=was)
+                        folder, keep=keep)
     if patch["stale"]:
         raise StageError(LOW_CHANGED if _sources(ctx, prop) == sources else STOPPED)
     return {"size": size, "of": main["glb"], **{key: patch[key] for key in
@@ -295,11 +310,11 @@ def _settings_of(ctx: StageContext, glb: str, now: dict[str, Any]) -> dict[str, 
 
 
 async def _bake(ctx: StageContext, settings: dict[str, Any], high_rel: str, low_rel: str, detail_rel: str | None,
-                folder: str = "projection", was: Mapping[str, Any] | None = None,
-                painting: dict[str, Any] | None = None) -> dict[str, Any]:
+                folder: str = otherbake.FOLDER, was: Mapping[str, Any] | None = None,
+                painting: dict[str, Any] | None = None, keep: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """One bake into a new bake_NNN/ of `folder` -> its patch (paths relative to the prop folder). `was`: the one the
-    project shows until then (projection, or an entry of its lods), which the launcher's clean-up leaves alone;
-    `painting`: what is painted on it, to go onto the new one (_painting)."""
+    project shows until then (projection; None for a LOD); `painting`: what is painted on it, to go onto the new one
+    (_painting). `keep`: the bakes the launcher's clean-up leaves alone (_protected)."""
     high, low = ctx.prop_dir / high_rel, ctx.prop_dir / low_rel
     detail = ctx.prop_dir / detail_rel if detail_rel else None
     inputs = [high, low, *([detail] if detail is not None else [])]
@@ -310,8 +325,7 @@ async def _bake(ctx: StageContext, settings: dict[str, Any], high_rel: str, low_
             "detail": str(detail.resolve()) if detail is not None else None, "out_root": str(out_root.resolve()),
             "settings": settings, "threads": int((ctx.settings.get("imesh") or {}).get("threads", -1))}
     shown = was.get("glb") if was else None
-    if shown:
-        body["keep"] = PurePosixPath(shown).parent.name
+    body.update(keep or {})
     if painting is not None:
         body["painting"] = painting
 
@@ -335,14 +349,16 @@ async def _bake(ctx: StageContext, settings: dict[str, Any], high_rel: str, low_
         kept = result.get("painting")
         if not isinstance(kept, dict) or not isinstance(kept.get("maps"), dict):
             # (a tool started before Spellcast3D was updated knows nothing of paintings)
-            await asyncio.to_thread(_drop, out_root, result.get("dir"), body.get("keep"))
+            await asyncio.to_thread(_drop, out_root, result.get("dir"), [body.get("keep"), *body.get("keep_too", ())])
             raise StageError(CANNOT_KEEP)
         _tell(ctx, kept)
     ctx.report(1.0, "Baked.")
     try:
         return {
-            **({"painting": {"of": shown, "was": was.get("painted"), "maps": kept.get("maps", {})}}
-               if shown and folder == "projection" else {}),
+            **({"painting": {"of": shown, "was": was.get("painted"), "maps": kept.get("maps", {}),
+                             # (all that is painted on it is on the new one as it was: otherbake.parked)
+                             "whole": bool(kept) and not any(kept.get(key) for key in ("lost", "dimmed", "changed"))}}
+               if shown else {}),
             "glb": _rel(ctx, result["glb"]),
             "fbx": _rel(ctx, result.get("fbx")),
             "obj": _rel(ctx, result.get("obj")),
@@ -375,10 +391,18 @@ def _tell(ctx: StageContext, kept: Mapping[str, Any]) -> None:
         ctx.warn(LESS_GLOW)
 
 
-def _drop(out_root: Path, folder: Any, keep: str | None) -> None:
-    """A finished bake that is not used goes: bake_NNN of `out_root` alone, and never the one the project shows."""
+def _protected(ctx: StageContext, prop: Mapping[str, Any], folder: str) -> dict[str, Any]:
+    """otherbake.protected, its refusal as a StageError."""
+    try:
+        return otherbake.protected(ctx.prop_dir, prop, folder)
+    except otherbake.Held as e:
+        raise StageError(str(e)) from e
+
+
+def _drop(out_root: Path, folder: Any, keep: list[str | None]) -> None:
+    """A finished bake that is not used goes: bake_NNN of `out_root` alone, and never one the prop has (`keep`)."""
     path = Path(str(folder))
-    if folder and path.resolve().parent == out_root.resolve() and path.name.startswith("bake_") and path.name != keep:
+    if folder and path.resolve().parent == out_root.resolve() and path.name.startswith("bake_") and path.name not in keep:
         shutil.rmtree(path, ignore_errors=True)
 
 

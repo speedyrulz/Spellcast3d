@@ -140,7 +140,10 @@ def test_a_painted_prop_baked_again_through_the_hub(page: Page) -> None:
     mesh.write_bytes(glb.set_texture_image(mesh.read_bytes(), _png(grey), "baseColorTexture"))
     page.store.apply_stage_patch("P", page.pid, "mesh", {"glb": "mesh/mesh.glb"})
     _clean_mesh(page.store, page.pid, 512)      # (made again, and the very same)
+    # (the bake kept beside it is the larger one: its painting is on this one too, but not as sharp)
     ended = page.job()
+    assert ended["status"] == "error" and "it is deleted when the prop is baked again" in ended["errors"][page.pid]
+    ended = page.job({"replace_other": {page.pid: page.bake["previous"]["painted"]}})
     assert ended["status"] == "done" and "colours under it changed" in ended["warnings"][page.pid]
     assert (page.map("basecolor")[stroke][..., :3] == RED).all()
 
@@ -148,11 +151,55 @@ def test_a_painted_prop_baked_again_through_the_hub(page: Page) -> None:
     _clean_mesh(page.store, page.pid, 128)
     before = page.bake
     files = {p: p.read_bytes() for p in (page.folder / before["glb"]).parent.rglob("*") if p.is_file()}
+    # (the bake before has it as it was painted, over the colours of then: that one is asked about first)
     ended = page.job()
+    assert ended["status"] == "error" and "it is deleted when the prop is baked again" in ended["errors"][page.pid]
+    yes = {"replace_other": {page.pid: before["previous"]["painted"]}}
+    ended = page.job(yes)
     assert ended["status"] == "error" and "UVs" in ended["errors"][page.pid]
     assert "keeps its painted bake" in ended["errors"][page.pid] and page.bake == before
     assert {p: p.read_bytes() for p in (page.folder / before["glb"]).parent.rglob("*") if p.is_file()} == files
-    ended = page.job({"replace_painting": {page.pid: before["painted"]}})
+    ended = page.job(yes | {"replace_painting": {page.pid: before["painted"]}})
     assert ended["status"] == "done" and "Your painting was not kept" in ended["warnings"][page.pid]
     assert "painted" not in page.bake and not list(page.folder.glob("projection/*/maps/*.unpainted.png.tmp"))
     assert not list((page.folder / "projection").glob("*.tmp"))
+
+
+def test_the_two_bakes_of_a_prop_through_the_hub(page: Page) -> None:
+    """Back to the bake before, painted there, forward and baked again: every pixel stays with its bake (otherbake.py)."""
+    def other() -> None:
+        leave, want = page.bake["glb"], page.bake["previous"]["glb"]
+        answer = page.client.post(f"/api/projects/P/props/{page.pid}/projection/other-bake", json={"leave": leave, "want": want})
+        assert answer.status_code == 200 and answer.json()["projection"]["glb"] == want, answer.text
+
+    def folders() -> list[str]:
+        return sorted(p.name for p in (page.folder / "projection").iterdir())
+
+    def files(number: int) -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in (page.folder / f"projection/bake_{number:03d}").rglob("*") if p.is_file()}
+
+    assert page.job()["status"] == "done"
+    colour = page.map("basecolor").copy()
+    colour[200:260, 100:400, :3] = RED
+    page.paint("basecolor", colour)
+    assert page.job(texture_size=1024)["status"] == "done"
+    first, second = files(1), files(2)
+    other()
+    assert np.array_equal(page.map("basecolor"), colour) and page.bake["settings"]["texture_size"] == 512
+    rough = page.map("orm").copy()
+    rough[300:340, 100:200, 1] = 9
+    page.paint("orm", rough)
+    assert files(2) == second and first[page.folder / "projection/bake_001/maps/basecolor.png"] in files(1).values()
+    first = files(1)
+    other()
+    assert page.bake["glb"].startswith("projection/bake_002/") and page.bake["settings"]["texture_size"] == 1024
+
+    # The older one has painting of its own now: it goes with a yes alone
+    ended = page.job()
+    assert ended["status"] == "error" and "it is deleted when the prop is baked again" in ended["errors"][page.pid]
+    assert folders() == ["bake_001", "bake_002"] and files(1) == first and files(2) == second
+    other()                                             # ... or it is the one that is kept
+    ended = page.job()
+    assert ended["status"] == "done" and not ended["warnings"], ended
+    assert folders() == ["bake_001", "bake_003"] and files(1) == first, "the launcher left the older number alone"
+    assert set(page.bake["painted_maps"]) == {"basecolor", "orm"} and page.map("orm")[320, 150, 1] == 9

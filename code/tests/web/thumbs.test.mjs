@@ -163,6 +163,11 @@ test('no thumbnail is given up for good: a refusal for a changed prop does not c
   assert.equal(tryOutcome(prop({ chosen: SHEET }), whole), 'failed');
   const model = { ...prop({ chosen: null }), mesh: { glb: 'mesh/mesh.glb' } };
   assert.equal(tryOutcome(model, thumbTask('Props', model, 'mesh')), 'failed', 'a 3D snapshot the hub did not keep');
+  // One of the bake the prop has left for its other one (otherbake.js): the hub is told which it shows, and refuses it.
+  const baked = (n) => ({ ...model, projection: { glb: `projection/bake_00${n}/projection.glb` } });
+  const older = thumbTask('Props', baked(1), 'projection');
+  assert.equal(older.of, 'projection/bake_001/projection.glb');
+  assert.deepEqual([tryOutcome(baked(2), older), tryOutcome(baked(1), older)], ['changed', 'failed']);
 
   // Clicking back and forth between two pictures, each try refused: neither picture is ever left alone.
   const t0 = 1_000_000;

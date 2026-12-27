@@ -10,14 +10,15 @@ import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
 import { boxesOf, emit, getProp, projectId } from '../store.js';
 import { flushSettings, hasUnsaved, pollJobs, queueSettings, reloadProject, startForAll } from '../actions.js';
+import { isSwapping } from './otherbake.js';
 import { pending as savesOnTheirWay } from '../pending.js';
 import { toggle } from '../controls.js';
 import { attempt, modal, toast } from '../ui.js';
 import { liveDeps, modelHeld, texturesOn } from './common.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  DEFAULT_DETAIL, effectiveViews, meshPlan, paintingLost, planCount, refinedModels, retopoBoxes, retopoFresh, retopoPlan, retopoSizeName,
-  retopoSizes, retopoSkipped, retopoUnpicked, SHAPED_OBJ, tileable,
+  bakeBefore, DEFAULT_DETAIL, effectiveViews, meshPlan, otherPainted, paintingLost, planCount, refinedModels, retopoBoxes,
+  retopoFresh, retopoPlan, retopoSizeName, retopoSizes, retopoSkipped, retopoUnpicked, SHAPED_OBJ, tileable,
 } from './rules.js';
 
 /**
@@ -102,9 +103,10 @@ export const STAGES = {
       const n = set.filter(({ prop, patch }) => patch.lods === false && prop.projection?.lods?.length).length;
       return n ? `LODs you baked for ${plural(n, 'prop')} are no longer exported.` : '';
     },
-    hand: losesPainting,
+    hand: (p) => losesPainting(p) || otherPainted(p),
     handWords: 'painted',
-    handHint: 'Their painting doesn’t fit the new bake, or Keep my painting is off: it is replaced, all or in part.',
+    handHint: 'Their painting doesn’t fit the new bake, or Keep my painting is off: it is replaced, all or in part. Or '
+      + 'their other bake has painting of its own: that bake is deleted, with its painting.',
     what: 'settings',
     done: 'Bake settings',
   },
@@ -247,6 +249,10 @@ async function run(stage, id) {
     plan = here() ? answered(stage, id, now, asked, first) : null;
     if (!plan) return;
   }
+  if (stage === 'projection' && plan.set.some(({ prop }) => isSwapping(prop.id))) {
+    toast('A prop is still going to its other bake, so nothing was changed. Try again in a moment.', 'warn');
+    return;
+  }
   for (const { prop, patch } of plan.set) queueSettings(prop.id, stage, patch);
   emit('project', { hard: false });
   await flushSettings();
@@ -272,16 +278,29 @@ async function run(stage, id) {
   if (jobs.length) await startForAll(stage, jobs, stage === 'mesh' && !texturesOn('mesh') ? { textured: false } : null);
 }
 
-/** {prop id: the stamp of its painting}: which painting a "yes, replace it" is about. */
-export const stampsOf = (props) => Object.fromEntries(props.filter(painted).map((p) => [p.id, p.projection.painted]));
+/**
+ * {prop id: {shown?, other?}}: which paintings a "yes, replace it" is about, by their stamps - the one on the bake shown,
+ * the one on its other bake -, as far as baking the prop again loses them.
+ */
+export const stampsOf = (props) => Object.fromEntries(props.map((p) => [p.id, {
+  ...(painted(p) && losesPainting(p) ? { shown: p.projection.painted } : {}),
+  ...(otherPainted(p) ? { other: bakeBefore(p).painted } : {}),
+}]).filter(([, stamps]) => Object.keys(stamps).length));
+
+/** The hub's parameters for the yes to the paintings in `stamps` of the props `ids`. */
+export function yesParams(ids, stamps) {
+  const said = (which) => ids.filter((id) => stamps[id]?.[which]).map((id) => [id, stamps[id][which]]);
+  return Object.fromEntries([['replace_painting', said('shown')], ['replace_other', said('other')]]
+    .filter(([, yes]) => yes.length).map(([param, yes]) => [param, Object.fromEntries(yes)]));
+}
 
 /**
  * `plan` with the artist's yes to replacing the paintings in `stamps` (stampsOf, as the question was asked). The hub
  * replaces no other: not one that was painted on since (adapters/projection.py).
  */
 export const withYes = (plan, stamps) => plan.map(([stage, ids, tool, params]) => {
-  const own = stage === 'projection' ? ids.filter((id) => stamps[id] && !params?.only_lods?.includes(id)) : [];
-  const all = own.length ? { ...params, replace_painting: Object.fromEntries(own.map((id) => [id, stamps[id]])) } : params;
+  const yes = stage === 'projection' ? yesParams(ids.filter((id) => !params?.only_lods?.includes(id)), stamps) : {};
+  const all = Object.keys(yes).length ? { ...params, ...yes } : params;
   return [stage, ids, tool, ...(all ? [all] : [])];
 });
 

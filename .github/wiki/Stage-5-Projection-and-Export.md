@@ -179,11 +179,47 @@ It works while the new bake has the same UVs. Your painting **can't be kept** if
 
 Then, or with *Keep my painting* off, Spellcast3D asks before it replaces the painting. If it only turns out while baking,
 the bake stops with a message and the prop keeps its painted bake. Only if you said yes before is the rest replaced; what
-still fits is kept, and the message says what is missing.
+still fits is kept, and the message says what is missing. The bake you had, with all its painting, is then still there
+as [the bake before](#going-back-to-the-bake-before).
 
 If the colours under your painting changed a lot, as after a new Omni-Texture, a message says so: soft edges and light
 strokes may then show the old colours. Look at the painted spots. A spot you painted in exactly the colour it already had
 does not count as painted.
+
+## Going back to the bake before
+
+When you bake a prop again, the bake it had is kept beside the new one, with its painting and its [LODs](#lods). Press
+**Go back to the bake before**, under **Bake again**, to swap the two. The button then says **Go to the newer bake** and
+brings that one back, so you can compare them as often as you like. The line under it tells what the other bake is, for
+example *2K · baked 3 May, 14:05 · painted · out of date*.
+
+- The view stays as you turned it, and nothing is asked: a swap loses nothing.
+- What you paint stays on the bake you painted it on.
+- The bake settings that bake was made with come back too. **Also bake the smaller sizes as LODs** and **Keep my painting**
+  don't change: they are about the prop's next bake.
+- What you marked with **Looks fine** stays with its bake.
+- A bake that no longer fits the 3D model, its Omni-Texture or the picked clean mesh comes back marked out of date. You
+  can still paint it and save it.
+- What you save, and **Export all**, is the bake on screen.
+- You can't swap while a bake of the prop waits or runs. While the project is being exported or something in it is still
+  being saved, the swap waits, and until then you can't paint on the bake or change its settings.
+
+**A prop keeps two bakes.** Bake again, and the bake on screen becomes the one before; the other one is deleted, unless the
+new bake fails or you cancel it. So the next bake always replaces the one you don't see, also from **Project textures** and
+in a night run, and also when the one you don't see is the newer one.
+
+If the other bake has painting that did not come onto the bake you see in full and as sharp, **Bake again** asks first.
+**Project textures** and **Bake N props** name such props and leave them out unless you switch them on; a night run leaves
+them out. One case is not noticed: if all your painting did come along and you then paint over it on the bake you see, the
+older bake is deleted without a question, though it is the only one that still has what you painted over. To keep that,
+[save the map](#editing-a-map-in-another-program) from the older bake first.
+
+Props baked again before this button existed have no bake before, until you bake them once more. If you delete the other
+bake's files yourself, the button goes. If only its model is gone and its painted maps are still there, they are kept in the
+prop's folder, in `projection/painted_NNN`.
+
+If you also open the project with an older Spellcast3D that knows only one bake and change the prop there, the other bake
+comes back marked out of date.
 
 ## Saving files
 

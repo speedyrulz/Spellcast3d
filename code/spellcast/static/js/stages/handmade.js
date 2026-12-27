@@ -15,8 +15,8 @@ import { pending as savesOnTheirWay } from '../pending.js';
 import { toggle } from '../controls.js';
 import { confirmDialog, modal, toast } from '../ui.js';
 import { completeStage, liveDeps } from './common.js';
-import { nameList, painted as paintedOn, readAnew, STAGES, stampsOf, withYes } from './forall.js';
-import { paintingLost, planCount, retopoDropsShaped, retopoMissing } from './rules.js';
+import { nameList, painted as paintedOn, readAnew, STAGES, stampsOf, withYes, yesParams } from './forall.js';
+import { otherPainted, paintingLost, planCount, retopoDropsShaped, retopoMissing } from './rules.js';
 
 const SHAPED_GONE = 'What you shaped is replaced, or the prop uses a new clean mesh instead. A painted bake is then out '
   + 'of date, and its painting does not fit new clean meshes.';
@@ -179,7 +179,8 @@ export async function mayConvert(id) {
 
 /**
  * Projection's button for one prop, whose bake is to be made again -> the job's parameters, or null: not now. What was
- * painted goes with it; the question comes only where it can't. `unsaved()`: strokes on screen the hub did not take.
+ * painted goes with it; the question comes only where it can't, or where the prop's other bake, which goes for good,
+ * has painting of its own (otherbake.js). `unsaved()`: strokes on screen the hub did not take.
  */
 export async function mayBakeAgain(id, unsaved = () => false) {
   if (asking) return null;
@@ -192,14 +193,21 @@ export async function mayBakeAgain(id, unsaved = () => false) {
     if (!prop) return null;
     const lost = paintingLost(prop, liveDeps().pending);
     const why = lost || (unsaved() ? 'Your last strokes could not be saved.' : '');
-    if (!why) return { again: true };
-    const yes = lost ? stampsOf([prop]) : {};         // (strokes never saved: a yes to losing those alone)
+    const other = otherPainted(prop);
+    if (!why && !other) return { again: true };
+    const yes = yesParams([id], stampsOf([prop]));    // (strokes never saved: a yes to losing those alone)
     if (!(await confirmDialog({
       title: 'Bake again?', ok: 'Bake again', danger: true,
-      message: [`Baking again makes new textures from the 3D model, and what you painted on this prop ${
-        prop.projection.settings?.keep_painting === false ? 'is replaced' : 'can’t be kept, or only in part'}.`, why],
+      message: [
+        ...(why ? [`Baking again makes new textures from the 3D model, and what you painted on this prop ${
+          prop.projection.settings?.keep_painting === false ? 'is replaced' : 'can’t be kept, or only in part'}.`, why] : []),
+        ...(lost ? ['The bake you see now stays beside the new one, with its painting, until you bake once more: “Go back to '
+          + 'the bake before” brings it back.'] : []),
+        ...(other ? ['The other bake of this prop holds painting that is not on the bake you see now, or not as sharp. Baking again '
+          + 'deletes that other bake for good, with its painting.', 'To look at it first, cancel and use the button under “Bake again”.'] : []),
+      ],
     })) || projectId() !== project.id) return null;
-    return { again: true, ...(yes[id] ? { replace_painting: yes } : {}) };
+    return { again: true, ...yes };
   } finally {
     asking = false;
   }

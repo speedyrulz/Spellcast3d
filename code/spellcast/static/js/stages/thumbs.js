@@ -64,7 +64,7 @@ const stageBusy = (stage) => (store.jobs || []).some((j) => j.stage === stage &&
  * 3D context, and the tool needs that video memory - the sweep after the job ends draws them all. And while a
  * model is being painted or sculpted by hand (paintingNow, sculptingNow): loading one stalls the page for a moment, which a
  * stroke would show; the page's next sync draws it.
- * {url, kind, crop: what to draw; of: what a picture's thumbnail shows (store.thumbSignature); result: the
+ * {url, kind, crop: what to draw; of: what a picture's thumbnail shows (store.thumbSignature), or the bake drawn; result: the
  * same in one string, with the result's file}.
  */
 export function thumbTask(pid, prop, stage) {
@@ -72,7 +72,7 @@ export function thumbTask(pid, prop, stage) {
   if (!src || thumbOf(prop, stage) || pending(stage, prop)) return null;
   if (src.kind !== 'picture' && (stageBusy(stage) || paintingNow() || sculptingNow())) return null;
   const url = fileUrl(pid, prop.id, src.rel, bustFor(stage, prop.id));
-  const of = stage === 'images' ? thumbSignature(prop.images) : null;
+  const of = stage === 'images' ? thumbSignature(prop.images) : stage === 'projection' ? prop.projection.glb : null;
   return { pid, id: prop.id, stage, url, kind: src.kind, crop: src.crop || null, of, result: `${stage}|${url}|${of ?? ''}` };
 }
 
@@ -134,7 +134,8 @@ export function syncThumbs(first = null, stillSettled = null) {
  */
 export function tryOutcome(prop, task) {
   if (kept(prop, task)) return 'kept';
-  return task.stage === 'images' && thumbSignature(prop?.images) !== task.of ? 'changed' : 'failed';
+  const shows = task.stage === 'images' ? thumbSignature(prop?.images) : task.stage === 'projection' ? prop?.projection?.glb : task.of;
+  return shows !== task.of ? 'changed' : 'failed';
 }
 
 /** Notes how a try for `result` ended (tryOutcome; a try that threw: 'failed'). Only failures count. */
