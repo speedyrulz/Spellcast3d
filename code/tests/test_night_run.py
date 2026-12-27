@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import time
 from pathlib import Path
 from typing import Any, AsyncIterator
@@ -16,7 +17,7 @@ from typing import Any, AsyncIterator
 import pytest
 from fastapi.testclient import TestClient
 
-from spellcast import chain, multiview, paths
+from spellcast import chain, multiview, pasterrors, paths
 from spellcast import jobs as jobs_mod
 from spellcast.adapters import pixal3d
 from spellcast.adapters.base import StageError
@@ -44,12 +45,13 @@ class Retopo(FakeRetopo):
     """The stand-in, which fails for the props named in `fails`."""
 
     fails: tuple[str, ...] = ()
+    lacks: dict[str, float] = {}        # name -> the one size that fails
 
     async def run_stage(self, ctx: Any, prop: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
         made = await super().run_stage(ctx, prop, params)
         if prop["name"] in self.fails:
             raise StageError("The mesh has holes.")
-        return made
+        return {**made, "variants": [v for v in made["variants"] if v["size"] != self.lacks.get(prop["name"])]}
 
 
 class Project:
@@ -93,11 +95,13 @@ class Hub:
     def __init__(self, project: Project, queue: JobQueue, pm: ProcessManager, adapters: dict[str, Any]):
         self.project, self.queue, self.pm, self.adapters = project, queue, pm, adapters
 
-    async def night(self, *steps: tuple[str, str, list[str]]) -> list[str]:
-        """Queues a run as the page does: every job after all the ones before it -> their ids."""
+    async def night(self, *steps: tuple[str, str, list[str]], **pick: float) -> list[str]:
+        """Queues a run as the page does: every job after all the ones before it -> their ids. pick: name=the size to
+        bake it in."""
         run: list[str] = []
         for stage, tool, names in steps:
-            job = await self.queue.submit(stage, "P", [self.project.ids[n] for n in names], None, tool, list(run))
+            params = {"pick": {self.project.ids[n]: size for n, size in pick.items()}} if pick and stage == "projection" else None
+            job = await self.queue.submit(stage, "P", [self.project.ids[n] for n in names], params, tool, list(run))
             assert job["after"] == run and job["skipped"] == []
             run.append(job["id"])
         return run
@@ -251,6 +255,139 @@ def test_more_sizes_typed_in_meanwhile_leave_the_pick_to_the_artist(tmp_path: Pa
     assert len(project.of("Vase")["retopo"]["variants"]) == 2
 
 
+def baked_from(project: Project, name: str) -> float | None:
+    """The size the prop's bake was made from, when it is up to date; else None."""
+    bake = project.of(name)["projection"]
+    return bake["source_size"] if bake["glb"] and not bake["stale"] else None
+
+
+def test_props_with_several_sizes_are_baked_in_the_size_the_page_named(tmp_path: Path) -> None:
+    """Crate's wanted size fails, Late's is picked by the artist while the 3D models are made, Lamp lost it: each keeps
+    what it is, and none is baked in a size nobody chose. Vase's smaller size follows as its LOD."""
+    project = Project(tmp_path)
+    for name in ("Vase", "Crate", "Late", "Lamp"):
+        project.add(name, sizes=(1, 4))
+        project.older(name, "mesh")
+    project.store.patch_prop("P", project.ids["Vase"], {"projection": {"settings": {"lods": True}}})
+
+    async def main() -> None:
+        async with hub(tmp_path, project, "--part-seconds", "0.2") as h:
+            h.adapters[TRIFLOW].lacks = {"Crate": 4}
+            names = ["Vase", "Crate", "Late", "Lamp"]
+            clean = (await h.night(("retopo", TRIFLOW, names)))[0]
+            await h.ended(clean)
+            assert not any(project.of(name)["retopo"]["accepted"] for name in names)
+            # No job before it, as in a run that has only bakes to make.
+            project.store.pick_retopo("P", project.ids["Late"], 1)
+            project.store.patch_prop("P", project.ids["Lamp"], {"retopo": {"settings": {"sizes": [1, 2]}}})
+            (bake,) = await h.ended(*await h.night(("projection", IMESH, names), Vase=4, Crate=4, Late=4, Lamp=4))
+            no_size = {project.ids[name]: chain.NO_SIZE.format(size="4k") for name in ("Crate", "Lamp")}
+            assert (bake["status"], bake["errors"]) == ("error", no_size)
+            assert bake["progress"]["message"] == "2 of 4 props failed. Each prop shows what went wrong."
+            assert project.names(bake["prop_ids"]) == ["Vase", "Late"] and project.names(bake["skipped"]) == ["Crate", "Lamp"]
+
+            # The whole run: a new 3D model puts every clean mesh out of date, and the pick with it.
+            run = await h.night(("mesh", "pixal3d", ["Vase"]), ("retopo", TRIFLOW, ["Vase"]), ("projection", IMESH, ["Vase"]), Vase=1)
+            assert [job["status"] for job in await h.ended(*run)] == ["done"] * 3
+
+    first: list[Any] = []
+    pick = project.store.pick_retopo
+
+    def noted(*args: Any) -> dict[str, Any]:
+        first.append(args[1:])
+        return pick(*args)
+
+    project.store.pick_retopo = noted       # type: ignore[method-assign]
+    asyncio.run(main())
+    ids = project.ids
+    assert first == [(ids["Late"], 1), (ids["Vase"], 4), (ids["Crate"], 4), (ids["Vase"], 1)]
+    assert {name: baked_from(project, name) for name in ids} == {"Vase": 1, "Crate": None, "Late": 1, "Lamp": None}
+    assert not project.of("Crate")["retopo"]["accepted"] and not project.of("Lamp")["retopo"]["accepted"]
+
+
+def test_a_bake_left_without_its_size_says_why(tmp_path: Path) -> None:
+    """No job before it did: it is told, and still is when the page is read anew - until there is a newer bake. A prop
+    that a job before it did not make has been told there."""
+    project = Project(tmp_path)
+    for name in ("Lamp", "Lost"):
+        project.add(name, sizes=(1, 4))
+        project.older(name, "mesh")
+    lamp, lost = project.ids["Lamp"], project.ids["Lost"]
+
+    async def main() -> None:
+        async with hub(tmp_path, project) as h:
+            h.adapters[TRIFLOW].fails = ("Lost",)
+            clean, bake = await h.night(("retopo", TRIFLOW, ["Lamp", "Lost"]), ("projection", IMESH, ["Lamp", "Lost"]), Lamp=4, Lost=4)
+            project.store.patch_prop("P", lamp, {"retopo": {"settings": {"sizes": [1, 2]}}})
+            job = (await h.ended(clean, bake))[1]
+            assert (job["status"], job["prop_ids"], sorted(job["skipped"])) == ("error", [], sorted([lamp, lost]))
+            assert job["errors"] == {lamp: chain.NO_SIZE.format(size="4k")}
+            assert h.pm.status(IMESH)["state"] != "ready" or await h.baked() == []
+
+            def outdated() -> list[str]:
+                listed = h.queue.list("P")
+                pasterrors.mark(listed, project.store, "P", h.queue.failed_at())
+                return listed[0]["outdated"]
+
+            assert outdated() == []
+            newer = project.store.prop_dir("P", lamp) / give_bake(project.store, "P", lamp)
+            os.utime(newer, (time.time() + 100,) * 2)
+            assert outdated() == [lamp]
+
+    asyncio.run(main())
+
+
+def test_a_picked_or_hand_shaped_mesh_is_never_replaced_by_the_page_s_size(tmp_path: Path) -> None:
+    """...nor is one of a prop that an earlier job did not make, though it has the size of an earlier day."""
+    project = Project(tmp_path)
+    for name in ("Shaped", "Lost", "Lods"):
+        project.add(name, sizes=(1, 4))
+        project.older(name, "mesh", "retopo")
+        retopo = {"variants": [{"size": size, "obj": f"retopo/{size}k/a.obj", "stats": {"has_uv": True}} for size in (1, 4)],
+                  "method": TRIFLOW, "source": "mesh/mesh.glb"}
+        for size in (1, 4):
+            folder = project.store.prop_dir("P", project.ids[name]) / f"retopo/{size}k"
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "a.obj").write_bytes(b"v 0 0 0")
+        project.store.apply_stage_patch("P", project.ids[name], "retopo", retopo)
+    project.store.apply_stage_patch("P", project.ids["Shaped"], "retopo", {
+        "variants": [{"size": 3.4, "obj": "retopo/retopo.obj", "stats": {"has_uv": True}}], "picked": 3.4, "method": TRIFLOW,
+        "source": "mesh/mesh.glb", "saved_from": "viewer"})
+    ids = project.ids
+    failed = Job("j_1", "retopo", TRIFLOW, "P", [ids["Lost"]], {}, status="error", done=1, ended={ids["Lost"]: "done"},
+                 errors={ids["Lost"]: "The mesh has holes."})
+    bake = Job("j_2", "projection", IMESH, "P", list(ids.values()), {"pick": {pid: 4 for pid in ids.values()}}, after=(failed,))
+    chain.pick_sizes(bake, project.store)
+    chain.leave_out(bake, {pid: project.store.get_prop("P", pid) for pid in ids.values()})
+    assert project.of("Shaped")["retopo"]["obj"] == "retopo/retopo.obj"
+    assert not project.of("Lost")["retopo"]["accepted"] and project.of("Lods")["retopo"]["obj"] == "retopo/4k/a.obj"
+    assert project.names(bake.prop_ids) == ["Shaped", "Lods"] and project.names(bake.skipped) == ["Lost"]
+
+
+def test_a_smaller_size_of_a_painted_bake_gets_its_lod_in_the_same_run(tmp_path: Path) -> None:
+    """As the page sends it: only_lods names the prop. The bake and what was painted on it stay."""
+    project = Project(tmp_path)
+    pid = project.add("Vase")
+    project.older("Vase", "mesh")
+
+    async def main() -> None:
+        async with hub(tmp_path, project) as h:
+            await h.ended(*await h.night(("retopo", TRIFLOW, ["Vase"]), ("projection", IMESH, ["Vase"])))
+            with project.store._editing("P") as proj:
+                proj["props"][0]["projection"]["painted"] = "1"
+            project.store.patch_prop("P", pid, {"retopo": {"settings": {"sizes": [2, 1]}}, "projection": {"settings": {"lods": True}}})
+            before = project.of("Vase")
+            clean = await h.queue.submit("retopo", "P", [pid], None, TRIFLOW)
+            bake = await h.queue.submit("projection", "P", [pid], {"only_lods": [pid]}, IMESH, [clean["id"]])
+            assert [job["status"] for job in await h.ended(clean["id"], bake["id"])] == ["done", "done"]
+            after = project.of("Vase")
+            assert (after["projection"]["glb"], after["projection"]["painted"]) == (before["projection"]["glb"], "1")
+            assert after["retopo"]["obj"] == before["retopo"]["obj"] and not after["projection"]["stale"]
+            assert [lod["size"] for lod in after["projection"]["lods"]] == [1]
+
+    asyncio.run(main())
+
+
 def test_a_job_builds_only_on_jobs_of_its_project_that_the_hub_knows(tmp_path: Path) -> None:
     project = Project(tmp_path)
     pid = project.add("Vase")
@@ -304,3 +441,22 @@ def test_the_route_takes_the_jobs_before(tmp_path: Path) -> None:
         assert refused.status_code == 400 and refused.json()["detail"] == chain.NOT_AFTER
         first = client.post("/api/jobs", json=body).json()
         assert client.post("/api/jobs", json={**body, "after": [first["id"]]}).json()["after"] == [first["id"]]
+
+
+def test_the_route_checks_the_sizes_to_pick(tmp_path: Path) -> None:
+    app = create_app(adapters={**fake_adapters(tmp_path), IMESH: FakeImesh(tmp_path)}, settings=make_settings(tmp_path),
+                     store=ProjectStore(tmp_path / "projects"), logs_dir=tmp_path / "logs")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.post("/api/projects", json={"name": "P"}).raise_for_status()
+        pid = client.post("/api/projects/P/props", json={"name": "Vase"}).json()["id"]
+        body = {"project": "P", "prop_ids": [pid]}
+        for stage, pick in (("mesh", {pid: 2}), ("projection", {"p_other": 2}), ("projection", [pid]), ("projection", None),
+                            *(("projection", {pid: size}) for size in (0, 100, True, "2", None, [2], 10**400))):
+            refused = client.post("/api/jobs", json={**body, "stage": stage, "params": {"pick": pick}})
+            assert refused.status_code == 400 and refused.json()["detail"] == chain.NOT_PICK, pick
+        assert client.get("/api/jobs").json() == []
+
+
+def test_the_sizes_to_pick_are_kept_as_the_hub_writes_sizes() -> None:
+    assert chain.checked_pick("projection", {"a": 2.0, "b": 0.251}, ["a", "b", "c"]) == {"a": 2, "b": 0.25}
+    assert chain.checked_pick("projection", {}, ["a"]) == {}

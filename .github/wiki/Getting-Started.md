@@ -150,9 +150,9 @@ Then drag the files into your game engine.
 - **Cancelling.** Press **Stop** by the progress of a running job. Stopping a batch of several props asks first;
   finished props keep their results. Instant Meshes can't stop in the middle of a mesh: it finishes and saves that
   one first, and says so. If the job is part of a [night run](Stage-2-3D#night-run), you can stop the whole run.
-- **Sleep.** While a job is at work Windows doesn't put the PC to sleep by itself (*Settings → Advanced → Keep this PC
-  awake while jobs run*). A sleep you choose yourself, a closed laptop lid and a restart by Windows Update still
-  happen.
+- **Sleep.** While a job is at work, or waits for a tool that is being installed, Windows doesn't put the PC to sleep by
+  itself (*Settings → Advanced → Keep this PC awake while jobs run*). A sleep you choose yourself, a closed
+  laptop lid and a restart by Windows Update still happen.
 - **Deleting a prop while it's being worked on** cancels it for that prop. Ctrl+Z still brings the prop back.
 
 If something seems stuck, open *Settings → Debugging*. It shows each tool's state, a Start / Stop button, its live

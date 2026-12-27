@@ -58,7 +58,8 @@ def mark(jobs: list[dict[str, Any]], store: ProjectStore, project: str,
         return
     for job in failed:
         try:
-            job["outdated"] = [prop_id for prop_id in job["prop_ids"] if prop_id not in props
+            told = (*job["prop_ids"], *(i for i in job.get("skipped", ()) if i in job["errors"]))      # (chain.py)
+            job["outdated"] = [prop_id for prop_id in told if prop_id not in props
                                or _newer(job, props[prop_id], store.prop_dir(project, prop_id),
                                          failed_at[job["id"]][prop_id])]
         except (ProjectError, OSError):

@@ -1,6 +1,7 @@
-"""Windows does not put the PC to sleep while a job is at work (JobQueue._work), unless Settings' "Keep this PC
-awake while jobs run" (keep_awake) is off. The screen may still switch off. It does not stop a sleep chosen by hand,
-a closed lid, or a restart by Windows Update. Nothing on other systems.
+"""Windows does not put the PC to sleep while a job is at work (JobQueue._work), or while jobs wait for a tool that is
+being installed (JobQueue._job_to_run), unless Settings' "Keep this PC awake while jobs run" (keep_awake) is off. The
+screen may still switch off. It does not stop a sleep chosen by hand, a closed lid, or a restart by Windows Update.
+Nothing on other systems.
 
 SetThreadExecutionState belongs to the thread that called it, so it is set and cleared on the event loop's thread
 alone."""
@@ -21,7 +22,7 @@ log = logging.getLogger(__name__)
 WINDOWS = os.name == "nt"
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
-LOOK_EVERY = 1.0        # seconds between looks at the setting while a job is at work
+LOOK_EVERY = 1.0        # seconds between looks at the setting while it is held
 _failed = False         # a failure is logged once
 
 
@@ -45,7 +46,7 @@ def _set(on: bool) -> None:
 
 
 async def _follow(settings: SettingsStore, on: bool) -> None:
-    """Takes a change of the setting at once, while the job goes on."""
+    """Takes a change of the setting at once, while the job (or the wait) goes on."""
     while True:
         await asyncio.sleep(LOOK_EVERY)
         wanted = _wanted(settings)
@@ -64,7 +65,7 @@ def _wanted(settings: SettingsStore) -> bool:
 
 @contextlib.asynccontextmanager
 async def held(settings: SettingsStore) -> AsyncIterator[None]:
-    """Around a job's run: the PC stays awake as long as this is entered."""
+    """Around a job's run, or the wait for one: the PC stays awake as long as this is entered."""
     if not WINDOWS:
         yield
         return

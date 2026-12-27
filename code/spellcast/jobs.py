@@ -272,8 +272,8 @@ class Job:
     part: dict[str, Any] | None = None
     loading: str | None = None
     work: str | None = None
-    # The jobs before this one that it builds on, and the props it left out because one of those did not make them
-    # (chain.py; they are no longer among prop_ids)
+    # The jobs before this one that it builds on, and the props it left out because one of those did not make them, or
+    # the size they were to be baked in is not there (chain.py; they are no longer among prop_ids)
     after: tuple[Job, ...] = field(default=(), repr=False)
     skipped: list[str] = field(default_factory=list)
 
@@ -391,7 +391,8 @@ class JobQueue:
         """Queue `stage` for the props with `tool` (one of paths.STAGE_TOOLS[stage]). A stage whose props pick
         their tool (Retopo: retopo.settings.method) refuses props that picked another one; without `tool`, the
         props' own pick when they share one (else 400: one job per method), or the stage's only tool. `after`: ids of
-        jobs before it that it builds on - a prop one of them does not make is left out of this one (chain.py)."""
+        jobs before it that it builds on - a prop one of them does not make is left out of this one (chain.py, also for
+        the "pick" of a projection job's params)."""
         tools = self._stage_tools.get(stage) if isinstance(stage, str) else None
         if not tools:
             raise JobError(f'"{stage}" is not a stage that can be run. Use one of: {", ".join(self._stage_tools)}.')
@@ -405,6 +406,11 @@ class JobQueue:
             before = chain.jobs_before(after, self._jobs, project)
         except ValueError as e:
             raise JobError(str(e)) from e
+        if params and "pick" in params:
+            try:
+                params = {**params, "pick": chain.checked_pick(stage, params["pick"], prop_ids)}
+            except ValueError as e:
+                raise JobError(str(e)) from e
         if stage == "retopo" and params:
             try:
                 params = check_retopo_settings(params)
@@ -497,7 +503,8 @@ class JobQueue:
 
     def failed_at(self) -> dict[str, dict[str, float]]:
         """Ended job id -> prop id -> when the prop failed there (time.time), or else when the job ended."""
-        return {job.id: {prop_id: getattr(job.errors, "at", {}).get(prop_id, job.ended_at) for prop_id in job.prop_ids}
+        return {job.id: {prop_id: getattr(job.errors, "at", {}).get(prop_id, job.ended_at)
+                         for prop_id in (*job.prop_ids, *job.skipped)}
                 for job in list(self._jobs.values()) if job.status not in ACTIVE}
 
     def get(self, job_id: str) -> dict[str, Any]:
@@ -589,17 +596,33 @@ class JobQueue:
             held |= props
         return None
 
+    async def _job_to_run(self) -> Job:
+        """Waits for a job that can run now. While jobs are queued and none can - they wait for a tool that is being
+        installed - the PC does not go to sleep either: they are to run once it is there. An installation that ended,
+        well or not, lets its jobs go (procman.install_wait), so a failed one ends this too."""
+        while (job := self._next_job()) is None:
+            if not self._some_queued():
+                await self._look_again(None)
+                continue
+            async with awake.held(self.settings):       # (once around the whole wait)
+                while self._some_queued() and self._next_job() is None:
+                    await self._look_again(IDLE_POLL)
+        return job
+
+    def _some_queued(self) -> bool:
+        return any(job.status == QUEUED for job in self._jobs.values())
+
+    async def _look_again(self, timeout: float | None) -> None:
+        """Until a job is submitted, or for `timeout` seconds."""
+        self._wake.clear()
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout)
+        except asyncio.TimeoutError:
+            pass
+
     async def _work(self) -> None:
         while True:
-            job = self._next_job()
-            if job is None:
-                self._wake.clear()
-                waiting = any(j.status == QUEUED for j in self._jobs.values())
-                try:
-                    await asyncio.wait_for(self._wake.wait(), IDLE_POLL if waiting else None)
-                except asyncio.TimeoutError:
-                    pass
-                continue
+            job = await self._job_to_run()
             try:
                 async with awake.held(self.settings):     # the PC does not go to sleep meanwhile
                     await self._run(job)
@@ -616,8 +639,11 @@ class JobQueue:
         tool_id = job.tool
         adapter = self.adapters[tool_id]
         job.status, job.message = STARTING_TOOL, f"Starting {adapter.display_name}…"
-        if job.after and not await self._leave_out(job):
-            self._finish(job, CANCELLED, "Cancelled." if job.cancel_requested else chain.NOTHING_LEFT)
+        if (job.after or job.params.get("pick")) and not await self._leave_out(job):
+            if job.errors and not job.cancel_requested:     # (what no job before it has told)
+                self._finish(job, ERROR, self._failed_words(job))
+            else:
+                self._finish(job, CANCELLED, "Cancelled." if job.cancel_requested else chain.NOTHING_LEFT)
             return
         try:
             tp = await self._start_tool(job, tool_id)
@@ -664,22 +690,26 @@ class JobQueue:
             self._finish(job, CANCELLED, "Cancelled." if total == 1 else
                          f"Cancelled after {finished} of {total} props. What was already finished is kept.")
         elif job.errors:
-            failed = len(job.errors)
-            self._finish(job, ERROR, f"{failed} of {len(job.prop_ids)} props failed. "
-                                     f"Each prop shows what went wrong.")
+            self._finish(job, ERROR, self._failed_words(job))
         else:
             self._finish(job, DONE, "Done.")
         log.info("Job %s finished: %s", job.id, job.status)
 
+    def _failed_words(self, job: Job) -> str:
+        total = len({*job.prop_ids, *job.errors})       # (those it left out and told about too: chain.py)
+        return f"{len(job.errors)} of {total} props failed. Each prop shows what went wrong."
+
     async def _leave_out(self, job: Job) -> bool:
-        """The props the jobs before this one did not make are left out of it (chain.py) -> whether any is left."""
+        """The props the jobs before this one did not make are left out of it, once the sizes it brings along are picked
+        (chain.py) -> whether any is left."""
         try:
+            await asyncio.to_thread(chain.pick_sizes, job, self.store)
             data = await asyncio.to_thread(self.store.get_project, job.project)
         except ProjectError:
             data = {"props": []}        # (each prop says so itself)
         chain.leave_out(job, {prop["id"]: prop for prop in data["props"]})
         if job.skipped:
-            log.info("Job %s: %d prop(s) left out, the jobs before it did not make them", job.id, len(job.skipped))
+            log.info("Job %s: %d prop(s) left out, the steps before it did not make them", job.id, len(job.skipped))
         return bool(job.prop_ids)
 
     async def _run_props(self, job: Job, adapter: ToolAdapter, tp: ToolProcess) -> None:

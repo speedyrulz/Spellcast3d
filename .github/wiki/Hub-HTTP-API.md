@@ -115,7 +115,7 @@ A job's state is one of `queued`, `starting_tool`, `running`, `done`, `error` or
 `"after": [job ids]` names earlier jobs of the same project that this one builds on. When its turn comes, it leaves out
 the props that one of them had but did not finish; a `projection` job also leaves out props with no picked clean mesh.
 They move from the job's `prop_ids` to its `skipped`. If none is left, the job ends as `cancelled` without starting its
-tool. An id the hub no longer knows is a 400. Without `after`, nothing is left out.
+tool. An id the hub no longer knows is a 400. Without `after`, nothing is left out (but see `pick` below).
 
 3D-Refine has no stage id of its own: it queues `mesh` jobs with `"refine": true` in `params`. They may add `refiner`
 (`direct3d`, the default, or `hi3d`), `refine_way` (`faithful` / `bold`), `refine_unseen` (`keep` / `redraw`) and
@@ -123,9 +123,13 @@ tool. An id the hub no longer knows is a 400. Without `after`, nothing is left o
 
 A `mesh` job, making or refining, also takes `"textured": false` in `params`: the shape alone, with no texture made on it.
 
-A `projection` job takes two optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
+A `projection` job takes three optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
 prop with LODs on and an up-to-date bake gets only the LODs it lacks. `"only_lods": [prop ids]` lists props whose own
-bake is never replaced: only their missing LODs are baked.
+bake is never replaced: only their missing LODs are baked. `"pick": {prop id: size}` names the clean mesh to bake props with
+several sizes in. When the job's turn comes, the hub picks it for each of these props that has no picked, up-to-date clean
+mesh by then. A prop that has none of that size, or no longer asks for it, moves to `skipped`, with the reason in `errors`
+(the job then ends as `error`), unless a job in `after` did not make it. A prop that is not in the
+job, or a size out of range, is a 400.
 
 In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
 409 while a mistake in `spellcast3d-config.ini` leaves no image generator. Omni-Texture jobs fail with 409 unless the image generator is

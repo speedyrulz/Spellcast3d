@@ -63,7 +63,8 @@ again* in *Settings → Debugging*.
 ### A job waits with "installing"
 
 The tool is still being installed in the background. The header's install pill shows progress. The job starts
-by itself once the tool is ready. Jobs for other tools run meanwhile.
+by itself once the tool is ready. Jobs for other tools run meanwhile. The PC does not go to sleep by itself while a job
+waits like this. If the installation fails, the job ends with an error and the PC may sleep again.
 
 ### Out of video memory
 
