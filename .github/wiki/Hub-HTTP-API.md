@@ -50,7 +50,7 @@ Some add keys of their own: `code` (Hi3D, Direct3D-V3), `engine` (FLUX.3), `fini
 | POST | `/api/projects` | create one |
 | POST | `/api/projects/open-last` | open the project used last (or a fresh untitled one) |
 | GET / PATCH | `/api/projects/{project}` | read / change a project (`ui`, 3D-Refine's settings `refine`, sampler `steps`, `export`: `{"engine": null \| "unreal" \| "unity" \| "godot" \| "blender", "collision": true \| false, "high": true \| false}`, each key given replaces the project's). A PATCH with nothing in it only reads |
-| POST | `/api/projects/{project}/rename` | rename (also renames its export folder) |
+| POST | `/api/projects/{project}/rename` | rename (also renames its export folder; `exports_followed` in the answer is `false` when that folder had to stay where it was) |
 | POST | `/api/projects/{project}/export-all` | save each prop's low poly and high poly into `exports/` (`{"props": [ids]}` for those alone; `{"export": {"engine": …, "collision": …, "high": …}}` saves for that instead of the project's own choice). With a game folder the answer has `game`: `folder`, `pick`, `copied`, `same`, `kept`, `problems`; `{"replace": {"pick": …, "files": [names from kept]}}` then replaces those files there |
 | GET | `/api/projects/{project}/floor` | what standing every prop on the floor would do: `moves` (prop ids), `own` (those of them moved before, other than by such a call), `standing` (how many stand there already), `problems` (`[{"id", "why"}]`). Changes nothing |
 | GET | `/api/projects/{project}/floor/off` | `props`: the ids of those that still stand where such a call put them, but whose model has changed since, so that the floor is now more than 1 % of its size away. Changes nothing |
@@ -81,6 +81,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | GET | `/api/projects/{project}/space` | what the project uses on the disk, and its deleted props |
 | POST | `/api/projects/{project}/space/clear` | `{"deleted": true \| [names], "export_cache": true}`: remove deleted props for good, clear the export cache |
 | POST | `…/duplicate` | copy the prop, with its files, right after it; answers with the new prop. 409 while a job of it waits or runs, or when it changed meanwhile; 507 when the disk is full |
+| POST | `…/discard` | `{"made": the prop as the POST that added it answered}`: take back a prop whose pictures were refused, for good and not into `deleted/`. Answers with `removed` and `prop`: a prop that was changed since, or has a file, stays (`removed` false, `prop` as it is). 409 while a job of it waits or runs, or while it is being copied |
 | POST | `…/pack` | turn the draft into a prop |
 | PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
 | POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj`; a bake with its LODs. `warnings` names each one that is missing, and says when a model is too flat for collision. With an engine picked (`export`), an FBX comes with its loose maps, and with `collision` on, the engine's format comes with its collision |

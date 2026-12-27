@@ -6,9 +6,11 @@ import { api, projectApi, propApi, uploadFiles } from '../api.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
 import { bump, emit, getProp, projectId, store } from '../store.js';
+import { projectRef } from '../renames.js';
 import { replaceProp } from '../actions.js';
 import { field } from '../controls.js';
 import { toast } from '../ui.js';
+import { mayConvert } from './handmade.js';
 import { refinedCurrent } from './rules.js';
 
 // What an import takes; keep in sync with projects.MODEL_SUFFIXES / MODEL_COMPANION_SUFFIXES.
@@ -98,9 +100,9 @@ export function modelDropTarget(el, onFiles) {
  * as a 3D model. onProgress(fraction | null) follows the upload; the hub converts the model before it answers.
  */
 export async function importModelBox(files, onProgress) {
-  const pid = projectId();
-  const prop = await uploadFiles(`${projectApi(pid)}/props/import-model`, files, { onProgress });
-  if (projectId() === pid && !store.project.props.some((p) => p.id === prop.id)) {
+  const project = projectRef();
+  const prop = await uploadFiles(`${projectApi(project.id)}/props/import-model`, files, { onProgress });
+  if (projectId() === project.id && !store.project.props.some((p) => p.id === prop.id)) {
     store.project.props.push(prop);
     emit('project', { hard: true });
   }
@@ -224,15 +226,22 @@ export function detectedMaps({ onBusy } = {}) {
       h('div', { class: 'sv-mapedit' }, select, flip, invert));
   }
 
+  /** Converts the model again, asked first where that loses something made by hand (handmade.js mayMakeOne). */
   async function reimport(propId, overrides) {
+    if (converting) return;
     converting = true;
     syncBusy();
-    onBusy?.('Converting your model again with your corrections…');
+    const corrected = Object.keys(overrides).length > 0;     // (none: "Back to the guesses")
     try {
-      const updated = await api('POST', `${propApi(projectId(), propId)}/mesh/reimport`, { overrides });
+      const project = projectRef();
+      if (!(await mayConvert(propId))) return;
+      onBusy?.(`Converting your model again with ${corrected ? 'your corrections' : 'the first guesses'}…`);
+      const updated = await api('POST', `${propApi(project.id, propId)}/mesh/reimport`, { overrides });
+      if (projectId() !== project.id) return;
       bump('mesh', propId);
       replaceProp(updated);
-      toast(`Converted ${updated.name} again with your corrections.`, 'success');
+      toast(corrected ? `Converted ${updated.name} again with your corrections.`
+        : `Converted ${updated.name} again with the first guesses. Your corrections are gone.`, 'success');
     } catch (e) {
       toast(e.message, 'error', 12000);
     } finally {

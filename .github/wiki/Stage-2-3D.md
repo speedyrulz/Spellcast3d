@@ -147,8 +147,9 @@ or drop the files onto the workbench.
 - The models are read by the retopology tool, so it has to be installed first.
 
 The model is converted into the GLB the later stages read. Instead of the settings, the panel then shows
-**Detected maps**: the texture role guessed for each image file. If a role is wrong, correct it and the model is
-converted again.
+**Detected maps**: the texture role guessed for each image file. If a role is wrong, correct it and press **Apply
+changes**: the model is converted again. **Back to the guesses** does the same without your corrections. If you brushed,
+refined or painted the model, or shaped its clean mesh by hand, both ask first. **Cancel** changes nothing.
 
 ## Out-of-date models
 

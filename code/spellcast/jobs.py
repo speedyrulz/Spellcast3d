@@ -501,6 +501,13 @@ class JobQueue:
         """Most recent first, including queued and running jobs."""
         return [j.to_dict() for j in reversed(self._jobs.values()) if project is None or j.project == project]
 
+    def renamed(self, old: str, new: str) -> None:
+        """The project `old` is called `new` now. Its jobs have ended (or it would not be renamed): what became of them
+        is still read under the new name, and is nothing to a project that gets the old one."""
+        for job in self._jobs.values():
+            if job.project == old:
+                job.project = new
+
     def failed_at(self) -> dict[str, dict[str, float]]:
         """Ended job id -> prop id -> when the prop failed there (time.time), or else when the job ended."""
         return {job.id: {prop_id: getattr(job.errors, "at", {}).get(prop_id, job.ended_at)

@@ -18,6 +18,7 @@ import { h, isTextField } from '../dom.js';
 import { icon } from '../icons.js';
 import { pending } from '../pending.js';
 import { ACTIVE_JOB, bump, on, projectId, store } from '../store.js';
+import { projectRef, renameDone } from '../renames.js';
 import { confirmDialog, dialogOpen, toast } from '../ui.js';
 import { isNewest, isUndoKey, undoList } from '../undo.js';
 import { ringCursor } from './marks.js';
@@ -68,6 +69,7 @@ export const sculptingNow = () => saving.size > 0 || pending.size > 0;
  * put({project, propId, glb}, shape) -> the prop as the hub has it after the save; say(words): a save that failed.
  */
 export function createShapeSaver({ project, propId, glb, session, put = putShape, say = (words) => toast(words, 'error') }) {
+  const ref = projectRef(project);     // (the project may be renamed before the shape is saved)
   let timer = 0;
   let running = null;
   let gaveUp = false;
@@ -77,12 +79,17 @@ export function createShapeSaver({ project, propId, glb, session, put = putShape
 
   async function save() {
     while (dirty()) {
+      const named = renameDone();
+      if (named) {
+        await named;
+        continue;
+      }
       const version = session.version;
       try {
-        const prop = await put({ project, propId, glb }, session.shape());
+        const prop = await put({ project: ref.id, propId, glb }, session.shape());
         session.saved = version;
         wait = 0;
-        if (prop && projectId() === project) replaceProp(prop);
+        if (prop && projectId() === ref.id) replaceProp(prop);
       } catch (e) {
         console.warn(e);
         if (!FOR_NOW(e)) gaveUp = true;
@@ -137,7 +144,7 @@ function putShape({ project, propId, glb }, shape) {
 export function createSculptBar({ busy = () => false, brushUp = () => {} } = {}) {
   let viewer = null;
   let sculptor = null;      // sculpt3d.js's, once a brush was taken up on this viewer
-  let binding = null;       // {project, propId, glb, sculpted}
+  let binding = null;       // {ref (the project: renames.js), propId, glb, sculpted}
   let loading = null;       // sculpt3d.js on its way
   let pointer = null;       // the pointer over the model (client px), for the drawn ring
   let cursorSize = 0;
@@ -202,7 +209,7 @@ export function createSculptBar({ busy = () => false, brushUp = () => {} } = {})
 
   /** The model's saver (one for as long as the model is in the viewer), telling this bar of its saves. */
   function saver(s) {
-    s.saver ||= createShapeSaver({ ...binding, session: s });
+    s.saver ||= createShapeSaver({ ...binding, project: binding.ref.id, session: s });
     s.saver.done = sync;
     return s.saver;
   }
@@ -349,10 +356,10 @@ export function createSculptBar({ busy = () => false, brushUp = () => {} } = {})
     try {
       // What the brushes did last goes into the file first: the hub then has the shape it was made with beside it.
       await s?.saver?.flush();
-      const prop = await api('DELETE', `${propApi(mine.project, mine.propId)}/mesh/shape?glb=${encodeURIComponent(mine.glb)}`);
+      const prop = await api('DELETE', `${propApi(mine.ref.id, mine.propId)}/mesh/shape?glb=${encodeURIComponent(mine.glb)}`);
       forget();                       // the model on screen holds the sculpted shape, ...
       bump('mesh', mine.propId);      // ... and the stage loads the file anew (bind() ends the reset)
-      if (prop && projectId() === mine.project) replaceProp(prop);
+      if (prop && projectId() === mine.ref.id) replaceProp(prop);
     } catch (e) {
       resetting = false;
       toast(e?.message || String(e), 'error');
@@ -368,10 +375,10 @@ export function createSculptBar({ busy = () => false, brushUp = () => {} } = {})
     el,
     /** The model `glb` of the prop is on `viewer` (binding.sculpted: its file holds a sculpted shape). */
     bind(next) {
-      const { viewer: v, ...rest } = next;
+      const { viewer: v, project, ...rest } = next;
       if (viewer && viewer !== v) this.unbind();
       viewer = v;
-      binding = rest;
+      binding = { ref: projectRef(project), ...rest };
       resetting = false;
       el.hidden = false;
       viewer.setLightTurn(light.turned);

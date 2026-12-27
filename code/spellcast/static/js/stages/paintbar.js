@@ -41,6 +41,7 @@ import { replaceProp } from '../actions.js';
 import { h, isTextField } from '../dom.js';
 import { icon } from '../icons.js';
 import { projectId } from '../store.js';
+import { projectRef, renameDone } from '../renames.js';
 import { VIEW_LABELS } from '../mapbar.js';
 import { beckon } from '../shell/anim.js';
 import { dialogOpen, toast } from '../ui.js';
@@ -124,6 +125,7 @@ export function saveToBake({ project, propId, glb }, image) {
  * go of meanwhile is saved whole, never read once freed. Exported for the tests.
  */
 export function createSaver({ project, propId, glb, session, save = saveToBake }) {
+  const ref = projectRef(project);     // (the project may be renamed before the painting is saved)
   let timer = 0;
   let saves = Promise.resolve();   // the saves asked for, one after another ...
   let due = 0;                     // ... and how many of them are not done
@@ -139,9 +141,10 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
         try {
           for (const layer of session.unsaved()) {
             const image = await session.readAll(layer);
-            const prop = await save({ project, propId, glb }, image);
+            await renameDone();
+            const prop = await save({ project: ref.id, propId, glb }, image);
             session.savedAs(image);
-            if (prop && projectId() === project) replaceProp(prop);
+            if (prop && projectId() === ref.id) replaceProp(prop);
           }
         } catch (e) {
           console.warn(e);
@@ -204,7 +207,7 @@ export function createPaintBar(options = {}) {
   } = options;
   let viewer = null;        // the viewer while a model is shown and can be painted
   let painter = null;       // paint3d.js's painter on it
-  let binding = null;       // {project, propId, glb, select}
+  let binding = null;       // {ref (the project: renames.js), propId, glb, select}
   let token = 0;
   let sizing = null;        // {x, start} while Shift is held over the model
   let pointer = null;       // the pointer over the model (client px), for the drawn ring and the clone's mark
@@ -447,7 +450,7 @@ export function createPaintBar(options = {}) {
     const s = session();
     if (layer !== OVERLAY && s && binding) {
       if (!savers.has(s)) {
-        savers.set(s, createSaver({ project: binding.project, propId: binding.propId, glb: binding.glb, session: s, save }));
+        savers.set(s, createSaver({ project: binding.ref.id, propId: binding.propId, glb: binding.glb, session: s, save }));
       }
       savers.get(s).schedule();
       due.add(savers.get(s));
@@ -482,10 +485,11 @@ export function createPaintBar(options = {}) {
     unbind();
     if (!next?.viewer) return;
     const mine = token;          // a later bind() or unbind() moves it on
+    const ref = projectRef(next.project);
     const { createPainter } = await import('../paint3d.js');
     if (mine !== token) return;
     viewer = next.viewer;
-    binding = { project: next.project, propId: next.propId, glb: next.glb, select: next.select, begin: next.begin };
+    binding = { ref, propId: next.propId, glb: next.glb, select: next.select, begin: next.begin };
     painter = createPainter(viewer, {
       patches,
       tool: () => (busy() ? null : toolUp()),

@@ -785,10 +785,13 @@ function buildViewer(prop) {
   }
 
   // A new 3D model, or the end of this prop's job: the session opens (again) for the model the prop has now.
-  let glbKey = prop.mesh?.glb ? boxFile(prop, prop.mesh.glb, 'mesh') : '';
+  // (without the project's name: a rename changes nothing about the model, and the viewer holds guide strokes that only
+  // Accept saves. Another project's prop of this id has another ?v=.)
+  const modelKey = (p) => (p.mesh?.glb ? boxFile(p, p.mesh.glb, 'mesh').replace(/^\/files\/[^/]*\//, '') : '');
+  let glbKey = modelKey(prop);
   let wasBusy = !!jobFor('retopo', id);
   const update = (p) => {
-    const newGlbKey = p.mesh?.glb ? boxFile(p, p.mesh.glb, 'mesh') : '';
+    const newGlbKey = modelKey(p);
     const busyNow = !!jobFor('retopo', id);
     if (newGlbKey !== glbKey || (wasBusy && !busyNow && session.state === 'idle')) {
       if (newGlbKey !== glbKey) session = { state: 'idle' };   // that session holds the old model

@@ -1,6 +1,8 @@
 // The hub HTTP API (see ARCHITECTURE.md "Hub HTTP API"). Every error becomes an ApiError whose
 // message is the hub's user-facing "detail".
 
+import { inProject } from './renames.js';
+
 export class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -10,7 +12,7 @@ export class ApiError extends Error {
 
 const OFFLINE = "Can't reach Spellcast3D. Make sure its black console window is still open, then try again.";
 
-export async function api(method, path, body) {
+export function api(method, path, body) {
   const init = { method, headers: {} };
   if (body instanceof FormData) {
     init.body = body;
@@ -19,6 +21,10 @@ export async function api(method, path, body) {
     init.body = JSON.stringify(body);
     init.keepalive = new Blob([init.body]).size < 60000;   // lets the last autosave finish while the tab closes (the limit is in bytes)
   }
+  return inProject(path, (to) => ask(to, init));
+}
+
+async function ask(path, init) {
   let res;
   try {
     res = await fetch(path, init);
@@ -37,9 +43,9 @@ export function uploadFiles(path, files, { field = 'files', onProgress, fields =
   const form = new FormData();
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
   for (const { file, path: name } of files) form.append(field, file, name);
-  return new Promise((resolve, reject) => {
+  return inProject(path, (to) => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', path);
+    xhr.open('POST', to);
     xhr.upload.onprogress = (e) => onProgress?.(e.lengthComputable ? e.loaded / e.total : null);
     xhr.onload = () => {
       try {
@@ -50,18 +56,12 @@ export function uploadFiles(path, files, { field = 'files', onProgress, fields =
     };
     xhr.onerror = () => reject(new ApiError(0, OFFLINE));
     xhr.send(form);
-  });
+  }));
 }
 
 /** PUTs raw bytes (application/octet-stream) and settles like api(). */
-export async function putBytes(path, bytes) {
-  let res;
-  try {
-    res = await fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes });
-  } catch {
-    throw new ApiError(0, OFFLINE);
-  }
-  return answer(res.status, await res.text());
+export function putBytes(path, bytes) {
+  return inProject(path, (to) => ask(to, { method: 'PUT', headers: { 'Content-Type': 'application/octet-stream' }, body: bytes }));
 }
 
 function answer(status, text) {

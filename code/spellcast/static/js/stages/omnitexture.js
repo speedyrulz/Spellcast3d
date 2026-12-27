@@ -26,6 +26,7 @@ import { api, propApi } from '../api.js';
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
 import { ACTIVE_JOB, boxesOf, getProp, jobFor, projectId, store } from '../store.js';
+import { projectRef } from '../renames.js';
 import { queueSettings, replaceProp, startForAll, startJob } from '../actions.js';
 import { field, segmented } from '../controls.js';
 import { attempt, confirmDialog, modal, toast, toastError } from '../ui.js';
@@ -559,9 +560,9 @@ function buildProp(prop) {
    * 3D stage and "Original" here show that one).
    */
   async function begin() {
-    const project = projectId();
-    const done = await api('POST', `${propApi(project, id)}/omnitexture/own`);
-    if (projectId() !== project) return;
+    const project = projectRef();
+    const done = await api('POST', `${propApi(project.id, id)}/omnitexture/own`);
+    if (projectId() !== project.id) return;
     side = 'result';
     replaceProp(done.prop);
   }
@@ -648,16 +649,16 @@ function buildProp(prop) {
    */
   async function change(verb, body, tiles, told) {
     if (waits()) return;
-    const project = projectId();
+    const project = projectRef();
     changing = tiles;
     for (const waiting of tiles) waiting.classList.add('changing');
     syncFade();
     try {
       await mask.settle();
-      const done = await api('POST', `${propApi(project, id)}/omnitexture/${verb}`,
+      const done = await api('POST', `${propApi(project.id, id)}/omnitexture/${verb}`,
         { glb: cur().omnitexture?.glb, ...body });
-      told(project, done);
-      if (projectId() === project) replaceProp(done.prop);
+      told(project.id, done);
+      if (projectId() === project.id) replaceProp(done.prop);
     } catch (e) {
       toastError(e);
     } finally {
@@ -933,11 +934,11 @@ function buildProp(prop) {
   async function showStep(glb) {
     if (switching) return;
     switching = true;
-    const project = projectId();
+    const project = projectRef();
     try {
       await mask.settle();
-      const prop = await api('POST', `${propApi(project, id)}/omnitexture/step`, { glb });
-      if (projectId() === project) replaceProp(prop);
+      const prop = await api('POST', `${propApi(project.id, id)}/omnitexture/step`, { glb });
+      if (projectId() === project.id) replaceProp(prop);
     } catch (e) {
       toastError(e);
     } finally {
@@ -1092,7 +1093,7 @@ export default {
    */
   allChoice: () => allChoice(boxesOf(), { offers: canChoose, chosen: omniChosen, held: (p) => modelHeld(p.id) }),
   async chooseAll(on) {
-    const project = projectId();
+    const project = projectRef();
     const todo = () => boxesOf().filter((p) => canChoose(p) && !modelHeld(p.id) && omniChosen(p) !== on);
     const turned = (p) => ({ ...p, omnitexture: { ...p.omnitexture, settings: { ...p.omnitexture?.settings, chosen: on } } });
     const spoils = (p) => !!p.projection?.painted && bakeFresh(p) && !bakeFresh(turned(p));
@@ -1102,7 +1103,7 @@ export default {
       message: `You painted on the ${old.length === 1 ? 'bake' : 'bakes'} of ${nameList(old, Infinity)}. With another texture from here, `
         + `${old.length === 1 ? 'that bake is' : 'those bakes are'} out of date, and baking again replaces your painting.`,
     }))) return;
-    if (projectId() !== project) return;
+    if (projectId() !== project.id) return;
     // (as things are now: a bake painted while the question was open was not in it)
     const props = todo().filter((p) => !spoils(p) || old.some((o) => o.id === p.id));
     for (const p of props) queueSettings(p.id, 'omnitexture', { chosen: on });

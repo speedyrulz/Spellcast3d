@@ -60,7 +60,8 @@ trust.
 
 A named project's folder name **is** its name, made safe for the file system. An untitled project lives in
 `untitled-YYYYMMDD-HHMMSS/` and shows as *Untitled*, *Untitled 2*, … until you **Save as**. Renaming a project
-renames its folder and its export folder.
+renames its folder and its export folder. Everything you changed a moment ago is saved first; if that is not possible,
+nothing is renamed.
 
 ### Inside a prop folder
 

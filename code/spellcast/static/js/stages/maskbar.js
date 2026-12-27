@@ -29,7 +29,8 @@ import { api, propApi, putBytes } from '../api.js';
 import { replaceProp, startJob } from '../actions.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { projectId } from '../store.js';
+import { moveKeys, projectRef } from '../renames.js';
+import { on, projectId } from '../store.js';
 import { toast, toastError } from '../ui.js';
 import { isNewest, undoList, undoStamp } from '../undo.js';
 import { createPaintBar } from './paintbar.js';
@@ -130,6 +131,9 @@ export function renameModels(project, propId, renamed) {
     if (lastShown.get(prop) === was) lastShown.set(prop, now);
   }
 }
+
+/** The project was renamed: all of that is kept under its id. (The bars' own masks: createMaskBar.) */
+on('renamed', (names) => { for (const map of [stamps, kept, lastShown]) moveKeys(map, names); });
 
 /** The page took a prop's result off as a whole (stages/omnitexture.js): the newest change, Ctrl+Z's first. */
 export function tookOff(project, propId) {
@@ -309,6 +313,7 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
     const s = bar.session();
     if (working || stageBusy() || !s || !binding || bar.painting()) return;
     const { viewer, project, propId, glb } = binding;
+    const ref = projectRef(project);
     const mine = token;
     working = true;
     sync();
@@ -324,7 +329,7 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
       const said = words.trim();
       const png = await maskPng(...compactMask(mask, width));
       if (mine !== token) return;
-      const sent = await putBytes(`${propApi(project, propId)}/omnitexture/mask?glb=${encodeURIComponent(glb)}`, png);
+      const sent = await putBytes(`${propApi(ref.id, propId)}/omnitexture/mask?glb=${encodeURIComponent(glb)}`, png);
       bar.pick(null);
       diverged.delete(s);          // what follows this mask from now on is the repaint made of it
       keepMask();
@@ -335,7 +340,7 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
       });
       wordsSent = true;
     } catch (e) {
-      kept.delete(`${project}/${propId}/${glb}`);
+      kept.delete(`${ref.id}/${propId}/${glb}`);
       console.warn(e);
       toastError(e);
     } finally {
@@ -363,13 +368,14 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
   /** The prop shows another of its steps (`forward`: a repaint again, the newest change once more). */
   async function step(to, forward = false) {
     const { project, propId } = binding;
+    const ref = projectRef(project);
     working = true;
     sync();
     keepMask();
     try {
       if (forward) stamps.set(`${project}/${propId}/${to}`, undoStamp());
       const prop = await api('POST', `${propApi(project, propId)}/omnitexture/step`, { glb: to });
-      if (projectId() === project) replaceProp(prop);
+      if (projectId() === ref.id) replaceProp(prop);
     } catch (e) {
       toastError(e);
     } finally {
@@ -394,6 +400,12 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
     return true;
   }
   const dropUndo = undoList(renderStamp);
+  // The project is renamed: the page shows the model from its new place, so the mask on it is kept meanwhile.
+  const offRenamed = on('renamed', ({ was, now }) => {
+    if (binding?.project !== was) return;
+    binding.project = now;
+    keepMask();
+  });
 
   // ---- binding to a model -----------------------------------------------------------------------------------
   async function bind(next) {
@@ -463,6 +475,7 @@ export function createMaskBar({ busy: stageBusy = () => false, changed: told = (
       seen?.setPerspective(1);                 // ... nor with its lens bent
       unbind();
       dropUndo();
+      offRenamed();
       bar.destroy();
     },
   };

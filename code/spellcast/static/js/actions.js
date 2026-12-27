@@ -8,6 +8,7 @@ import { ACTIVE_JOB, PROP_ENDED, RUNNING, bump, emit, getProp, projectId, store,
 import { confirmDialog, toast } from './ui.js';
 import { plural } from './dom.js';
 import { askWhatToStop, runOf } from './chain.js';
+import { projectRef, renameDone, renaming } from './renames.js';
 import { nameFromPrompt } from './stages/rules.js';
 import { nameTaken } from './stages/samenames.js';
 
@@ -80,26 +81,48 @@ export const openProject = (id) => openWith(() => api('GET', projectApi(id)));
 /** A new project: untitled without a name (it gets one later with "Save as"). */
 export const createProject = (name) => openWith(() => api('POST', '/api/projects', name ? { name } : {}));
 
-/** Names the open project (also renames its folder). The hub refuses while one of its jobs runs. */
-export async function renameProject(name) {
-  await flushSettings();
-  await engineSaved();
-  const fresh = await api('POST', `${projectApi(projectId())}/rename`, { name });
-  fresh.props ||= [];
-  fresh.ui = store.project.ui;
-  for (const prop of fresh.props) applyPending(prop);
-  store.project = fresh;
-  emit('project', { hard: false });
+let renameTurn = Promise.resolve();     // the renames asked for, one after the other
+
+/**
+ * Names the open project (also renames its folder). The hub refuses while one of its jobs runs. Everything changed a
+ * moment ago is saved first, and what the page holds for the project stays with it (renames.js): throws, and nothing is
+ * renamed, while something cannot be saved.
+ */
+export function renameProject(name) {
+  const ref = projectRef();
+  const done = renameTurn.then(() => renameNow(ref, name));
+  renameTurn = done.catch(() => {});
+  return done;
+}
+
+async function renameNow(ref, name) {
+  await saveEverything('renamed');
+  const was = ref.id;
+  if (projectId() !== was) throw new Error('Another project was opened meanwhile, so nothing was renamed.');
+  await renaming(ref, () => api('POST', `${projectApi(was)}/rename`, { name }), (fresh, open) => {
+    // Its jobs have ended, or it would not be renamed. What became of them is still to be told: the hub lists them
+    // under the new name.
+    for (const job of store.jobs) if (job.project === was) job.project = fresh.id;
+    if (polledProject === was) polledProject = fresh.id;
+    if (!open) return;
+    // Its name alone is new. The rest stays as the page has it: a change made meanwhile is not with the hub yet.
+    const { id, name: called, untitled, updated } = fresh;
+    Object.assign(store.project, { id, name: called, untitled, updated });
+    emit('project', { hard: false });
+    pollJobsNow();        // (the poll on its way asked for the old name)
+  });
   refreshProjects().catch(() => {});
 }
 
 /** Re-reads the project after the hub changed it (job finished...), keeping local UI state and unsaved edits. */
 export async function reloadProject() {
   if (!store.project) return;
-  const id = projectId();
+  const ref = projectRef();
+  const { id } = ref;
   const turn = engineTurns;
   const fresh = await api('GET', projectApi(id));
-  if (projectId() !== id) return;
+  if (projectId() !== ref.id) return;
+  if (fresh.id !== ref.id) return reloadProject();     // (read just before it was renamed)
   fresh.props ||= [];
   fresh.ui = store.project.ui;
   keepEngine(fresh, turn);
@@ -114,11 +137,12 @@ const saveUiSoon = (() => {
   let timer = null;
   return () => {
     clearTimeout(timer);
-    const id = projectId();
-    timer = setTimeout(() => {
-      if (projectId() !== id) return;
+    const ref = projectRef();
+    timer = setTimeout(async () => {
+      await renameDone();
+      if (projectId() !== ref.id) return;
       uiUnsaved = false;
-      api('PATCH', projectApi(id), { ui: store.project.ui }).catch((e) => {
+      api('PATCH', projectApi(ref.id), { ui: store.project.ui }).catch((e) => {
         if (e.status === 0) uiUnsaved = true;
         console.warn('Could not save the view position:', e.message);
       });
@@ -145,16 +169,39 @@ export function replaceProp(prop) {
 }
 
 /**
- * A new prop at the end of the list, named `name` (the hub's settings for it are the last prop's) -> the prop.
- * `pid`: its project, the open one unless told.
+ * A new prop at the end of the list, named `name` (the hub's settings for it are the last prop's), with these pictures
+ * as its own (uploadImages) -> the prop. `ref`: its project (renames.js), the open one unless told. When the hub does not
+ * take the pictures, the prop does not stay behind empty: it is taken back, as long as it surely still is as it was
+ * made. Otherwise the error says that it is left.
  */
-export async function addProp(name, pid = projectId()) {
-  const prop = await api('POST', `${projectApi(pid)}/props`, { name });
-  if (projectId() === pid && store.project && !store.project.props.some((p) => p.id === prop.id)) {
+export async function addPropWith(name, files, sides = null, ref = projectRef()) {
+  await renameDone();
+  const prop = await api('POST', `${projectApi(ref.id)}/props`, { name });
+  const made = structuredClone(prop);
+  if (projectId() === ref.id && !store.project.props.some((p) => p.id === prop.id)) {
     store.project.props.push(prop);
     emit('project', { hard: true });
   }
-  return prop;
+  try {
+    await uploadImages(prop.id, files, null, sides, ref.id);
+    return prop;
+  } catch (e) {
+    await renameDone();
+    const mine = projectId() === ref.id;
+    const touched = mine && (pending[prop.id] || pendingViews[prop.id] || placingNow[prop.id]);
+    const now = touched ? null : await api('POST', `${propApi(ref.id, prop.id)}/discard`, { made }).catch(() => null);
+    // The connection was lost after the hub had taken them.
+    if (e.status === 0 && now?.prop?.images?.candidates?.length) {
+      replaceProp(now.prop);
+      return prop;
+    }
+    if (!now?.removed) throw new Error(`${e.message} An empty “${prop.name}” is left in the list.`);
+    if (projectId() === ref.id) {
+      store.project.props = store.project.props.filter((p) => p.id !== prop.id);
+      emit('project', { hard: true });
+    }
+    throw e;
+  }
 }
 
 /** Renames a prop -> it. The hub gives it a number where another prop has the name's export folder: that is said. */
@@ -209,15 +256,15 @@ export const isDuplicating = (propId) => duplicating.has(`${projectId()}/${propI
  * list; null when that is under way already, or another project was opened meanwhile (the copy is made all the same).
  */
 export async function duplicateProp(propId) {
-  const project = projectId();
-  const key = `${project}/${propId}`;
+  const ref = projectRef();
+  const key = `${ref.id}/${propId}`;
   if (duplicating.has(key)) return null;
   duplicating.add(key);
   try {
     await saveEverything('duplicated');
-    const prop = await api('POST', `${propApi(project, propId)}/duplicate`);
-    if (projectId() === project) await reloadProject();
-    return projectId() === project ? prop : null;
+    const prop = await api('POST', `${propApi(ref.id, propId)}/duplicate`);
+    if (projectId() === ref.id) await reloadProject();
+    return projectId() === ref.id ? prop : null;
   } finally {
     duplicating.delete(key);
   }
@@ -363,16 +410,16 @@ const placingNow = {};   // propId -> {placement?, height_m?} just set here, unt
 let placing = Promise.resolve();   // the placements and heights on their way to the hub, one after the other
 let placingFailed = 0;             // how many of them the hub did not take (saveEverything)
 const BACKUP_RETRY = 3000;         // how soon a change is sent again while the project is being backed up
-const heightAsked = {};   // "project/propId" -> {taken: the height the hub has, latest: the newest save of one}
 
 /** Resolves once every placement and height asked for so far is with the hub (before the props are saved with them). */
 export const placementsSaved = () => placing;
 
 /** PATCHes the prop. While its project is being backed up it is sent again every few seconds, until the hub takes it. */
-async function patchOnceBackedUp(project, propId, patch) {
+async function patchOnceBackedUp(ref, propId, patch) {
   for (;;) {
+    await renameDone();
     try {
-      return await api('PATCH', propApi(project, propId), patch);
+      return await api('PATCH', propApi(ref.id, propId), patch);
     } catch (e) {
       if (!backingUp(e)) throw e;
       sayHeld();
@@ -385,15 +432,15 @@ async function patchOnceBackedUp(project, propId, patch) {
 function savePlaced(propId, patch, failed) {
   const prop = getProp(propId);
   if (!prop) return placing;
-  const project = projectId();
-  const key = `${project}/${propId}`;
-  const height = 'height_m' in patch ? (heightAsked[key] ||= { taken: prop.height_m ?? null }) : null;
+  const ref = projectRef();
+  const heights = (ref.heights ||= {});    // propId -> {taken: the height the hub has, latest: the newest save of one}
+  const height = 'height_m' in patch ? (heights[propId] ||= { taken: prop.height_m ?? null }) : null;
   const mine = {};
   if (height) height.latest = mine;
   Object.assign(prop, patch);
   const now = { ...placingNow[propId], ...patch };    // (the one not answered yet stays kept too)
   placingNow[propId] = now;
-  placing = placing.then(() => patchOnceBackedUp(project, propId, patch)).then(() => {
+  placing = placing.then(() => patchOnceBackedUp(ref, propId, patch)).then(() => {
     unsavedWarned = false;
     if (height) height.taken = patch.height_m;
   }, (e) => {
@@ -402,10 +449,10 @@ function savePlaced(propId, patch, failed) {
     if (height?.latest !== mine) return;
     // A height is a number the artist reads: the box goes back to what the files will be saved with.
     delete placingNow[propId]?.height_m;
-    const shown = projectId() === project ? getProp(propId) : null;
+    const shown = projectId() === ref.id ? getProp(propId) : null;
     if (shown) shown.height_m = height.taken;
   }).then(() => {
-    if (height?.latest === mine) delete heightAsked[key];
+    if (height?.latest === mine) delete heights[propId];
   }).then(() => inflight.catch(() => {})).then(() => {   // (a settings answer from before it may still come)
     if (placingNow[propId] === now) delete placingNow[propId];
   });
@@ -469,9 +516,9 @@ function take(map, key) {
  * clean mesh in use (the hub picks the one of a prop that now asks for a single size): then the views are told, so
  * the strip, the picture and the pick never lag behind the store.
  */
-function saved(project, prop) {
+function saved(ref, prop) {
   unsavedWarned = false;
-  if (projectId() !== project) return;
+  if (projectId() !== ref.id) return;
   applyPending(prop);
   const props = store.project.props;
   const i = props.findIndex((p) => p.id === prop.id);
@@ -483,8 +530,8 @@ function saved(project, prop) {
 }
 
 /** A save failed: kept (under any newer edit) when the hub was unreachable or backs the project up, else said and dropped. */
-function notSaved(project, e, keep) {
-  if (projectId() === project && backingUp(e)) {
+function notSaved(ref, e, keep) {
+  if (projectId() === ref.id && backingUp(e)) {
     keep();
     heldByBackup = true;
     sayHeld();
@@ -493,7 +540,7 @@ function notSaved(project, e, keep) {
     return false;
   }
   // A 4xx (prop deleted, bad value) would fail forever: dropped. Unreachable / 5xx: kept.
-  if (projectId() === project && (e.status === 0 || e.status >= 500)) {
+  if (projectId() === ref.id && (e.status === 0 || e.status >= 500)) {
     keep();
     heldByBackup = false;
     if (!unsavedWarned) {
@@ -514,19 +561,21 @@ function notSaved(project, e, keep) {
 export function flushSettings() {
   clearTimeout(saveTimer);
   clearTimeout(viewsTimer);
+  const named = renameDone();       // the project is being renamed: they are sent to its new name
+  if (named) return named.then(flushSettings);
   const ids = [...new Set([...Object.keys(pending), ...Object.keys(pendingViews)])];
   if (!ids.length || !store.project) return inflight;
   // A prop's settings, then its views: one answer after the other, so the last one has both.
   const batch = ids.map((propId) => [propId, take(pending, propId), take(pendingViews, propId)]);
   for (const [propId, , views] of batch) if (views) sendingViews[propId] = views;
-  const project = projectId();
+  const ref = projectRef();
   inflight = inflight.then(() => Promise.all(batch.map(async ([propId, stages, views]) => {
     if (stages) {
       const body = Object.fromEntries(Object.entries(stages).map(([stage, settings]) => [stage, { settings }]));
       try {
-        saved(project, await api('PATCH', propApi(project, propId), body));
+        saved(ref, await api('PATCH', propApi(ref.id, propId), body));
       } catch (e) {
-        notSaved(project, e, () => {
+        notSaved(ref, e, () => {
           const p = (pending[propId] ||= {});
           for (const [stage, settings] of Object.entries(stages)) p[stage] = { ...settings, ...(p[stage] || {}) };
         });
@@ -534,10 +583,10 @@ export function flushSettings() {
     }
     if (views) {
       try {
-        saved(project, await api('PUT', `${propApi(project, propId)}/images/views`, { views }));
+        saved(ref, await api('PUT', `${propApi(ref.id, propId)}/images/views`, { views }));
       } catch (e) {
         // Refused: the page shows the views the hub has again.
-        if (notSaved(project, e, () => { pendingViews[propId] ||= views; }) && projectId() === project) {
+        if (notSaved(ref, e, () => { pendingViews[propId] ||= views; }) && projectId() === ref.id) {
           reloadProject().catch(() => {});
         }
       } finally {
@@ -586,6 +635,11 @@ export async function pollJobs() {
     const past = polledProject === project ? '' : '&outdated=1';
     jobs = await api('GET', `/api/jobs?project=${encodeURIComponent(project)}${past}`);
   } catch { /* the status poll reports connection problems */ }
+  const named = renameDone();
+  if (named) {        // (its jobs may be listed under the new name already: gone from this answer, not lost)
+    await named;
+    return pollJobs();
+  }
   if (projectId() !== project) return !!jobs;
   if (jobs && seq > jobPollHandled) {
     jobPollHandled = seq;
@@ -1030,11 +1084,12 @@ export async function downloadDirect3d(bold) {
  * refine_settings), saved in the project at once: every refine job of the project sends it.
  */
 export async function setRefine(patch) {
-  const id = projectId();
+  const ref = projectRef();
   Object.assign(store.project.refine, patch);
   emit('project', { hard: false });
-  const saved = await api('PATCH', projectApi(id), { refine: patch });
-  if (projectId() === id) store.project.refine = saved.refine;
+  await renameDone();
+  const saved = await api('PATCH', projectApi(ref.id), { refine: patch });
+  if (projectId() === ref.id) store.project.refine = saved.refine;
 }
 
 /**
@@ -1042,12 +1097,13 @@ export async function setRefine(patch) {
  * used by the jobs started from now on (projects.steps_settings).
  */
 export async function setSteps(stage, model, count) {
-  const id = projectId();
+  const ref = projectRef();
   const steps = store.project.steps ?? {};
   store.project.steps = { ...steps, [stage]: { ...steps[stage], [model]: count ?? undefined } };
   emit('project', { hard: false });
-  const saved = await api('PATCH', projectApi(id), { steps: { [stage]: { [model]: count } } });
-  if (projectId() === id) store.project.steps = saved.steps;
+  await renameDone();
+  const saved = await api('PATCH', projectApi(ref.id), { steps: { [stage]: { [model]: count } } });
+  if (projectId() === ref.id) store.project.steps = saved.steps;
 }
 
 // The Images stage's models that are a download of their own: its route and its key in /api/status.
@@ -1076,8 +1132,8 @@ export async function downloadModel(model) {
 
 // ---- "Made for", "Add collision", "Also save the high poly" (project.export; stages/exportopts.js) ----------
 
-// project id -> {had: the hub's choice, latest: the keys picked since, each as picked last} until the hub has answered
-const engineAsked = {};
+// projectRef().engineAsked, until the hub has answered: {had: its choice, latest: the keys picked since, each as picked
+// last}.
 let engineSent = Promise.resolve();   // the picks on their way to the hub, one after the other
 let engineTurns = 0;      // picks made here: what was asked of the hub before the newest one says nothing
 let rereading = null;
@@ -1109,7 +1165,7 @@ function showExport(id, choice) {
 
 /** Keeps on a project just read what was picked here and the read cannot know (`turn`: engineTurns when asked for). */
 function keepEngine(project, turn = engineTurns) {
-  const asked = engineAsked[project.id];
+  const asked = projectRef(project.id).engineAsked;
   if (asked) project.export = { ...project.export, ...asked.latest };
   else if (turn !== engineTurns) project.export = store.project.export;
 }
@@ -1125,22 +1181,23 @@ const hubExport = async (id) => exportOf(await api('PATCH', projectApi(id), { ex
  * Only that key is sent, so that the other stays what the hub has. A pick the hub does not take goes back to that.
  */
 function pickExport(key, value) {
-  const id = projectId();
-  const asked = (engineAsked[id] ||= { had: exportOf(store.project), latest: {} });
+  const ref = projectRef();
+  const asked = (ref.engineAsked ||= { had: exportOf(store.project), latest: {} });
   const mine = (asked.latest = { ...asked.latest, [key]: value });
   engineTurns++;
-  showExport(id, { [key]: value });
+  showExport(ref.id, { [key]: value });
   engineSent = engineSent.then(async () => {
     let now;
+    await renameDone();
     try {
-      now = asked.had = exportOf(await api('PATCH', projectApi(id), { export: { [key]: value } }));
+      now = asked.had = exportOf(await api('PATCH', projectApi(ref.id), { export: { [key]: value } }));
     } catch (e) {
       toast(`${UNSAVED_PICK[key]} could not be saved: ${e.message || e}`, 'error');
-      now = await hubExport(id).catch(() => asked.had);
+      now = await hubExport(ref.id).catch(() => asked.had);
     }
     if (asked.latest !== mine) return;     // a later pick follows: it says how this ends
-    delete engineAsked[id];
-    showExport(id, now);
+    delete ref.engineAsked;
+    showExport(ref.id, now);
   });
   return engineSent;
 }
@@ -1156,11 +1213,11 @@ export const setHigh = (on) => pickExport('high', on);
 
 /** Takes what the hub has, which another tab may have changed. */
 export function rereadEngine() {
-  const id = projectId();
-  if (!id || engineAsked[id] || rereading) return rereading || Promise.resolve();
+  const ref = projectRef();
+  if (!ref.id || ref.engineAsked || rereading) return rereading || Promise.resolve();
   const turn = engineTurns;
-  rereading = hubExport(id)
-    .then((choice) => { if (turn === engineTurns) showExport(id, choice); })
+  rereading = hubExport(ref.id)
+    .then((choice) => { if (turn === engineTurns) showExport(ref.id, choice); })
     .catch((e) => console.warn('Could not read what the models are made for:', e.message))
     .finally(() => { rereading = null; });
   return rereading;

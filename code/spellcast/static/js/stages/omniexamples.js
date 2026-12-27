@@ -13,6 +13,7 @@ import { replaceProp } from '../actions.js';
 import { dropTarget, h } from '../dom.js';
 import { icon } from '../icons.js';
 import { getProp, jobFor, projectId } from '../store.js';
+import { projectRef } from '../renames.js';
 import { attempt, toast } from '../ui.js';
 import { SLOTS, choosePicture, facingIcon, notAnImage, pastePicture, thumb } from './importpanel.js';
 import { REFINE_SIDES, viewsSignature } from './rules.js';
@@ -42,8 +43,8 @@ export function createExamplesBox(propId, {
   busy = () => false, sides = SLOTS.map((slot) => slot.view), title = TITLE, hint = HINT, note: needsFront = NEEDS_FRONT,
   next = () => null, nextHint = '', onShown = () => {},
 } = {}) {
-  const project = projectId();
-  const url = `${propApi(project, propId)}/omnitexture/examples`;
+  const project = projectRef();
+  const url = () => `${propApi(project.id, propId)}/omnitexture/examples`;
   let shown = [];        // what the hub says the slots show: [{side, path, given}]
   let asked = null;      // examplesKey() of the prop when the hub was last asked
   let reading = 0;       // the newest reading (an older answer is dropped)
@@ -61,7 +62,7 @@ export function createExamplesBox(propId, {
   function took(said) {
     reading += 1;
     shown = Array.isArray(said?.examples) ? said.examples : [];
-    if (said?.prop && projectId() === project) {
+    if (said?.prop && projectId() === project.id) {
       asked = examplesKey(said.prop);      // (what follows from it is on screen already)
       replaceProp(said.prop);
     }
@@ -73,7 +74,7 @@ export function createExamplesBox(propId, {
     const mine = ++reading;
     let said = null;
     try {
-      said = await api('GET', url);
+      said = await api('GET', url());
     } catch {
       return;                              // (the next change of the prop asks again)
     }
@@ -103,8 +104,8 @@ export function createExamplesBox(propId, {
     if (said) took(said);
     else draw();
   }
-  const give = (side, file) => change(side, () => putBytes(`${url}/${side}`, file));
-  const take = (side) => change(side, () => api('DELETE', `${url}/${side}`));
+  const give = (side, file) => change(side, () => putBytes(`${url()}/${side}`, file));
+  const take = (side) => change(side, () => api('DELETE', `${url()}/${side}`));
 
   function card(p, slot, off, marked) {
     const have = shown.find((e) => e.side === slot.view);

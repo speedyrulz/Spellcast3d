@@ -1110,10 +1110,12 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
 
     @app.post("/api/projects/{project}/rename")
     async def rename_project(project: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
-        """{"name"}: name (or rename) the project; its folder gets the new name."""
+        """{"name"}: name (or rename) the project; its folder gets the new name -> the project, and "exports_followed"
+        (rename_project)."""
         if project in hub.busy_projects():
             raise ProjectError(PROJECT_BUSY, 409)
         renamed = await asyncio.to_thread(hub.store.rename_project, project, body.get("name"))
+        hub.jobs.renamed(project, renamed["id"])
         await asyncio.to_thread(hub.game_folders.renamed, project, renamed["id"])
         return renamed
 

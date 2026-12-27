@@ -139,6 +139,7 @@ const { store } = await load('store.js');
 const { cancelJob, completeStages, flushSettings, pollJobs, startForAll } = await load('actions.js');
 const { SHARED, nameList, planForAll, takenOver } = await load('stages/forall.js');
 const { nightPlan } = await load('stages/onego.js');
+const { pending } = await load('pending.js');
 const { takePastErrors } = await load('pasterrors.js');
 const { newTracker, track } = await load('shell/alerts.js');
 const { default: PROJECTION } = await load('stages/projection.js');
@@ -785,6 +786,130 @@ test('the panel\'s button for one prop asks nothing where nothing made by hand i
   await settle();
   assert.deepEqual([buttons(), hub.jobs], [['Cancel', 'Make it again'], []]);
   await press('Cancel');
+});
+
+/** An imported model with a correction stored; `extra`: what was made by hand since. */
+const imported = (extra = {}) => prop('a', { ...extra, name: 'Lamp', mesh: {
+  source: 'mesh/import/lamp.obj', ...extra.mesh,
+  imported: { overrides: { wood: { invert: true } }, materials: [{ name: 'm', maps: [{ key: 'wood', file: 'wood.png', role: 'roughness', confidence: 1 }] }] },
+} });
+/** The 3D stage on that model; again: the corrections the hub was asked to convert it with, in order. */
+async function mountImported(extra) {
+  const at = await mount(MESH, [imported(extra), prop('b')]);
+  const again = [];
+  const asHub = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => {
+    if (!path.endsWith('/mesh/reimport')) return asHub(path, init);
+    again.push(JSON.parse(init.body).overrides);
+    return answer({ ...imported(), name: 'Lamp' });
+  };
+  const button = (label) => at.host.byClass('sv-maplist')[0].parentNode.parentNode.byClass('btn').find((b) => b.textContent === label);
+  const correct = () => at.host.byClass('sv-maplist')[0].byClass('chip').find((b) => b.textContent === 'Invert').click();
+  return { ...at, again, button, correct, done() { globalThis.fetch = asHub; } };
+}
+
+test('an imported model is converted again only after a yes where that loses what was made by hand; Cancel keeps the corrections too', async () => {
+  for (const extra of [{ mesh: { sculpted: 5 } }, { mesh: { refined: { passes: [1536] } } }, { omnitexture: { painted: true } }, { projection: { painted: '1' } }]) {
+    for (const [label, sends] of [['Apply changes', { wood: {} }], ['Back to the guesses', {}]]) {
+      const s = await mountImported(extra);
+      try {
+        s.correct();
+        s.button(label).click();
+        await settle();
+        assert.ok(words().includes('Lamp is a prop you worked on or refined.'), `${label} ${JSON.stringify(extra)}`);
+        assert.match(words(), /^Convert this 3D model again\?.*Its clean meshes, Omni-Texture and bake are then out of date\./);
+        assert.deepEqual(buttons(), ['Cancel', 'Convert it again']);
+        s.button(label).click();         // (a second click asks nothing more)
+        await settle();
+        assert.equal(document.body.all((e) => e.tagName === 'DIALOG' && e.open).length, 1);
+        await press('Cancel');
+        assert.deepEqual([s.again, toasts(), s.button('Apply changes').hidden], [[], [], false]);
+        s.button(label).click();
+        await settle();
+        await press('Convert it again');
+        assert.equal(s.again.length, 1);
+        assert.deepEqual(Object.keys(s.again[0]), Object.keys(sends));
+        assert.match(toasts().join(), label === 'Back to the guesses' ? /Converted Lamp again with the first guesses\. Your corrections are gone\./
+          : /Converted Lamp again with your corrections\./);
+      } finally {
+        s.done();
+      }
+    }
+  }
+});
+
+test('an imported model nobody worked on is converted again without a question', async () => {
+  const s = await mountImported();
+  try {
+    s.button('Back to the guesses').click();
+    await settle();
+    assert.equal(dialog(), undefined);
+    assert.deepEqual(s.again, [{}]);
+  } finally {
+    s.done();
+  }
+});
+
+test('an imported model sculpted a moment ago: the stroke is saved first, then asked about; unsaved, nothing is replaced', async () => {
+  const s = await mountImported();
+  let saves = false;
+  const stroke = async () => {
+    if (!saves) return;
+    pending.delete(stroke);
+    onHub('a').mesh.sculpted = 5;
+  };
+  pending.add(stroke);
+  try {
+    s.button('Back to the guesses').click();
+    await settle();
+    assert.equal(dialog(), undefined);
+    assert.match(toasts().join(), /painted or sculpted is not saved yet, so nothing was started/);
+    assert.deepEqual(s.again, []);
+    saves = true;
+    s.button('Back to the guesses').click();
+    await settle();
+    assert.match(words(), /Convert this 3D model again\?/);
+    await press('Cancel');
+    assert.deepEqual(s.again, []);
+
+    // A stroke made while the page asked the hub is asked about as well.
+    delete onHub('a').mesh.sculpted;
+    const asHub = globalThis.fetch;
+    globalThis.fetch = async (path, init = {}) => {
+      const got = await asHub(path, init);
+      if (path === '/api/projects/Props') { globalThis.fetch = asHub; pending.add(stroke); }
+      return got;
+    };
+    s.button('Back to the guesses').click();
+    await settle();
+    assert.match(words(), /Convert this 3D model again\?/);
+    await press('Cancel');
+    assert.deepEqual(s.again, []);
+  } finally {
+    pending.delete(stroke);
+    s.done();
+  }
+});
+
+test('another project opened while the model is converted: nothing of it is shown there', async () => {
+  const s = await mountImported();
+  let go;
+  const held = globalThis.fetch;
+  globalThis.fetch = async (path, init) => {
+    if (path.endsWith('/mesh/reimport')) await new Promise((resolve) => { go = resolve; });
+    return held(path, init);
+  };
+  try {
+    s.button('Back to the guesses').click();
+    await settle();
+    store.project = { id: 'Other', name: 'Other', props: [prop('a', { name: 'Rug' })], ui: {} };
+    go();
+    await settle();
+    assert.equal(get('a').name, 'Rug');
+    assert.deepEqual(toasts(), []);
+  } finally {
+    s.done();
+  }
 });
 
 test('with nothing made by hand the buttons do what they did', async () => {

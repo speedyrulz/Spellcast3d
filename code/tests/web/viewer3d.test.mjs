@@ -195,6 +195,7 @@ test('a ray through a glow finds the model, never the glow; a glow near the came
 // ---- the shared viewer itself, with stand-ins for what needs a graphics card -----------------------------------
 
 const { viewer } = await import(new URL('js/viewer3d.js', STATIC));
+const { emit } = await import(new URL('js/store.js', STATIC));
 
 /** The viewer with a camera and controls but no renderer, and `urls` (two: all its cache keeps) in it as models. */
 function rig(urls) {
@@ -672,4 +673,18 @@ test('a blended material writes depth, so a model\'s near surfaces hide its far 
 
   blendWithDepth(blended);
   assert.ok(blended.alphaTest * 255 <= 0.5, 'twice is once');
+});
+
+test('the project is renamed: the models kept are found under its new name, with what is painted on them, no other project\'s', async () => {
+  const [own, other] = ['/files/My%20props/props/p_1/a.glb?v=1', '/files/Props/props/p_1/a.glb?v=1'];
+  rig([own, other]);
+  const [mine, theirs] = [viewer.cache.get(own), viewer.cache.get(other)];
+  mine.userData.paint = { dispose() {} };
+  await viewer.show(own, 'glb');
+  emit('renamed', { was: 'My props', now: 'Tavern #2' });
+  assert.equal(await viewer.show('/files/Tavern%20%232/props/p_1/a.glb?v=1', 'glb', { keepView: true }), true);
+  assert.equal(viewer.current, mine);
+  assert.deepEqual([...viewer.cache.values()].sort((a) => (a === mine ? 1 : -1)), [theirs, mine]);
+  assert.equal(viewer.cache.get(other), theirs);
+  assert.equal(viewer.cache.has(own), false, 'a project of the old name loads its own');
 });

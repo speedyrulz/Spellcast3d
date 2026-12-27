@@ -17,9 +17,10 @@ import {
   boxesOf, draftOf, emit, getProp, imageTool, jobFor, projectId, store, toolName, toolStatus,
 } from '../store.js';
 import {
-  addProp, addReferences, downloadModel, loadModels, queueSettings, reloadProject, removeImage, removeReferences,
+  addPropWith, addReferences, downloadModel, loadModels, queueSettings, reloadProject, removeImage, removeReferences,
   restoreImage, savePicture, saveViewport, selectImage, startJob, updateUi, uploadImages, warmTool,
 } from '../actions.js';
+import { projectRef } from '../renames.js';
 import { field, progressBar, rowField, segmented, seedInput, sliderField, spinner, toggle } from '../controls.js';
 import { ShellRefusal, attempt, dialogOpen, modal, toast } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
@@ -484,16 +485,16 @@ function buildChooser(prop) {
    */
   async function importFolder() {
     if (picked || screen !== self) return;
-    const pid = projectId();   // the props go here, whatever project is open once the folder is picked
+    const project = projectRef();   // the props go here, whatever project is open once the folder is picked
     picked = true;
     folder.disabled = true;
     try {
       const chosen = await attempt(() => api('POST', '/api/pick-folder'));
       if (!chosen?.folder) return;
-      const made = await attempt(() => api('POST', `${projectApi(pid)}/import-folder`, { folder: chosen.folder }));
+      const made = await attempt(() => api('POST', `${projectApi(project.id)}/import-folder`, { folder: chosen.folder }));
       if (!made) return;
-      if (projectId() === pid) await attempt(() => reloadProject());
-      if (made.props?.length && projectId() === pid) ctx?.select(made.props[0].id);
+      if (projectId() === project.id) await attempt(() => reloadProject());
+      if (made.props?.length && projectId() === project.id) ctx?.select(made.props[0].id);
       const said = (made.props || []).map((m) => `${m.name}${m.sides?.length ? ` (${m.sides.map((v) => VIEWS[v].short).join(', ')})` : ''}`);
       toast([
         made.props?.length ? `Imported ${plural(made.props.length, 'prop')}: ${said.join(' · ')}.` : 'No prop was imported.',
@@ -513,7 +514,7 @@ function buildChooser(prop) {
   async function importProps(files) {
     if (picked || screen !== self) return;
     const groups = groupPropFiles(files);
-    const pid = projectId();   // all of them go here, also when another project is opened meanwhile
+    const at = projectRef();   // all of them go here, also when another project is opened meanwhile
     picked = true;   // no card is taken meanwhile
     folder.disabled = true;
     const made = [];
@@ -525,8 +526,7 @@ function buildChooser(prop) {
         if (g.files.length > MAX_IMPORT) skipped.push(`${g.name}: ${g.files.length - MAX_IMPORT} more than ${MAX_IMPORT}`);
         const sides = own.some((f) => f.side) ? own.map((f) => f.side) : null;
         try {
-          const fresh = await addProp(g.name, pid);
-          await uploadImages(fresh.id, own.map((f) => f.file), null, own.length > 1 ? sides : null, pid);
+          const fresh = await addPropWith(g.name, own.map((f) => f.file), own.length > 1 ? sides : null, at);
           made.push({ id: fresh.id, name: fresh.name, sides: own.map((f) => f.side).filter(Boolean) });
         } catch (e) {
           console.warn(e);
@@ -537,7 +537,7 @@ function buildChooser(prop) {
       picked = false;
       folder.disabled = false;
     }
-    if (made.length && projectId() === pid) {
+    if (made.length && projectId() === at.id) {
       await attempt(() => reloadProject());
       ctx?.select(made[0].id);
     }
@@ -973,6 +973,7 @@ function buildBench(prop) {
    * of the prop's Shape, for the markers to paint on and Re-Render Viewport to make pictures from (`blank`).
    */
   let shownPicture = null;
+  let shownSrc = null;
   let blank = false;
   let shift = 0;        // a tileable picture is shown moved by this much of its size, right and down (-0.5 .. 0.5)
   function renderPicture(p) {
@@ -980,8 +981,16 @@ function buildBench(prop) {
     const src = img.chosen ? boxFile(p, img.chosen, 'images') : '';
     const [w, hh] = [settings().width || 1024, settings().height || 1024];
     stageEl.classList.toggle('has-image', !!img.chosen);
-    const key = `${src}|${mode}|${thumbUrl(p, 'mesh')}|${w}x${hh}|${shift}`;
-    if (key === shownPicture) return;
+    // Without the project's name: after a rename the picture, and the mask drawn on it, stay. Only its URL is new.
+    const key = `${src}|${mode}|${thumbUrl(p, 'mesh')}|${w}x${hh}|${shift}`.replace(/\/files\/[^/]*\//g, '');
+    const newUrl = src !== shownSrc;
+    shownSrc = src;
+    if (key === shownPicture) {
+      if (!newUrl || !src) return;
+      tiling.style.setProperty('--tile', `url("${src}")`);
+      if (picture.firstChild?.tagName === 'IMG') picture.firstChild.setAttribute('src', src);
+      return;
+    }
     shownPicture = key;
     const shown = img.chosen ? h('img', { class: 'sv-picture-img', src, alt: p.name || 'Chosen picture', draggable: 'false' }) : null;
     const own = !shown && !p.draft && p.mesh?.imported;
@@ -1798,12 +1807,12 @@ function buildBench(prop) {
     const taken = new Set((store.project?.props || []).map((x) => x.name));
     let name = circled && !taken.has(base) ? base : null;
     for (let n = 2; !name; n += 1) if (!taken.has(`${base} ${n}`)) name = `${base} ${n}`;
+    const at = projectRef();
     await attempt(async () => {
       const got = await fetch(boxFile(p, path, 'images'));
       if (!got.ok) throw new Error('That picture could not be read. Reload the page and try again.');
       const blob = await got.blob();
-      const made = await addProp(name);
-      await uploadImages(made.id, [new File([blob], 'picture.png', { type: blob.type || 'image/png' })]);
+      const made = await addPropWith(name, [new File([blob], 'picture.png', { type: blob.type || 'image/png' })], null, at);
       emit('pulse-prop', { id: made.id });
       toast(`“${made.name}” is a prop of its own now.`, 'success', 2250);
     });
@@ -1998,9 +2007,9 @@ let draftError = null;   // why the hub gave no draft (shown with "Try again" in
  */
 function ensureDraft() {
   if (draftOf()) return Promise.resolve(draftOf());
-  const pid = projectId();
-  draftRequest ||= api('POST', `${projectApi(pid)}/draft`).then((prop) => {
-    if (projectId() === pid && !draftOf()) {
+  const project = projectRef();
+  draftRequest ||= api('POST', `${projectApi(project.id)}/draft`).then((prop) => {
+    if (projectId() === project.id && !draftOf()) {
       store.project.props.push(prop);
       emit('project', { hard: true });
     }
@@ -2014,11 +2023,11 @@ function ensureDraft() {
  * pictures fill it when they arrive) and gives a new, empty draft. A hub that keeps a busy draft refuses.
  */
 async function nextDraft(draft) {
-  const pid = projectId();
-  const fresh = await api('POST', `${projectApi(pid)}/draft`);
+  const project = projectRef();
+  const fresh = await api('POST', `${projectApi(project.id)}/draft`);
   if (fresh.id === draft.id) throw new ShellRefusal(ON_ITS_WAY);
   if (screen?.id === draft.id) screen.draft = false;   // it goes on as a prop in the list; the workbench moves on
-  if (projectId() === pid) await reloadProject();
+  if (projectId() === project.id) await reloadProject();
   return fresh;
 }
 

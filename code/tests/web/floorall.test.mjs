@@ -142,7 +142,7 @@ registerHooks({
 const { viewer } = await import(VIEWER);
 const load = (path) => import(new URL(`../../spellcast/static/js/${path}`, import.meta.url));
 const { on, store } = await load('store.js');
-const { placementsSaved } = await load('actions.js');
+const { placementsSaved, renameProject } = await load('actions.js');
 const { holdMadeFor } = await load('stages/exportopts.js');
 const { canGoBack, listed } = await load('stages/floorall.js');
 const { default: PIVOTS } = await load('stages/pivots.js');
@@ -196,6 +196,10 @@ globalThis.fetch = async (path, init = {}) => {
       return reply({ detail: 'There is nothing to put back.' }, 409);
     }
     return reply(putBack());
+  }
+  if (path === `${url}/rename`) {
+    Object.assign(hub.data, { id: sent.name, name: sent.name });
+    return reply(hub.data);
   }
   if (path === url) {
     hub.reads += method === 'GET' ? 1 : 0;
@@ -450,6 +454,25 @@ test('Ctrl+Z takes back what was done last: the drag after the press first, then
   assert.deepEqual(viewer.placed, at(0, 0, 0));
   assert.equal(stage.offers(), null);
   assert.equal(undo(), false, 'nothing more to take back');
+});
+
+test('the project renamed after the press: Ctrl+Z still takes it back, and not in a new project of the old name', async () => {
+  const stage = await open(three(), PLAN);
+  choose(await stage.press(), 'Move 2 props');
+  await idle(stage);
+  const was = hub.data.id;
+  const now = `Tavern-${was}`;
+  await renameProject(now);
+  await settle();
+  const [mine, theirs] = [store.project, { ...copy(store.project), id: was, name: was }];
+  store.project = theirs;
+  assert.equal(undo(), false);
+  store.project = mine;
+  hub.sent = [];
+  assert.ok(undo());
+  await idle(stage);
+  assert.deepEqual([hub.sent, store.project.id, store.project.props.map((p) => p.placement)],
+    [[['POST floor/undo']], now, [null, at(0, 3, 0), FLOOR]]);
 });
 
 test('a drag of a prop no longer on screen: the press goes back first, and that prop still can after it', async () => {

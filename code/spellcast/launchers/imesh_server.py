@@ -230,6 +230,27 @@ def _file_signature(path: Path) -> tuple[str, int, int]:
     return os.path.normcase(str(path)), stat.st_mtime_ns, stat.st_size
 
 
+def _same_file(before: tuple[str, int, int], now: tuple[str, int, int]) -> bool:
+    """Whether two signatures are of one version of one file. Its project may have been renamed in between: then it has
+    the same place, time and size in another project's folder, and is gone from the old one (a copy of a project leaves
+    the first where it was)."""
+    if before == now:
+        return True
+    if PROJECTS_ROOT is None or before[1:] != now[1:]:
+        return False
+    root = Path(os.path.normcase(str(PROJECTS_ROOT)))
+    try:
+        places = [Path(path).relative_to(root).parts[1:] for path, *_ in (before, now)]
+    except ValueError:
+        return False
+    if places[0] != places[1]:
+        return False
+    try:
+        return _file_signature(Path(before[0])) != before
+    except OSError:
+        return True
+
+
 def _unreadable(path: Path, exc: Exception) -> HTTPException:
     return HTTPException(422, f"Instant Meshes could not use {path.name}; the file may be damaged. "
                               f"Try generating the 3D mesh again. (Details: {exc})")
@@ -506,12 +527,13 @@ def add_spellcast_routes(app: FastAPI, registry: SessionRegistry) -> None:
         signature = _file_signature(src)
         if req.reuse in opened:
             loaded_from, previous = opened.pop(req.reuse)
-            if loaded_from == signature and registry.get(req.reuse) is previous and previous.ready:
-                opened[req.reuse] = (loaded_from, previous)
+            same = _same_file(loaded_from, signature)
+            if same and registry.get(req.reuse) is previous and previous.ready:
+                opened[req.reuse] = (signature, previous)
                 return {"session_id": req.reuse, "viewer_path": f"/viewer?session={req.reuse}",
                         "reused": True, "replaced": None, "lost_strokes": False}
             # The prop's mesh was regenerated (or the session died): its strokes fit a mesh that is gone.
-            replaced = "mesh_changed" if loaded_from != signature else "gone"
+            replaced = "mesh_changed" if not same else "gone"
             forget(req.reuse)
             await registry.close_session(req.reuse)
         elif req.reuse:

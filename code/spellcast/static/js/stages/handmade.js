@@ -139,12 +139,14 @@ const ONE = {
   retopo: { title: 'Make these clean meshes again?',
     message: 'What you shaped is replaced. A painted bake is then out of date, and baking again replaces the painting.' },
 };
+// ... and before an imported model is converted again (modelimport.js), which loses the same as making a 3D model again.
+const CONVERT = { ...ONE.mesh, title: 'Convert this 3D model again?', ok: 'Convert it again' };
 
 /**
  * Whether the panel's button for one prop ("Make 3D again", "Make it again") may do its work: asked first where that
  * would replace something made by hand, by the same rules as above; else it does what it did.
  */
-export async function mayMakeOne(stage, id) {
+export async function mayMakeOne(stage, id, words = ONE[stage]) {
   if (asking) return false;
   asking = true;
   try {
@@ -155,12 +157,19 @@ export async function mayMakeOne(stage, id) {
     const risk = await riskNow(work);
     if (!risk || projectId() !== project) return false;
     if (!risk(id)) return true;
-    const { title, message } = ONE[stage];
-    return await confirmDialog({ title, ok: 'Make it again', danger: true,
+    const { title, message, ok = 'Make it again' } = words;
+    return await confirmDialog({ title, ok, danger: true,
       message: [`${prop.name} is a prop you ${work.words}.`, message] }) && projectId() === project;
   } finally {
     asking = false;
   }
+}
+
+/** The same for "Apply changes" and "Back to the guesses" of an imported model, which replace it at once. */
+export async function mayConvert(id) {
+  do if (!(await mayMakeOne('mesh', id, CONVERT))) return false;
+  while (savesOnTheirWay.size);      // (sculpted while the page asked the hub: asked about that too)
+  return true;
 }
 
 /** The question where hand-made work is at stake -> {withHand}, or null. */
