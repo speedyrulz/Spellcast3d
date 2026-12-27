@@ -60,6 +60,12 @@ there.
 *Tangent basis*, the hard edges, *Repack UVs*, the height map and the two *Also write* settings are under **Advanced**. Once a prop's bake is fresh, the save buttons lead
 and the settings fold away.
 
+A bake stays as it was made. When you change **Texture size** or **Quality** afterwards, the panel says so, for
+example *Baked at 4K, now set to 1K: bake again to use it*, and the [export check](#check-these-props) names the prop.
+The tile stays green, and **Bake N props** and the night run don't bake it again: press **Bake again** for that prop.
+One case is not listed: a 2K bake of a prop set to 4K, because opening a project from before 4K became the default
+changes a 2K setting to 4K once.
+
 ### The same settings for all props
 
 **Use these settings for all props**, at the end of the bake settings, gives every other prop this prop's settings,
@@ -231,14 +237,16 @@ messages and **Replace them…** that follow are about this prop only.
 
 ### Check these props
 
-**Export all** saves what each prop has, an out-of-date bake too. The Export page names the props worth a look, the
-worst first:
+**Export all** saves what each prop has, an out-of-date bake too. The Export page names the props worth a look, and
+those with a picture but no 3D model, which it can't save, the worst first:
 
 | Listed as | A click on the name opens the prop in |
 |---|---|
+| **No 3D model yet, so not exported**: the prop has a picture, but nothing to save | 3D |
 | **Bake out of date** | Projection, or Retopo while its clean mesh can't be baked |
 | **Only the heavy 3D model**: no clean mesh, while other props have one | Retopo |
 | **Clean mesh, but no bake** | Projection, or Retopo while its clean mesh can't be baked |
+| **Texture size or Quality changed since the bake** (see [Settings](#settings)) | Projection |
 | **LODs missing** | Projection |
 | **Baked, but check it** (see [Bakes that need a look](#bakes-that-need-a-look)) | Projection |
 | **Clean mesh, but check it** (see [Clean meshes that need a look](Stage-4-Retopo#clean-meshes-that-need-a-look)) | Retopo |

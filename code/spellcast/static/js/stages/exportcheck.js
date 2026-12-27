@@ -1,6 +1,6 @@
 // The Export page's check (export.js): Export all saves what each prop has, an out-of-date bake too, so this names the
-// props worth a look, grouped by reason, the worst first. It only reads and never holds the saving back. A click on a
-// name goes to that prop in the stage that fixes it. Nothing shows while all is well. The rules are the other stages'
+// props worth a look, and those it can't save for want of a 3D model, grouped by reason, the worst first. It only reads
+// and never holds the saving back. A click on a name goes to that prop in the stage that fixes it. Nothing shows while all is well. The rules are the other stages'
 // own (rules.js, bakedoubt.js, modeldoubt.js), and the floor is the hub's to measure (floorcheck.js).
 
 import { h, plural } from '../dom.js';
@@ -8,6 +8,7 @@ import { icon } from '../icons.js';
 import { skippedStages } from '../shell/stages.js';
 import { emit, projectId } from '../store.js';
 import { bakeDoubt } from './bakedoubt.js';
+import { bakeSettingsChange } from './bakesettings.js';
 import { offFloor } from './floorcheck.js';
 import { cleanMeshDoubts, mayBeStretched } from './modeldoubt.js';
 import { bakeFresh, finishedStage, lodsMissing, meshFresh, retopoFresh, retopoSkipped, tileable } from './rules.js';
@@ -43,6 +44,10 @@ const REASONS = [
     has: (p) => !retopoSkipped(p) && !p.projection?.glb && !!p.retopo?.obj,
   },
   {
+    id: 'settings', words: 'Texture size or Quality changed since the bake', stage: () => 'projection',
+    has: (p) => !!bakeSettingsChange(p),
+  },
+  {
     id: 'lods', words: 'LODs missing', stage: () => 'projection',
     has: (p, { warnings }) => baked(p) && bakeFresh(p) && lodsMissing(p).length > 0 && !lodsSaid(p, warnings),
   },
@@ -65,9 +70,9 @@ const STAGE_WORDS = { mesh: '3D', retopo: 'Retopo', projection: 'Projection', pi
 
 /**
  * What is worth a look among `boxes` (props) before their saved files are used: [{id, words, props: [{id, name,
- * stage: the one that fixes it}]}], the worst reason first, empty groups left out. Only props Export all saves, and no
- * tileable textures. warnings: the saving's own, which are not said again. off: the ids of the props no longer on the
- * floor (floorcheck.js). The last groups: props without a real-world height while others have one (its box is on the
+ * stage: the one that fixes it}]}], the worst reason first, empty groups left out. No tileable textures, and only props
+ * Export all saves, but for the first group: a picture and no 3D model, so nothing to save. warnings: the saving's own,
+ * which are not said again. off: the ids of the props no longer on the floor (floorcheck.js). The last groups: props without a real-world height while others have one (its box is on the
  * Export page), and props that share a name (samenames.js).
  */
 export function exportCheck(boxes, warnings = [], off = new Set()) {
@@ -78,6 +83,11 @@ export function exportCheck(boxes, warnings = [], off = new Set()) {
     id, words, props: saved.filter((p) => has(p, about)).map(entry(stage)),
   }));
   const bare = saved.filter((p) => p.height_m == null);
+  // (these have nothing to save, so they are not among `saved`; a picture without a model is easily taken for done)
+  groups.unshift({
+    id: 'nomodel', words: 'No 3D model yet, so not exported',
+    props: boxes.filter((p) => !tileable(p) && !!p.images?.chosen && !finishedStage(p)).map(entry(() => 'mesh')),
+  });
   groups.push({
     id: 'height', words: 'No real-world height, unlike the others',
     props: bare.length < saved.length ? bare.map(entry(() => 'export')) : [],

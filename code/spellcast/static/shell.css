@@ -432,6 +432,8 @@ pre.log {
    under the last one scroll together: with more props than fit, the "+" comes at the end of the list, well
    away from the buttons at the bottom (the space under it keeps it off them when scrolled to the end). */
 .props { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* "4 need a look" over the list, with the button to the next one (needslook.js). */
+.props-look { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 0 4px 2px; font-size: 12.5px; color: var(--text-2); }
 .props-scroll {
   position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
   /* Room on the left for the "+" to shake in when it refuses, and for the cards of a deck beside its picture (the

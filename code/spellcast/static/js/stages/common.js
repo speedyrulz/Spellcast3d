@@ -95,8 +95,10 @@ export function completeStage(stage) {
  * is done for the props together first. `forAll`: that button could do this prop too. Where it could not, the panel's
  * button does not wait: nothing else there could make this prop. `made`: the prop has a result in the stage already, an
  * out-of-date one too. Then it does not wait either, also after a reload: to make one bad result again is no batch.
+ * With Settings' "Always show the buttons for one prop" on, it waits for none of this: the artist tries one prop first.
  */
-export const forOneShows = (stage, forAll = true, made = false) => store.completed[stage] === true || !forAll || made;
+export const forOneShows = (stage, forAll = true, made = false) => store.settings?.one_prop_buttons === true
+  || store.completed[stage] === true || !forAll || made;
 
 /** Some prop's work in `stage` is still to do, or being done, by its button over the call to action (rowAction). */
 export function rowUnfinished(stage) {

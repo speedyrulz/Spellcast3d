@@ -29,6 +29,7 @@ import {
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt } from './bakedoubt.js';
+import { bakeSettingsChange } from './bakesettings.js';
 import { forAllButton } from './forall.js';
 import { sparingHandWork } from './handmade.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
@@ -118,7 +119,10 @@ function buildProp(prop) {
   const id = prop.id;
   const cur = () => getProp(id) || prop;
   const settings = () => cur().projection?.settings || {};
-  const set = (patch) => queueSettings(id, 'projection', patch);
+  const set = (patch) => {
+    queueSettings(id, 'projection', patch);
+    if ('texture_size' in patch || 'quality' in patch) emit('prop', cur());    // the line under "Bake again" follows
+  };
   const s = settings();
 
   // ---- left: preview -------------------------------------------------------------------------
@@ -384,7 +388,8 @@ function buildProp(prop) {
     lods.sync(p);
     forAll.sync(p);
     toDo = lodsToDo(p);      // (its LODs do not wait for the others' bakes: "Bake again" stays in reach meanwhile)
-    bakeRow.hidden = bakeBtn.hidden = !toDo && !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'));
+    const changed = bakeSettingsChange(p);      // (that line says "bake again": its button is there, no batch would do it)
+    bakeRow.hidden = bakeBtn.hidden = !toDo && !forOneShows('projection', !bakeFresh(p) || rowUnfinished('projection'), !!changed);
     bakeBtn.disabled = againBtn.disabled = starting || !!j || !!reason || !gateOpen(toolGate('projection'));
     bakeBtn.classList.toggle('working', !!j);
     bakeLabel.textContent = j ? (j.phase === 'running' ? 'Baking…' : 'Waiting…')
@@ -404,8 +409,8 @@ function buildProp(prop) {
     settingsTitle.hidden = !fresh;
     if (fresh !== wasFresh) bakeSettings.open = !fresh;
     wasFresh = fresh;
-    why.hidden = !reason || !!j;
-    why.textContent = reason;
+    why.textContent = reason || changed;
+    why.hidden = !why.textContent || !!j;
     gate.sync();
     error.sync(p);
     busy.sync(p, HELD);

@@ -4,6 +4,7 @@
   "open_browser": true,
   "gpu_exclusive": true,
   "keep_awake": true,
+  "one_prop_buttons": false,
   "skip_stages": [],
   "forge":   {"ckpt_dirs": [], "extra_args": []},
   "pixal3d": {"low_vram": "auto", "attn_backend": "auto", "sage": "auto", "int8": "auto", "coarse_exact": true,

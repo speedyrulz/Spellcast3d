@@ -67,6 +67,12 @@ const AGAIN = {
   words: 'OmniTex it again',
   title: 'Qwen-Image paints this prop’s Omni-Texture anew (the one it has now is replaced)',
 };
+// The same button on a prop no job has painted yet (there only with "Always show the buttons for one prop").
+const FIRST = {
+  words: 'OmniTex it',
+  title: 'Qwen-Image paints an Omni-Texture for this prop alone. It needs a Front picture to go by: add one at the top '
+    + 'of this panel.',
+};
 // Beside it, by the prop's Detail: that detail given to the texture the 3D stage made, with Qwen-Image left out
 // (the job's from_model: adapters/omnitexture.py FROM_MODEL). None while Detail is "Original".
 const OWN = {
@@ -745,7 +751,10 @@ function buildProp(prop) {
         if (said?.busy && readiedToMask === asked) readiedToMask = asked - READY_TO_MASK_MS + READY_RETRY_MS;
       });
     }
-    const says = masking ? MASKED : AGAIN;
+    const made = !!p.omnitexture?.glb && !omniOwn(p);
+    // (asked for by the switch: the prop may be painted here before the button for all props has done its work)
+    const first = !made && store.settings?.one_prop_buttons === true;
+    const says = masking ? MASKED : first ? FIRST : AGAIN;
     if (againWords.textContent !== says.words) {
       againWords.textContent = says.words;
       againBtn.title = says.title;
@@ -755,15 +764,16 @@ function buildProp(prop) {
     // "Render Masked" for whatever is masked - on a prop's own 3D model too -, else the whole Omni-Texture anew
     // for a chosen prop that has one, out of date or not; that and the button beside it are for this prop alone, so
     // on a prop no job has painted yet they wait until "Omni-Texture the chosen" did its work (common.forOneShows).
+    // With the switch on such a prop has its own button at once, once its 3D model is there.
     const idle = !jobFor('omnitexture', id) && canRun();
-    const made = !!p.omnitexture?.glb && !omniOwn(p);
     const forOne = omniChosen(p) && forOneShows('omnitexture', go.offered(), made);
-    againBtn.hidden = !idle || !(masking || (forOne && made));
+    againBtn.hidden = !idle || !(masking || (forOne && (made || (first && !!p.mesh?.glb && !tileable(p)))));
     againBtn.disabled = starting || (masking ? mask.working() : !omniFront(p));
     const kind = omniDetailAsked(p);
     const own = OWN[kind];
     // (no texture of its own: nothing to make finer)
-    ownBtn.hidden = !idle || masking || !forOne || !own || !meshTextured(p);
+    // (never the only button of a prop no job has painted: it would leave Qwen-Image out for good)
+    ownBtn.hidden = !idle || masking || !forOne || !own || !meshTextured(p) || (first && againBtn.hidden);
     if (own) {
       const ready = detailReady(kind);
       ownWords.textContent = own.words;

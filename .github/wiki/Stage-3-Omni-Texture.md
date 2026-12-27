@@ -21,7 +21,10 @@ with the texture it already has.
 
 Once every chosen prop has its result, the button reads **Omni-Texture the chosen again** and asks before painting
 them anew. For one prop, use **OmniTex it again** in its panel on the right. It is there as soon as the
-prop has an Omni-Texture.
+prop has an Omni-Texture and its tile says **Include**.
+
+With *Settings → Advanced → Always show the buttons for one prop* on, an included prop that isn't painted yet has
+**OmniTex it** there once it has its 3D model: the same painting, for that prop alone.
 
 ### The pictures it goes by
 
@@ -73,7 +76,7 @@ paintings are enlarged.
 - A result made with detail has a switch on its **Detail** row that shows it with or without.
 
 For a chosen prop with an Omni-Texture, **Upscale its original** or **Detail its original** (next to *OmniTex it
-again*, by the Detail you picked) leaves Qwen-Image out: the texture the 3D stage gave the model is made finer and put
+again*, or next to *OmniTex it* for one not painted yet, by the Detail you picked) leaves Qwen-Image out: the texture the 3D stage gave the model is made finer and put
 back on. It replaces the prop's Omni-Texture.
 
 ## Reviewing the result

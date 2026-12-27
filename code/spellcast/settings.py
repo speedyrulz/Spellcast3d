@@ -75,6 +75,8 @@ _CHECKS: list[tuple[tuple[str, ...], Callable[[Any], bool], str]] = [
     (("open_browser",), _is_bool, "true or false"),
     (("gpu_exclusive",), _is_bool, "true or false"),
     (("keep_awake",), _is_bool, "true or false"),     # no sleep while a job is at work (awake.py)
+    # The page's button for the one prop on screen shows from the start, in every stage (static/js/stages/common.js)
+    (("one_prop_buttons",), _is_bool, "true or false"),
     # The stages the page's buttons pass over: how the artist works, in every project (paths.SKIPPABLE_STAGES)
     (("skip_stages",), lambda v: _is_str_list(v) and set(v) <= set(paths.SKIPPABLE_STAGES),
      f"a list of: {', '.join(paths.SKIPPABLE_STAGES)}"),

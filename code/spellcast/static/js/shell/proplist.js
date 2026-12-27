@@ -33,6 +33,7 @@ import { VIEW_ORDER, effectiveViews, tileable } from '../stages/rules.js';
 import { nameTaken } from '../stages/samenames.js';
 import { VIEWS } from '../stages/slicer.js';
 import { RIPPLE_MS, SWIPE, fullMotion, pop, ring, ripple, settle, slideIn } from './anim.js';
+import { needsLook, needsLookLine, nextToLook } from './needslook.js';
 import { hideTip, menuOpen, retip, showTip, tipShown } from './popups.js';
 
 // idle: nothing done here yet and nothing queued; waiting: queued (or waiting for its tool to install);
@@ -115,11 +116,11 @@ export function boxNumbers(texts, offer) {
 }
 
 /**
- * handlers: {select(id), pick(id)?, sizes(id, numbers, places)?, choose(id, value)?}: pick is a click (or Enter / Space)
- * on a tile, select otherwise; sizes, typing in the number boxes on it; choose, a click on one of the buttons on it.
- * Returns the
- * list: {el, list, scroller, tail, render(ctx, view, shownId), tile(id), reveal(id, smooth)}. `tail`: what follows
- * the last tile in the scrolling list (the column's "+").
+ * handlers: {select(id), pick(id)?, sizes(id, numbers, places)?, choose(id, value)?, look()?}: pick is a click (or
+ * Enter / Space) on a tile, select otherwise; sizes, typing in the number boxes on it; choose, a click on one of the
+ * buttons on it; look, the button over the list (needslook.js). Returns the
+ * list: {el, list, scroller, tail, render(ctx, view, shownId), tile(id), reveal(id, smooth), nextToLook(after)}.
+ * `tail`: what follows the last tile in the scrolling list (the column's "+").
  */
 export function createPropList(handlers) {
   const list = h('div', { class: 'props-list', role: 'list', 'aria-label': 'Your props' });
@@ -127,7 +128,10 @@ export function createPropList(handlers) {
   const tail = h('div', { class: 'props-tail' });
   // The tiles and what follows them scroll together: the "+" is always right under the last prop.
   const scroller = h('div', { class: 'props-scroll' }, list, empty, tail);
-  const el = h('div', { class: 'props' }, scroller);
+  const look = needsLookLine(() => handlers.look?.());
+  const el = h('div', { class: 'props' }, look.el, scroller);
+  let order = [];            // every prop's id, as listed
+  const looking = new Set(); // those worth a look in the stage on screen
   const tiles = new Map();   // prop id -> tile record
   const pick = (id) => (handlers.pick || handlers.select)(id);
   let shownProject = null;  // the project the tiles belong to
@@ -560,6 +564,8 @@ export function createPropList(handlers) {
         .then(() => t.el.remove());
     }
     const earned = [];
+    order = props.map((p) => p.id);
+    looking.clear();
     // One tab stop for the whole list (the prop in use, else the first): the arrow keys walk the props.
     const stop = ctx.selectedId || (shownId && ids.has(shownId) ? shownId : props[0]?.id);
     let prev = null;
@@ -625,6 +631,7 @@ export function createPropList(handlers) {
       } catch (e) {
         console.error(e);
       }
+      if (needsLook(st) && !view.nothingToDo?.(prop)) looking.add(prop.id);
       paintSizes(t, offer);
       paintChoice(t, options);
       const had = t.badgeKind;
@@ -637,6 +644,7 @@ export function createPropList(handlers) {
         else pop(t.badge);
       }
     }
+    look.sync(looking.size);
     if (earned.length) popEarned(earned, ctx.moving);
   }
 
@@ -668,6 +676,8 @@ export function createPropList(handlers) {
     tail,
     render,
     tile: tileOf,
+    /** The next prop after `after` that needs a look (needslook.js), or null. */
+    nextToLook: (after) => nextToLook(order, looking, after),
     /** A ring around the tile, twice: what the prop is has just changed. */
     pulse(id) {
       ring(tileOf(id), 2);

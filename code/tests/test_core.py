@@ -285,6 +285,17 @@ def test_the_stages_the_page_passes_over_are_a_setting(tmp_path: Path) -> None:
     assert listed and tuple(re.findall(r"'(\w+)'", listed.group(1))) == paths.SKIPPABLE_STAGES
 
 
+def test_the_buttons_for_one_prop_are_a_setting_off_at_first(tmp_path: Path) -> None:
+    """Settings' "Always show the buttons for one prop": kept for every project, true or false."""
+    s = make_settings(tmp_path)
+    assert s.get()["one_prop_buttons"] is False
+    assert s.patch({"one_prop_buttons": True})["one_prop_buttons"] is True
+    assert make_settings(tmp_path).get()["one_prop_buttons"] is True          # read again from the file
+    with pytest.raises(SettingsError, match="one_prop_buttons"):
+        s.patch({"one_prop_buttons": "yes"})
+    assert s.patch({"one_prop_buttons": None})["one_prop_buttons"] is False   # null = back to the default
+
+
 def test_settings_warn_about_missing_model_folder(tmp_path: Path) -> None:
     s = make_settings(tmp_path)
     s.patch({"forge": {"ckpt_dirs": [str(tmp_path), str(tmp_path / "typo")]}})

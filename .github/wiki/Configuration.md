@@ -102,6 +102,10 @@ The gear icon in the header.
   It does not stop a sleep you choose yourself, a closed laptop lid, or a restart by
   Windows Update, and on battery some laptops go to sleep all the same: keep it plugged in. It takes effect at once, also for a job that is running. On Linux it does nothing. It's stored as
   `keep_awake`.
+- **Always show the buttons for one prop** (off): the button for just the prop on screen (*Make 3D model*, *Refine this
+  model*, *OmniTex it*, *Make clean mesh*, *Bake textures*, …) is there from the start in every stage, so you can try one
+  prop before you start them all. Props made one at a time load the AI models again each time. The stage's other rules
+  still hold: in Omni-Texture the prop's tile must say **Include**, for example. It's stored as `one_prop_buttons`.
 - **Animations**, **Show tooltips**, **Faster 3D view**: see
   [Viewer and Shortcuts](Viewer-and-Shortcuts#display-options).
 
@@ -148,6 +152,7 @@ changed, and is deep-merged over them. The Settings dialog writes it for you. A 
   "open_browser": true,
   "gpu_exclusive": true,
   "keep_awake": true,
+  "one_prop_buttons": false,
   "skip_stages": [],
   "forge":   {"ckpt_dirs": [], "extra_args": []},
   "pixal3d": {"low_vram": "auto", "attn_backend": "auto", "sage": "auto", "int8": "auto", "coarse_exact": true,
