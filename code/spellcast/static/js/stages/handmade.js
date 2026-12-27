@@ -2,18 +2,19 @@
 // same work) replace what was made by hand only after a question that names it: the props are left out of the work
 // unless the artist switches them on there, and a prop the question did not name is never added. What counts as made
 // by hand is what "Use these settings for all props" says (forall.js). With no such work a button does what it did:
-// its own question where it has one ("... again"), else none.
+// its own question where it has one ("... again"), else none. The panel's button for one prop asks the same way, about
+// that prop (mayMakeOne).
 
 import { h, plural } from '../dom.js';
 import { api, projectApi } from '../api.js';
-import { boxesOf, projectId } from '../store.js';
+import { boxesOf, getProp, projectId } from '../store.js';
 import { flushSettings } from '../actions.js';
 import { pending as savesOnTheirWay } from '../pending.js';
 import { toggle } from '../controls.js';
 import { confirmDialog, modal, toast } from '../ui.js';
 import { completeStage } from './common.js';
 import { handShaped, nameList, STAGES } from './forall.js';
-import { planCount, retopoFresh } from './rules.js';
+import { planCount, retopoFresh, retopoMissing } from './rules.js';
 
 const painted = {
   words: STAGES.projection.handWords,
@@ -128,6 +129,38 @@ async function spare(stage, planOf, again) {
   const left = withHand ? [] : handProps;
   if (left.length) toast(`Left as they are: ${nameList(left)} (${work.words}).`, 'info', 9000);
   return jobs;
+}
+
+// The question before one prop's own button replaces what was made by hand.
+const ONE = {
+  mesh: { title: 'Make this 3D model again?',
+    message: 'What you brushed, refined or painted on it is replaced, or no longer fits. Its clean meshes, Omni-Texture '
+      + 'and bake are then out of date.' },
+  retopo: { title: 'Make these clean meshes again?',
+    message: 'What you shaped is replaced. A painted bake is then out of date, and baking again replaces the painting.' },
+};
+
+/**
+ * Whether the panel's button for one prop ("Make 3D again", "Make it again") may do its work: asked first where that
+ * would replace something made by hand, by the same rules as above; else it does what it did.
+ */
+export async function mayMakeOne(stage, id) {
+  if (asking) return false;
+  asking = true;
+  try {
+    const project = projectId();
+    const prop = getProp(id);
+    // (Retopo makes only the sizes the prop lacks; every one anew once it lacks none)
+    const work = handWork(stage, stage === 'retopo' && !retopoMissing(prop).length);
+    const risk = await riskNow(work);
+    if (!risk || projectId() !== project) return false;
+    if (!risk(id)) return true;
+    const { title, message } = ONE[stage];
+    return await confirmDialog({ title, ok: 'Make it again', danger: true,
+      message: [`${prop.name} is a prop you ${work.words}.`, message] }) && projectId() === project;
+  } finally {
+    asking = false;
+  }
 }
 
 /** The question where hand-made work is at stake -> {withHand}, or null. */

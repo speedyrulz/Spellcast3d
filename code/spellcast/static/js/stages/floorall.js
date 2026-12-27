@@ -30,11 +30,14 @@ let live = null;        // the buttons on screen
 const text = (placement) => JSON.stringify(placement ?? null, (_key, n) => (typeof n === 'number' ? Number(n.toFixed(6)) : n));
 const same = (a, b) => text(a) === text(b);
 
-/** How many props still stand where the button put them. */
-export const canGoBack = () => boxesOf().filter((box) => {
+/** The props that still stand where the button put them. */
+export const stillStood = () => boxesOf().filter((box) => {
   const after = store.project?.stood?.[box.id]?.after;
   return after !== undefined && same(box.placement, after);
-}).length;
+});
+
+/** How many there are. */
+export const canGoBack = () => stillStood().length;
 
 /** "Lamp", "Lamp and Sign", "A, B, C, D, E and 3 more". */
 export function listed(names) {

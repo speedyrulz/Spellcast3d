@@ -237,15 +237,27 @@ worst first:
 | Listed as | A click on the name opens the prop in |
 |---|---|
 | **Bake out of date** | Projection, or Retopo while its clean mesh can't be baked |
+| **Only the heavy 3D model**: no clean mesh, while other props have one | Retopo |
 | **Clean mesh, but no bake** | Projection, or Retopo while its clean mesh can't be baked |
 | **LODs missing** | Projection |
 | **Baked, but check it** (see [Bakes that need a look](#bakes-that-need-a-look)) | Projection |
+| **Clean mesh, but check it** (see [Clean meshes that need a look](Stage-4-Retopo#clean-meshes-that-need-a-look)) | Retopo |
+| **3D model may be stretched** (see [Models that need a look](Stage-2-3D#models-that-need-a-look)) | 3D |
+| **No longer on the floor** (see below) | All Pivots |
 | **No real-world height, unlike the others** (some props have one) | Export, where its height box is |
 | **Same name** (with the numbered folder a prop gets) | Export: rename it on its tile |
 
 - The list never stops the export. It stays after the saving, and shows nothing when all is well.
 - A long line ends in **and N more**: click it to see the rest.
 - Once the saving has warned that a prop's LOD was not saved, that prop is not listed again under **LODs missing**.
+- **Only the heavy 3D model** leaves out props whose size boxes on Retopo are all empty, and your own models under
+  50 000 triangles. Nothing is listed there while Retopo is skipped in the header.
+- A clean mesh that only lacks UVs is not listed (its missing or old bake is). One with another fault is listed even if its
+  bake is under **Baked, but check it** too: more **Ray distance** doesn't mend the mesh.
+- **No longer on the floor**: [Stand all props on the floor](All-Pivots#every-prop-at-once) placed the prop, and a newer
+  model of it would stand elsewhere by more than 1 % of its size. Nothing moves by itself: press that button again. If you
+  placed other props yourself, choose **Only the other …** in its window, and yours stay where they are. Props you placed
+  yourself are never listed.
 - Props whose retopology is skipped are not listed for bakes or LODs. Tileable textures are not listed.
 - Props of an older project may share a name. Their folders are numbered in project order, so renaming or deleting the
   first gives its folder to the second (undoing the deletion gives both their own back). Rename those in numbered

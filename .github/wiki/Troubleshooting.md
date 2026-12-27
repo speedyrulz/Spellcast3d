@@ -93,8 +93,11 @@ TriFlow, LATO.2 and Forge Neo is only noted in the log.
 
 ### There's no button for just this prop
 
-Buttons for one prop, such as *Make 3D model* or *Bake textures*, show once the stage's own button for all props has
-done its work since you opened the project. A run you stopped doesn't count. Press that button first.
+In 3D, 3D-Refine, Omni-Texture and Retopo, a prop that has a result in the stage has its own button there right away,
+such as *Make 3D again*. For a prop without one, buttons such as *Make 3D model* show once the stage's own button for all
+props has done its work since you opened the project. A run you stopped doesn't count. Press that button first.
+
+In Omni-Texture the prop's tile must also say **Include**. *Bake textures* waits for the button for all props too.
 
 ### 3D-Refine or Hi3D is waiting for a download
 

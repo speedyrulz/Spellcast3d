@@ -93,9 +93,10 @@ export function completeStage(stage) {
  * "Bake textures"...) shows: once the stage's own button - the one for every prop - did its work to the end since the
  * project was opened in this page (store.completed; a job that was stopped does not count), so that each time the work
  * is done for the props together first. `forAll`: that button could do this prop too. Where it could not, the panel's
- * button does not wait: nothing else there could make this prop.
+ * button does not wait: nothing else there could make this prop. `made`: the prop has a result in the stage already, an
+ * out-of-date one too. Then it does not wait either, also after a reload: to make one bad result again is no batch.
  */
-export const forOneShows = (stage, forAll = true) => store.completed[stage] === true || !forAll;
+export const forOneShows = (stage, forAll = true, made = false) => store.completed[stage] === true || !forAll || made;
 
 /** Some prop's work in `stage` is still to do, or being done, by its button over the call to action (rowAction). */
 export function rowUnfinished(stage) {

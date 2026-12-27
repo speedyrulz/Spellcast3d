@@ -10,6 +10,7 @@ import io
 import itertools
 import json
 import math
+import os
 import shutil
 import struct
 import subprocess
@@ -282,6 +283,84 @@ def test_a_turn_of_another_length_is_measured_as_it_is_kept(store: ProjectStore)
     floor.stand(store, "P", [lamp])
     assert _where(store, lamp) == _at(2, 2, -3, turn=[0.0, 0.0, 1.0, 0.0])          # (upside down)
     assert floor.plan(store, "P")["moves"] == []
+
+
+# ---- no longer on the floor -------------------------------------------------------------------------------------------
+
+def _model(low: float) -> bytes:
+    """MODEL (4 across) with its lowest point at y = `low`."""
+    return _glb([(1, low, 1), (3, 1.2, 1)], [(1, 2, 5), (2, 1.1, 2)])
+
+
+def test_a_new_model_takes_a_stood_prop_off_the_floor(client: TestClient, store: ProjectStore) -> None:
+    def off() -> list[str]:
+        return client.get("/api/projects/P/floor/off").json()["props"]
+
+    def new_model(low: float, *ids: str) -> None:
+        for prop_id in ids:
+            file = _file(store, prop_id, "mesh/mesh.glb")
+            made = file.stat().st_mtime_ns
+            file.write_bytes(_model(low))
+            os.utime(file, ns=(made + 10 ** 9, made + 10 ** 9))     # (Windows' clock may stand still between two writes)
+
+    lamp, sign, shelf, rope = (_prop(store, name) for name in ("Lamp", "Sign", "Shelf", "Rope"))
+    assert off() == []                                              # (none was stood: nothing says that they should be)
+    floor.stand(store, "P", [lamp, sign, rope])
+    store.patch_prop("P", shelf, {"placement": _at(*ON_FLOOR)})     # there as well, but by hand
+    before = (store.project_dir("P") / PROJECT_FILE).read_bytes()
+    assert off() == []
+
+    new_model(0.97, lamp, sign, shelf, rope)                        # (less than a hundredth of its 4)
+    assert off() == []
+    new_model(0.95, lamp, sign, shelf)
+    _file(store, rope, "mesh/mesh.glb").unlink()                    # (cannot be measured: not named)
+    assert off() == [lamp, sign]
+    assert (store.project_dir("P") / PROJECT_FILE).read_bytes() == before     # asking moves nothing
+
+    store.patch_prop("P", sign, {"placement": _at(0, 1, 0)})        # placed by hand since
+    assert off() == [lamp]
+    # A clean mesh is what counts once there is one, as All Pivots shows it.
+    _file(store, lamp, "retopo").mkdir(parents=True)
+    _file(store, lamp, "retopo/retopo.obj").write_bytes(LOW)
+    store.apply_stage_patch("P", lamp, "retopo", {"obj": "retopo/retopo.obj"})
+    assert off() == []
+    _file(store, lamp, "retopo/retopo.obj").write_bytes(LOW.replace(b"v 1 1 1", b"v 1 0.5 1"))
+    assert off() == [lamp]
+    floor.stand(store, "P", [lamp])
+    assert off() == []
+
+
+def test_a_stood_prop_with_a_new_model_goes_back_to_the_floor_without_those_placed_by_hand(store: ProjectStore) -> None:
+    """The window's "Only the other N" leaves the artist's own alone (own): what the button placed is none of them."""
+    lamp, sign, again = _prop(store, "Lamp"), _prop(store, "Sign"), _prop(store, "Again")
+    floor.stand(store, "P", [lamp, sign, again])
+    for prop_id in (sign, again):
+        store.patch_prop("P", prop_id, {"placement": _at(0, 3, 0)})         # (a wall sign: by hand, after the press)
+    floor.stand(store, "P", [again])
+    for prop_id in (lamp, again):
+        file = _file(store, prop_id, "mesh/mesh.glb")
+        made = file.stat().st_mtime_ns
+        file.write_bytes(_model(0))
+        os.utime(file, ns=(made + 10 ** 9, made + 10 ** 9))
+    plan = floor.plan(store, "P")
+    assert (plan["moves"], plan["own"]) == ([lamp, sign, again], [sign])
+    assert floor.off_floor(store, "P") == [lamp, again]
+    floor.stand(store, "P", [prop_id for prop_id in plan["moves"] if prop_id not in plan["own"]])
+    assert floor.off_floor(store, "P") == []
+    assert _where(store, sign) == _at(0, 3, 0)
+
+
+def test_only_the_props_the_button_placed_are_measured_and_each_model_once(
+        store: ProjectStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    lamp, _other = _prop(store, "Lamp"), _prop(store, "Crate")
+    floor.stand(store, "P", [lamp])
+    floor._measured.cache_clear()
+    read: list[Any] = []
+    real = glbshape.box
+    monkeypatch.setattr(glbshape, "box", lambda *args: (read.append(args), real(*args))[1])
+    for _ in range(3):
+        assert floor.off_floor(store, "P") == []
+    assert len(read) == 1
 
 
 # ---- standing them ----------------------------------------------------------------------------------------------------

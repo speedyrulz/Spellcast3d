@@ -30,7 +30,8 @@ Pivots the Move handles are up from the start.
 on screen. Spellcast3D measures the props first, then tells you how many will move and asks:
 
 - **Move 12 props** moves all of them. How a prop is turned and how tall it is stay the same.
-- **Only the other 9** shows when some of them were moved before, and leaves those where they are. The window names them.
+- **Only the other 9** shows when you moved some of them yourself before, and leaves those where they are. The window names
+  them. A prop that still stands where this button put it is not one of them.
 - A prop that can't be measured stays where it is, and the window says why.
 - A prop without a 3D model is left out.
 
@@ -43,7 +44,8 @@ still there after you reload the page or restart Spellcast3D, until you use it o
 without it.
 
 Both buttons wait while the props are being saved. The floor is worked out for the model the workbench shows. When you
-make or bake a prop again, its height can change a little: press the button once more.
+make or bake a prop again, its height can change a little: press the button once more. The Export page
+[names such props](Stage-5-Projection-and-Export#check-these-props).
 
 ## What the placement changes
 

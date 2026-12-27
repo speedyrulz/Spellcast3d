@@ -1,13 +1,16 @@
 // The Export page's check (export.js): Export all saves what each prop has, an out-of-date bake too, so this names the
 // props worth a look, grouped by reason, the worst first. It only reads and never holds the saving back. A click on a
 // name goes to that prop in the stage that fixes it. Nothing shows while all is well. The rules are the other stages'
-// own (rules.js, bakedoubt.js).
+// own (rules.js, bakedoubt.js, modeldoubt.js), and the floor is the hub's to measure (floorcheck.js).
 
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
+import { skippedStages } from '../shell/stages.js';
 import { emit, projectId } from '../store.js';
 import { bakeDoubt } from './bakedoubt.js';
-import { bakeFresh, finishedStage, lodsMissing, retopoFresh, retopoSkipped, tileable } from './rules.js';
+import { offFloor } from './floorcheck.js';
+import { cleanMeshDoubts, mayBeStretched } from './modeldoubt.js';
+import { bakeFresh, finishedStage, lodsMissing, meshFresh, retopoFresh, retopoSkipped, tileable } from './rules.js';
 import { sharedNames } from './samenames.js';
 
 // The names a group shows before "and N more" (one more name than this is shown rather than cut).
@@ -23,36 +26,56 @@ const lodsSaid = (p, warnings) => warnings.some((w) => w.startsWith(`${p.name}: 
 const bakeStage = (p) => (retopoFresh(p) && p.retopo.accepted !== false && p.retopo.stats?.has_uv !== false ? 'projection' : 'retopo');
 
 const baked = (p) => !retopoSkipped(p) && !!p.projection?.glb;
+const cleaned = (p) => !retopoSkipped(p) && !!p.retopo?.obj;
 
+// A model of the artist's own with fewer triangles than this is no heavy one: Pixal3D's have more (mesh.js DETAIL_MIN).
+const HEAVY_FACES = 50_000;
+/** The prop is saved as its 3D model alone, and its size boxes on Retopo ask for a clean mesh. */
+const heavyOnly = (p) => ['mesh', 'omnitexture'].includes(finishedStage(p)) && !retopoSkipped(p)
+  && !(p.mesh?.imported && p.mesh.stats?.faces < HEAVY_FACES);
+
+// has(prop, {warnings: the saving's own, clean: clean meshes are made here, off: the ids no longer on the floor})
 const REASONS = [
   { id: 'old', words: 'Bake out of date', has: bakeOld, stage: bakeStage },
+  { id: 'heavy', words: 'Only the heavy 3D model', stage: () => 'retopo', has: (p, { clean }) => clean && heavyOnly(p) },
   {
     id: 'unbaked', words: 'Clean mesh, but no bake', stage: bakeStage,
     has: (p) => !retopoSkipped(p) && !p.projection?.glb && !!p.retopo?.obj,
   },
   {
     id: 'lods', words: 'LODs missing', stage: () => 'projection',
-    has: (p, warnings) => baked(p) && bakeFresh(p) && lodsMissing(p).length > 0 && !lodsSaid(p, warnings),
+    has: (p, { warnings }) => baked(p) && bakeFresh(p) && lodsMissing(p).length > 0 && !lodsSaid(p, warnings),
   },
   { id: 'doubt', words: 'Baked, but check it', stage: () => 'projection', has: (p) => baked(p) && bakeFresh(p) && !!bakeDoubt(p) },
+  {
+    // Not for its UVs (without them there is no bake, or an old one: said above). A doubtful bake says nothing of the
+    // clean mesh's shape, and more Ray distance mends no hole: such a prop is in both lines.
+    id: 'cleaned', words: 'Clean mesh, but check it', stage: () => 'retopo',
+    has: (p) => cleaned(p) && cleanMeshDoubts(p).some(({ faults }) => faults.some((id) => id !== 'uv')),
+  },
+  // (nothing said above mends it, so it is said beside any of them)
+  { id: 'model', words: '3D model may be stretched', stage: () => 'mesh', has: (p) => meshFresh(p) && mayBeStretched(p) },
+  { id: 'floor', words: 'No longer on the floor', stage: () => 'pivots', has: (p, { off }) => off.has(p.id) },
 ];
 
 // "project/reason": the lists the artist opened (kept while the page is built anew for another prop)
 const open = new Set();
 
-const STAGE_WORDS = { retopo: 'Retopo', projection: 'Projection', export: 'Export' };
+const STAGE_WORDS = { mesh: '3D', retopo: 'Retopo', projection: 'Projection', pivots: 'All Pivots', export: 'Export' };
 
 /**
  * What is worth a look among `boxes` (props) before their saved files are used: [{id, words, props: [{id, name,
  * stage: the one that fixes it}]}], the worst reason first, empty groups left out. Only props Export all saves, and no
- * tileable textures. warnings: the saving's own, which are not said again. The last groups: props without a real-world
- * height while others have one (its box is on the Export page), and props that share a name (samenames.js).
+ * tileable textures. warnings: the saving's own, which are not said again. off: the ids of the props no longer on the
+ * floor (floorcheck.js). The last groups: props without a real-world height while others have one (its box is on the
+ * Export page), and props that share a name (samenames.js).
  */
-export function exportCheck(boxes, warnings = []) {
+export function exportCheck(boxes, warnings = [], off = new Set()) {
   const saved = boxes.filter((p) => !tileable(p) && finishedStage(p));
+  const about = { warnings, off, clean: !skippedStages().includes('retopo') && saved.some(cleaned) };
   const entry = (stageOf) => (p) => ({ id: p.id, name: p.name, stage: stageOf(p) });
   const groups = REASONS.map(({ id, words, has, stage }) => ({
-    id, words, props: saved.filter((p) => has(p, warnings)).map(entry(stage)),
+    id, words, props: saved.filter((p) => has(p, about)).map(entry(stage)),
   }));
   const bare = saved.filter((p) => p.height_m == null);
   groups.push({
@@ -95,7 +118,7 @@ export function exportCheckBox() {
 
   el.sync = (boxes, warnings = []) => {
     last = [boxes, warnings];
-    const groups = exportCheck(boxes, warnings);
+    const groups = exportCheck(boxes, warnings, offFloor(() => el.sync(...last)));
     // Drawn again only when something changed: the page draws itself often, and a redraw loses the keyboard's place.
     const key = JSON.stringify([projectId(), groups, [...open]]);
     if (key === drawn) return;

@@ -524,7 +524,7 @@ test('going down to Retopo starts no retopology; Retopo All queues one job per m
   assert.deepEqual([button.textContent, button.disabled], ['Retopologizing…', true]);
 });
 
-test('the panel\'s "Make clean mesh" waits until "Retopo All" did its work since the project was opened, in a project with clean meshes too, and while that button waits for a size on the tiles; stopped, it goes on waiting; pressed with every clean mesh made, the stage is complete; no file keeps it', async () => {
+test('the panel\'s "Make clean mesh" waits, for a prop without one, until "Retopo All" did its work since the project was opened, in a project with clean meshes too, and while that button waits for a size on the tiles; stopped, it goes on waiting; for a prop with a clean mesh it is there at once; pressed with every clean mesh made, the stage is complete; no file keeps it', async () => {
   const cleaned = (id) => made(prop(id, 'lato2'), 'lato2', { 2: 2000 }, { picked: 2 });
   const footButton = (host) => host.byClass('sv-foot')[0].all((e) => e.tagName === 'BUTTON' && /^Make /.test(e.textContent))[0];
   // A project one of whose props got its clean mesh on an earlier day: that does not count.
@@ -545,12 +545,28 @@ test('the panel\'s "Make clean mesh" waits until "Retopo All" did its work since
   }
   await new Promise((resolve) => realTimeout(resolve, 450));          // (longer than the pause before a project's ui is saved)
   assert.equal(JSON.stringify([hub.bodies, store.project.ui]).includes('completed'), false, 'no file keeps it');
-  // Every prop has its clean meshes: "Retopo All again" is on offer, so the panel's button still waits for it ...
+  // This prop has its clean mesh, the other one does not: its own button is there at once. An out-of-date one too.
+  const first = await mount([cleaned('a'), prop('b', 'lato2')], 'a');
+  store.completed = {};
+  first.update();
+  assert.deepEqual([first.go().textContent, footButton(first.host).textContent, footButton(first.host).hidden],
+    ['Retopo All1', 'Make it again', false]);
+  store.project.props[0].retopo.stale = true;
+  first.update();
+  assert.deepEqual([footButton(first.host).textContent, footButton(first.host).hidden], ['Make clean mesh', false]);
+  // Set to another method to try that one: its clean mesh waits under its own, and the button stays.
+  store.project.props[0].retopo.stale = false;
+  store.project.props[0].retopo = retopoSwitched({ ...store.project.props[0].retopo, settings: { method: 'triflow', sizes: [2] } }, 'triflow');
+  assert.equal(store.project.props[0].retopo.obj, null);
+  first.update();
+  assert.deepEqual([footButton(first.host).textContent, footButton(first.host).hidden], ['Make clean mesh', false]);
+  // Every prop has its clean meshes: as well. "Retopo All again" is on offer ...
   const all = await mount([cleaned('a'), cleaned('b')], 'a');
   store.completed = {};
   all.update();
   assert.deepEqual([all.go().textContent, footButton(all.host).textContent, footButton(all.host).hidden],
-    ['Retopo All again2', 'Make it again', true]);
+    ['Retopo All again2', 'Make it again', false]);
+  assert.equal(store.completed.retopo, undefined);
   // ... and pressed, the stage is complete, also when the artist then says no to making every clean mesh again.
   all.go().click();
   await settle();
@@ -558,7 +574,7 @@ test('the panel\'s "Make clean mesh" waits until "Retopo All" did its work since
   assert.match(dialog.textContent, /To make only one prop’s again, press “Make it again” in its panel on the right instead\./);
   dialog.querySelectorAll('.btn').find((b) => b.textContent === 'Cancel').click();
   await settle();
-  assert.deepEqual([hub.calls, footButton(all.host).hidden], [[], false], 'nothing started; this prop alone can be');
+  assert.deepEqual([hub.calls, store.completed.retopo], [[], true], 'nothing started; this prop alone can be');
   // No size in any box on the tiles: the button waits for one, and the panel's button for it.
   const sizeless = await mount([prop('a', 'lato2', {}, []), prop('b', 'lato2', {}, [])], 'a');
   store.completed = {};

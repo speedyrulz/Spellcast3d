@@ -1064,7 +1064,7 @@ test('beside "OmniTex it again": the prop\'s Detail given to the texture the 3D 
   OMNI.unmount();
 });
 
-test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until "Omni-Texture the chosen" did its work since the project was opened, in a project with Omni-Textures too, and while that button waits for a pick on the tiles; stopped, they go on waiting; pressed with every chosen prop painted, the stage is complete; "Render Masked" never waits; no file keeps it', async () => {
+test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait, for a prop never painted, until "Omni-Texture the chosen" did its work since the project was opened, in a project with Omni-Textures too, and while that button waits for a pick on the tiles; stopped, they go on waiting; for a painted prop they are there at once; pressed with every chosen prop painted, the stage is complete; "Render Masked" never waits; no file keeps it', async () => {
   const p = { ...waiting(), id: 'p_1', omnitexture: { settings: { chosen: true, detail: 'upscaled' } } };
   const painted = (id) => ({ ...prop(RESULT, [RESULT]), id, omnitexture: { ...prop(RESULT, [RESULT]).omnitexture,
     settings: { ...prop(RESULT, [RESULT]).omnitexture.settings, chosen: true, detail: 'upscaled' } } });
@@ -1077,7 +1077,7 @@ test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until 
     store.completed = {};
     stage.update();
   };
-  // A project one of whose props was painted on an earlier day: that does not count.
+  // Another prop was painted on an earlier day: that does not count for this one.
   let stage = await mount([p, painted('p_2')]);
   upscaler(stage);
   let [again, own] = buttons(stage);
@@ -1098,12 +1098,19 @@ test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until 
   }
   await new Promise((resolve) => realTimeout(resolve, 450));     // (longer than the pause before a project's ui is saved)
   assert.equal(JSON.stringify([hub.asked, store.project.ui]).includes('completed'), false, 'no file keeps it');
-  // Every chosen prop painted: "... the chosen again" is on offer, so both of the panel's buttons still wait for it ...
-  stage = await mount([painted('p_1'), painted('p_2')]);
+  // This prop is painted, the other one not yet: both of the panel's buttons are there at once. After a new 3D model too.
+  stage = await mount([painted('p_1'), { ...p, id: 'p_2' }]);
   upscaler(stage);
   [again, own] = buttons(stage);
   assert.deepEqual([stage.host.byClass('ot-go')[0].textContent, again.textContent, again.hidden, own.hidden],
-    ['Omni-Texture the chosen again2', 'OmniTex it again', true, true]);
+    ['Omni-Texture the chosen1', 'OmniTex it again', false, false]);
+  store.project.props[0].omnitexture.stale = true;
+  stage.update();
+  assert.deepEqual([OMNI.status(store.project.props[0]).state, again.hidden, own.hidden], ['stale', false, false]);
+  // Painted by hand alone, never by a job: that is no Omni-Texture yet, so they wait.
+  Object.assign(store.project.props[0].omnitexture, { stale: false, views: [], painted: true });
+  stage.update();
+  assert.deepEqual([again.hidden, own.hidden], [true, true]);
   // ... but not "Render Masked", which paints what is masked and no prop anew: the same button, while a mask is there
   stage.release();
   stage.tool('Mask marker').click();
@@ -1115,6 +1122,13 @@ test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until 
   stage.tool('Orbit').click();
   await settle();
   assert.deepEqual([again.textContent, again.hidden], ['OmniTex it again', true], 'the mask discarded: it waits again');
+  // Every chosen prop painted: "... the chosen again" is on offer ...
+  stage = await mount([painted('p_1'), painted('p_2')]);
+  upscaler(stage);
+  [again, own] = buttons(stage);
+  assert.deepEqual([stage.host.byClass('ot-go')[0].textContent, again.textContent, again.hidden, own.hidden],
+    ['Omni-Texture the chosen again2', 'OmniTex it again', false, false]);
+  assert.equal(store.completed.omnitexture, undefined);
   // ... and pressed, the stage is complete, also when the artist then says no to painting every chosen prop again.
   stage.host.byClass('ot-go')[0].click();
   await settle();
@@ -1123,9 +1137,9 @@ test('a chosen prop\'s "OmniTex it again" and "Upscale its original" wait until 
   hub.job = null;
   dialog.querySelectorAll('.btn').find((b) => b.textContent === 'Cancel').click();
   await settle();
-  assert.deepEqual([hub.job, again.hidden, own.hidden], [null, false, false], 'nothing started; this prop alone can be');
-  // Nothing included: the button waits for a pick on the tiles, and a prop painted on an earlier day shows neither
-  // button.
+  assert.deepEqual([hub.job, store.completed.omnitexture], [null, true], 'nothing started; this prop alone can be');
+  // Nothing included: the button waits for a pick on the tiles, and a prop painted on an earlier day but not
+  // included shows neither button.
   const out = (id) => ({ ...painted(id), omnitexture: { ...painted(id).omnitexture, settings: { chosen: false, detail: 'upscaled' } } });
   stage = await mount([out('p_1'), out('p_2')]);
   upscaler(stage);

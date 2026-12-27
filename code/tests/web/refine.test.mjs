@@ -367,13 +367,13 @@ test('"3D-Refine the chosen" asks the 3D stage for a job of the chosen props as 
     'another project: textures YES');
 });
 
-test('the panel\'s "Refine this model" waits until "3D-Refine the chosen" did its work since the project was opened, in a project with refined models too, and while that button waits for a pick on the tiles; stopped, it goes on waiting; no file keeps it', async () => {
-  // A project whose models were refined on an earlier day, one of them chosen: that does not count.
-  const v = await mount([prop(1, { refined: 1, chosen: true }), prop(2)]);
+test('the panel\'s "Refine this model" waits, for a model never refined, until "3D-Refine the chosen" did its work since the project was opened, in a project with refined models too, and while that button waits for a pick on the tiles; stopped, it goes on waiting; for a refined model it is there at once; no file keeps it', async () => {
+  // Another prop's model was refined on an earlier day: that does not count for this one.
+  const v = await mount([prop(1, { chosen: true }), prop(2, { refined: 1 })]);
   store.completed = {};
   await v.update();
-  assert.deepEqual([v.go.textContent, v.go.disabled, v.side('Refine it once more').hidden],
-    ['3D-Refine the chosen more1', false, true], 'not before the button for the chosen props');
+  assert.deepEqual([v.go.textContent, v.go.disabled, v.side('Refine this model').hidden],
+    ['3D-Refine the chosen1', false, true], 'not before the button for the chosen props');
   const job = (status, done = 0) => hubJob({ id: 'j_1', stage: 'mesh', status, prop_ids: ['p_1'], progress: { done } });
   for (const [status, waits] of [['cancelled', true], ['done', false]]) {
     v.go.click();
@@ -384,15 +384,20 @@ test('the panel\'s "Refine this model" waits until "3D-Refine the chosen" did it
     store.jobs = [job(status, waits ? 0 : 1)];
     completeStages();
     await v.update();
-    assert.equal(v.side('Refine it once more').hidden, waits, status);
+    assert.equal(v.side('Refine this model').hidden, waits, status);
   }
   await new Promise((resolve) => realTimeout(resolve, 450));          // (longer than the pause before a project's ui is saved)
   assert.equal(JSON.stringify([hub.bodies, store.project.ui]).includes('completed'), false, 'no file keeps it');
   // Opened anew, nothing chosen: the button waits for a pick on the tiles, and the panel's button for it.
-  const none = await mount([prop(1, { refined: 1 }), prop(2)]);
+  const none = await mount([prop(1), prop(2)]);
   store.completed = {};
   await none.update();
-  assert.deepEqual([none.go.disabled, none.side('Refine it once more').hidden], [true, true]);
+  assert.deepEqual([none.go.disabled, none.side('Refine this model').hidden], [true, true]);
+  // ... but not for a model that was refined: it can be refined once more by itself, chosen on its tile or not.
+  const refined = await mount([prop(1, { refined: 1 }), prop(2)]);
+  store.completed = {};
+  await refined.update();
+  assert.deepEqual([refined.go.disabled, refined.side('Refine it once more').hidden], [true, false]);
   // ... also while the one chosen prop cannot be refined (its model is of an older picture) and another could be picked.
   const older = prop(2, { chosen: true, images: { chosen: 'images/0002.png', candidates: ['images/0001.png', 'images/0002.png'] } });
   const held = await mount([prop(1), older]);
