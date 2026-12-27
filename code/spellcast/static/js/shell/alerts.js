@@ -6,7 +6,7 @@
 
 import { api } from '../api.js';
 import { plural } from '../dom.js';
-import { ACTIVE_JOB, PROP_ENDED, on, store } from '../store.js';
+import { ACTIVE_JOB, PROP_ENDED, on, store, toldOf } from '../store.js';
 
 const PREF_KEY = 'spellcast3d.alerts';   // 'on'; absent: off (only this browser's choice)
 export const LONG_QUEUE_MS = 60000;      // a shorter queue ends without a notification (a failure still says)
@@ -20,9 +20,10 @@ export const newTracker = () => ({ primed: false, known: new Set(), run: null })
 
 /** What is kept of a job, which may be gone from the hub's list before the run ends. */
 function record(job) {
+  const propIds = toldOf(job);
   return {
     id: job.id, project: job.project, stage: job.stage, status: job.status, active: ACTIVE_JOB.has(job.status),
-    total: job.prop_ids?.length || 0, propIds: job.prop_ids || [],
+    total: propIds.length, propIds,
     fraction: Math.min(1, Math.max(0, Number(job.progress?.fraction) || 0)),
     props: job.props || {}, errors: job.errors || {},
     created: Date.parse(job.created), finished: Date.parse(job.finished), lost: false,

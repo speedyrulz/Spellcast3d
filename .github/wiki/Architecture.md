@@ -94,7 +94,8 @@ and helpers such as `unwrap` (Instant Meshes unwraps LATO.2's and TriFlow's mesh
   Instant Meshes, which unwraps their UVs.
 - **Jobs that build on each other** (`chain.py`): a job can name jobs before it (`after`), as **Night run** does
   (`js/stages/onego.js`). When its turn comes, it leaves out the props those did not finish, so nothing is made from an
-  older 3D model. `js/chain.js` asks whether to stop one such job or all of them.
+  older 3D model. A bake can also bring along the size to pick for props with several (`pick`).
+  `js/chain.js` asks whether to stop one such job or all of them.
 - **Crash recovery:** if a tool stops mid-job, it's restarted and the job goes on.
 
   <details><summary>What happens after a fault</summary>

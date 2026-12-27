@@ -97,8 +97,9 @@ The gear icon in the header.
 - **Share the GPU: one AI tool at a time** (recommended, on): before an AI tool starts (image generator, Pixal3D,
   LATO.2, TriFlow), the one on the graphics card is stopped and its video memory freed. **Turn this off only with
   24 GB of video memory or more.**
-- **Keep this PC awake while jobs run** (on): Windows doesn't go to sleep by itself while a job is at work. The
-  screen may still switch off. It does not stop a sleep you choose yourself, a closed laptop lid, or a restart by
+- **Keep this PC awake while jobs run** (on): Windows doesn't go to sleep by itself while a job is at work, or waits for
+  a tool that is being installed (until that installation ends, well or not). The screen may still switch off.
+  It does not stop a sleep you choose yourself, a closed laptop lid, or a restart by
   Windows Update, and on battery some laptops go to sleep all the same: keep it plugged in. It takes effect at once, also for a job that is running. On Linux it does nothing. It's stored as
   `keep_awake`.
 - **Animations**, **Show tooltips**, **Faster 3D view**: see

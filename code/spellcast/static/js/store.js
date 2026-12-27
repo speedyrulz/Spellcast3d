@@ -238,6 +238,9 @@ export function dropStaleThumb(prop) {
   return prop;
 }
 
+/** The ids of the props a job tells about: those it has, and those it left out with a reason (job.errors; chain.py). */
+export const toldOf = (job) => [...(job.prop_ids || []), ...(job.skipped || []).filter((id) => job.errors?.[id])];
+
 /**
  * The job that still has work to do on this prop in this stage, if any: {job, phase, fraction, message}.
  * The hub says where each prop of a job stands (job.props[id]: its state, how far it is, its words), and

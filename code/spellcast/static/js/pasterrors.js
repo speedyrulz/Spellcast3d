@@ -1,7 +1,7 @@
 // The reasons why props failed, for a project the page has just read (after a reload, or another project and
 // back): the hub still lists the jobs that ended, with their errors. Nothing is announced; the tiles show them.
 
-import { ACTIVE_JOB } from './store.js';
+import { ACTIVE_JOB, toldOf } from './store.js';
 
 /**
  * Takes the errors of the ended jobs into `errors` ("stage:prop id" -> words). `jobs`: GET /api/jobs?outdated=1,
@@ -12,7 +12,7 @@ export function takePastErrors(jobs, errors) {
   const decided = new Set();
   for (const job of jobs) {
     const failedAsAWhole = job.status === 'error' && !Object.keys(job.errors || {}).length;
-    for (const id of job.prop_ids) {
+    for (const id of toldOf(job)) {
       const key = `${job.stage}:${id}`;
       if (decided.has(key)) continue;
       decided.add(key);

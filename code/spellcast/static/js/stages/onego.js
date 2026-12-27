@@ -1,15 +1,17 @@
 // "Night run", beside "Generate All 3D": the 3D models, clean meshes and bakes of every prop, queued at once, so the PC
 // works through them on its own. Never by itself, and one question first: what will be made, and which props are left
 // out, and why. Only what is missing or out of date is made. Nothing the artist worked on by hand is replaced (what
-// counts is forall.js'), and a prop is baked only if its clean mesh needs no pick (it has one size, or a picked mesh that
-// stays). 3D-Refine and Omni-Texture are no part of it. Each job names the ones before it, and the hub leaves out of it
+// counts is forall.js'). A prop is baked if its clean mesh needs no pick (it has one size, or a picked mesh that stays);
+// of the others the question asks whether the run is to pick for them (wantedSize; the hub does it as their bake's turn
+// comes). 3D-Refine and Omni-Texture are no part of it. Each job names the ones before it, and the hub leaves out of it
 // the props those did not make (chain.py): never a clean mesh or a bake of an older 3D model.
 
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
-import { ACTIVE_JOB, boxesOf, projectId, store, toolName } from '../store.js';
+import { ACTIVE_JOB, boxesOf, jobFor, projectId, store, toolName } from '../store.js';
 import { startForAll } from '../actions.js';
 import { makes } from '../chain.js';
+import { toggle } from '../controls.js';
 import { attempt, confirmDialog, modal, toast } from '../ui.js';
 import { skippedStages } from '../shell/stages.js';
 import { liveDeps, texturesOn } from './common.js';
@@ -17,23 +19,46 @@ import { handShaped, nameList, painted, readAnew, STAGES } from './forall.js';
 import { handWorkSaved, only } from './handmade.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  bakeFresh, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen, omniTextured, planCount, planSummary,
-  retopoMethod, retopoMissing, retopoPlan, retopoReady, retopoSizes, retopoSkipped, retopoUsed, tileable,
+  bakedSize, bakeFresh, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen, omniTextured, planCount,
+  planSummary, retopoMethod, retopoMissing, retopoPlan, retopoReady, retopoSizes, retopoSkipped, retopoUsed, retopoVariant,
+  tileable,
 } from './rules.js';
 
 const STEPS = ['mesh', 'retopo', 'projection'];
 const SEVERAL = 'several sizes: pick one in Retopo first';
+const LATER = 'being worked on: press Night run again when that is done';
+
+/** The size to bake a prop with several sizes in: the one picked before, or else baked before, or else the largest. */
+function wantedSize(p) {
+  const before = [p.retopo?.accepted ? retopoUsed(p) : null, p.projection?.glb ? bakedSize(p) : null];
+  return before.find((size) => retopoSizes(p).includes(size)) ?? Math.max(...retopoSizes(p));
+}
+
+/** The prop once the clean meshes it lacks are made beside those it has (their files have no names yet). */
+const withMissing = (p) => ({ ...p, retopo: { ...p.retopo,
+  variants: [...(p.retopo.variants || []), ...retopoMissing(p).map((size) => ({ size, obj: `${size}k, not made yet` }))] } });
+
+/** The prop once its clean mesh of `size` is picked, where it has that one. */
+function withPick(p, size) {
+  const { obj, stats } = retopoVariant(p, size) || p.retopo;
+  return { ...p, retopo: { ...p.retopo, obj, stats, accepted: true } };
+}
 
 /**
  * How far one prop goes: {mesh, retopo, projection: whether that step makes something of it, stop: null or {at: the step
  * it does not get to, why}, busy: a job of the prop is on its way, keeps: it goes on using the clean mesh it has, remade:
- * its bake is out of date once the run gets there}. deps: common.liveDeps, and skipped: the stages the header's "Skip"
- * passes over.
+ * its bake is out of date once the run gets there, pick: the size the hub is to pick before that bake, or null, then: the
+ * prop as its bake finds it}. deps: common.liveDeps, and skipped: the stages the header's "Skip" passes over, early(prop):
+ * a clean mesh or bake of it is on its way that comes before the new 3D model it is getting (tooEarly), anySize: props
+ * with several sizes are baked too, in their wantedSize.
  */
 function wayOf(p, deps) {
-  const way = { mesh: false, retopo: false, projection: false, stop: null, busy: false, keeps: false, remade: false };
+  const way = { mesh: false, retopo: false, projection: false, stop: null, busy: false, keeps: false, remade: false, pick: null, then: p };
   const stop = (at, why) => ({ ...way, stop: { at, why } });
   const coming = (stage) => deps.pending(stage, p);
+  // An older job of the prop would do its step too early, on what this run is about to replace, and the plans queue no
+  // second one beside it: nothing of the prop is made now.
+  const later = () => ({ ...stop('mesh', LATER), mesh: false, retopo: false, busy: false });
   way.busy = [...STEPS, 'omnitexture'].some(coming);
   if (tileable(p)) return stop('mesh', 'a tileable texture');
   if (!coming('mesh') && !meshFresh(p, deps)) {
@@ -42,60 +67,87 @@ function wayOf(p, deps) {
     if (!deps.open('mesh')) return stop('mesh', 'the 3D generator can’t work now');
     way.mesh = true;
   }
+  if (way.mesh ? coming('retopo') || coming('projection') : deps.early(p)) return later();
   const anew = way.mesh || coming('mesh');
   if (retopoSkipped(p)) return stop('retopo', 'its size boxes in Retopo are empty');
   const sizes = retopoSizes(p);
   const byHand = STAGES.retopo.hand(p);
+  // A Retopo job on its way only adds sizes while the prop lacks some (the hub's variants.to_make; with none lacking it
+  // makes them all again, and the only size of a prop is picked by itself).
+  const adds = coming('retopo') && sizes.length > 1 && retopoMissing(p).length > 0;
   // Its picked clean mesh stays - one of a size it still asks for, or shaped by hand: it can be baked as it is.
-  const stays = !anew && !coming('retopo') && retopoReady(p) && (handShaped(p) || sizes.includes(retopoUsed(p)));
+  const stays = !anew && (adds || !coming('retopo')) && retopoReady(p) && (handShaped(p) || sizes.includes(retopoUsed(p)));
+  // LODs of sizes that are only added to it: they replace nothing, not even of a prop worked on by hand. (A mesh shaped by
+  // hand makes way for the only size of a prop; and no LOD is baked beside a painted bake that is out of date.)
+  const lods = stays && sizes.length > 1 && (bakeFresh(p) || !painted(p))
+    && lodsMissing(withMissing(p)).some((size) => !retopoVariant(p, size));
   if (!coming('retopo') && (anew || retopoMissing(p).length)) {
     if (deps.skipped.includes('retopo')) { if (!stays) return stop('retopo', 'Retopo is skipped in the header'); }
-    else if (byHand) { if (!stays) return stop('retopo', STAGES.retopo.handWords); }
+    else if (byHand && !lods) { if (!stays) return stop('retopo', STAGES.retopo.handWords); }
     else if (!deps.open('retopo', retopoMethod(p)) || !deps.open('retopo', 'imesh')) {
       if (!stays) return stop('retopo', 'its retopology tool can’t work now');
     } else way.retopo = true;
   }
-  way.keeps = !anew && !coming('retopo') && (stays || !way.retopo);
+  way.keeps = stays || (!anew && !coming('retopo') && !way.retopo);
   way.remade = !way.keeps || coming('omnitexture');
-  if (coming('projection') || (!way.remade && bakeFresh(p) && !lodsMissing(p).length)) return way;
+  if ((way.retopo || adds) && way.keeps) way.then = withMissing(p);
+  if (coming('projection')) return way.retopo && (!way.keeps || lods) ? later() : way;
+  if (!way.remade && bakeFresh(p) && !lodsMissing(way.then).length) return way;
   if (deps.skipped.includes('projection')) return stop('projection', 'Projection is skipped in the header');
-  if (sizes.length !== 1 && !stays) return stop('projection', SEVERAL);
+  if (sizes.length !== 1 && !stays) {
+    // (A picked mesh of a size it no longer asks for stays picked beside the new ones: only the artist replaces it.)
+    const picked = !anew && retopoReady(p) && !sizes.includes(retopoUsed(p));
+    if (!deps.anySize || picked || !sizes.length) return stop('projection', SEVERAL);
+    way.pick = wantedSize(p);
+    way.remade = true;
+    if (way.keeps) way.then = withPick(p, way.pick);
+  }
   if (painted(p) && (way.remade || !bakeFresh(p))) return stop('projection', 'its bake is painted');
-  if (way.keeps && p.retopo?.stats?.has_uv === false) return stop('projection', 'its clean mesh has no UVs');
+  if (way.keeps && way.then.retopo?.stats?.has_uv === false) return stop('projection', 'its clean mesh has no UVs');
   if (!deps.open('projection', 'imesh')) return stop('projection', 'the baking tool can’t work now');
+  if (way.remade && p.projection?.glb) way.then = { ...way.then, projection: { ...p.projection, stale: true } };
   way.projection = true;
   return way;
 }
 
 /**
- * The run for `boxes` -> {jobs: [[stage, ids, tool, params?], ...] in their order (rules.js' own plans), stops: [{prop, at,
- * why}], busy: [prop]: at work already, fresh: how many props lack nothing}.
+ * The run for `boxes` -> {jobs: [[stage, ids, tool, params?], ...] in their order (rules.js' own plans), picks: {prop id:
+ * the size its bake is to pick}, stops: [{prop, at, why}], busy: [prop]: at work already, fresh: how many props lack
+ * nothing}.
  */
 export function nightPlan(boxes, deps) {
   const ways = new Map(boxes.map((p) => [p.id, wayOf(p, deps)]));
   const goes = (stage) => boxes.filter((p) => ways.get(p.id)[stage]);
-  // What each plan sees on its way: the steps before its own too - but no clean mesh of a prop that keeps the one it has.
+  // What each plan sees on its way: the steps before its own too - but no clean mesh of a prop that keeps the one it has
+  // (nor one that a job from before the run adds).
   const then = (own) => ({ ...deps, pending: (stage, p) => {
     const way = ways.get(p.id);
-    return deps.pending(stage, p) || (stage !== own && way[stage] && !(stage === 'retopo' && way.keeps));
+    if (stage === 'retopo' && own !== stage && way.keeps) return false;
+    return deps.pending(stage, p) || (stage !== own && way[stage]);
   } });
   const jobs = [
     ...meshPlan(goes('mesh'), deps),
     ...retopoPlan(goes('retopo'), then('retopo')),
-    ...carryPlan('projection', goes('projection').map((p) => (ways.get(p.id).remade && p.projection?.glb
-      ? { ...p, projection: { ...p.projection, stale: true } } : p)), then('projection')),
+    ...carryPlan('projection', goes('projection').map((p) => ways.get(p.id).then), then('projection')),
   ];
   const works = (p) => STEPS.some((stage) => ways.get(p.id)[stage]);
   return {
     jobs,
+    picks: Object.fromEntries(goes('projection').filter((p) => ways.get(p.id).pick !== null).map((p) => [p.id, ways.get(p.id).pick])),
     stops: boxes.filter((p) => ways.get(p.id).stop).map((prop) => ({ prop, ...ways.get(prop.id).stop })),
     busy: boxes.filter((p) => ways.get(p.id).busy && !works(p)),
     fresh: boxes.filter((p) => !works(p) && !ways.get(p.id).stop && !ways.get(p.id).busy).length,
   };
 }
 
-const nightDeps = () => ({ ...liveDeps(), skipped: skippedStages() });
-const planNow = () => nightPlan(boxesOf(), nightDeps());
+/** A retopology or bake of the prop was queued before the 3D model it is getting, so it works on the one before that. */
+function tooEarly(p) {
+  const at = (stage) => store.jobs.indexOf(jobFor(stage, p.id)?.job);       // (the newest first; -1: none)
+  return at('mesh') >= 0 && Math.max(at('retopo'), at('projection')) > at('mesh');
+}
+
+const nightDeps = () => ({ ...liveDeps(), skipped: skippedStages(), early: tooEarly });
+const planNow = (anySize) => nightPlan(boxesOf(), { ...nightDeps(), anySize });
 const countsOf = (jobs) => STEPS.map((stage) => [stage, planCount(jobs, stage)]);
 const idsOf = (jobs, stage) => new Set(jobs.filter(([s]) => s === stage).flatMap(([, ids]) => ids));
 
@@ -128,31 +180,57 @@ function notes({ jobs, stops, busy, fresh }, textured) {
 const LINES = {
   mesh: (n) => `3D: models for ${plural(n, 'prop')}`,
   retopo: (n) => `Retopo: clean meshes for ${plural(n, 'prop')}`,
-  projection: (n) => `Projection: textures baked for ${plural(n, 'prop')}`,
+  projection: (n, lods) => `Projection: ${[n > lods && `textures baked for ${plural(n - lods, 'prop')}`,
+    lods && `only the LODs baked for ${plural(lods, 'prop')}, whose bake stays`].filter(Boolean).join('; ')}`,
 };
+/** The props of the run that get LODs alone. */
+const lodsAlone = (jobs) => new Set(jobs.flatMap(([, , , params]) => params?.only_lods || []));
 
-/** The question -> whether to start. */
-async function question(plan, textured) {
-  const words = notes(plan, textured).map((text) => h('p', { class: 'modal-text' }, text));
-  if (!plan.jobs.length) {
+/**
+ * The question -> {anySize: props with several sizes are baked too}, or null: not to start. `plans`: the run with them
+ * (`any`) and without (`some`). Which of the two is asked only where they differ.
+ */
+async function question(plans, textured) {
+  const several = boxesOf().filter((p) => p.id in plans.any.picks);
+  let anySize = several.length > 0;
+  const plan = () => (anySize ? plans.any : plans.some);
+  const wordsNow = () => notes(plan(), textured).map((text) => h('p', { class: 'modal-text' }, text));
+  if (!plan().jobs.length) {
+    const words = wordsNow();
     await modal({ title: 'Nothing to make', wide: true, body: words.length ? words : [h('p', { class: 'modal-text' }, 'There are no props yet.')],
       actions: [{ label: 'OK', kind: 'primary', value: null }] }).done;
-    return false;
+    return null;
   }
+  const makesNow = h('div');
   const m = modal({
     title: 'Start a night run?',
     wide: true,
+    className: 'forall-dialog',
     body: [
-      h('p', { class: 'modal-text' }, 'Spellcast3D makes these one after the other, without asking in between:'),
-      h('ul', { class: 'modal-text' }, countsOf(plan.jobs).filter(([, n]) => n).map(([stage, n]) => h('li', null, LINES[stage](n)))),
-      ...words,
+      makesNow,
+      several.length ? toggle(true, (on) => { anySize = on; sync(); },
+        'Props with several sizes: use the size you picked before, else the largest',
+        `${nameList(several)}. The size is picked in Retopo for you and baked. If it can’t be made, the prop is not baked. `
+          + 'Off: these props wait until you pick a size.') : null,
       h('p', { class: 'hint' }, 'A prop that fails in one step is left out of the steps after it. You can close this page, but leave '
         + 'Spellcast3D’s black console window open. Stop on any of these jobs offers to stop them all.'),
     ],
     actions: [{ label: 'Cancel', value: false }, { label: 'Start', kind: 'primary', value: true }],
   });
-  m.dialog.querySelectorAll('.modal-actions .btn')[0].focus();    // (an extra Enter must not start hours of work)
-  return (await m.done) === true;
+  const [cancelBtn, startBtn] = m.dialog.querySelectorAll('.modal-actions .btn');
+  function sync() {
+    const { jobs } = plan();
+    makesNow.replaceChildren(
+      h('p', { class: 'modal-text' }, jobs.length ? 'Spellcast3D makes these one after the other, without asking in between:'
+        : 'Nothing to make while the switch below is off.'),
+      h('ul', { class: 'modal-text' }, countsOf(jobs).filter(([, n]) => n).map(([stage, n]) => h('li', null, LINES[stage](n, lodsAlone(jobs).size)))),
+      ...wordsNow(),
+    );
+    startBtn.disabled = !jobs.length;
+  }
+  sync();
+  cancelBtn.focus();       // (an extra Enter must not start hours of work)
+  return (await m.done) === true ? { anySize } : null;
 }
 
 /** Queues the run, each job after the ones before it. A step the hub refuses ends it: what was queued goes on, and is told. */
@@ -184,25 +262,37 @@ async function queue(jobs, textured) {
   toast(`Started, one after the other: ${makes(countsOf(jobs)).join(', ')}.`, 'success', 9000);
 }
 
+/** `jobs`, the bakes with the sizes the hub is to pick for their props. */
+const withPicks = (jobs, picks) => jobs.map(([stage, ids, tool, params]) => {
+  const own = stage === 'projection' ? ids.filter((id) => id in picks).map((id) => [id, picks[id]]) : [];
+  return [stage, ids, tool, own.length ? { ...params, pick: Object.fromEntries(own) } : params];
+});
+
 async function start() {
   const project = projectId();
-  /** Everything saved, and the jobs and props as the hub has them -> the plan; null when it can't be told. */
+  /** Everything saved, and the jobs and props as the hub has them -> whether they could be read. */
   const read = async () => {
-    if (!(await handWorkSaved())) return null;
+    if (!(await handWorkSaved())) return false;
     await readAnew();
-    return projectId() === project ? planNow() : null;
+    return projectId() === project;
   };
-  const asked = await read();
+  if (!(await read())) return;
+  const plans = { any: planNow(true), some: planNow(false) };
   const textured = texturesOn('mesh');
-  if (!asked || !(await question(asked, textured))) return;
+  const answer = await question(plans, textured);
+  if (!answer) return;
+  const asked = answer.anySize ? plans.any : plans.some;
   const models = idsOf(asked.jobs, 'mesh');
   if (boxesOf().some((p) => models.has(p.id) && meshGeometry(p) === 'hi3d') && !(await agreeToHi3d())) return;
-  // As things are now: a prop that would get a step the question did not name for it is left out.
-  const now = await read();
-  if (!now) return;
+  // As things are now: a prop that would get a step the question did not name for it is left out, and so is one whose bake
+  // would be replaced after the question said that it stays.
+  if (!(await read())) return;
+  const now = planNow(answer.anySize);
   const named = Object.fromEntries(STEPS.map((stage) => [stage, idsOf(asked.jobs, stage)]));
-  const more = new Set(now.jobs.flatMap(([stage, ids]) => ids.filter((id) => !named[stage].has(id))));
-  const jobs = only(now.jobs, (id) => !more.has(id));
+  const stays = lodsAlone(asked.jobs);
+  const more = new Set(now.jobs.flatMap(([stage, ids]) => ids.filter((id) => !named[stage].has(id)
+    || (stage === 'projection' && stays.has(id) && !lodsAlone(now.jobs).has(id)))));
+  const jobs = withPicks(only(now.jobs, (id) => !more.has(id)), now.picks);
   if (jobs.length) await queue(jobs, textured);
   else toast('Nothing was started: the props have changed meanwhile. Press Night run again.', 'warn');
 }
@@ -225,7 +315,7 @@ export function nightButton() {
   }, icon('clock'), 'Night run…');
   el.sync = () => {
     el.disabled = !boxesOf().length;
-    const does = planSummary(planNow().jobs, toolName);
+    const does = planSummary(planNow(true).jobs, toolName);
     el.title = 'Makes 3D models, clean meshes and bakes one after the other, without waiting for you. It asks first.'
       + `${does ? `\n${does}` : ''}`;
   };

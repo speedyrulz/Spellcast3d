@@ -30,14 +30,21 @@ press **Start**.
 - It makes only what is **missing or out of date**.
 - It never replaces your work by hand: such a prop is left out and named.
 - Left out as well: tileable textures and props without a picture.
-- **One size box** filled in on Retopo: the prop goes all the way to its bake. **Several sizes**: it stops after
-  Retopo, so that you can pick one. **No size**: it gets its 3D model only.
+- **One size box** filled in on Retopo: the prop goes all the way to its bake. **No size**: it gets its 3D model only.
+- **Several sizes**: a switch in the question, on at first, bakes these props too. The size you picked before is used,
+  else the size you baked before, else the largest. A pick you make while the run is on its way counts instead. If the
+  size can't be made, the prop is not baked in another one, and its tile in Projection says why. With the switch off, these props stop after Retopo until
+  you pick a size.
+- **LODs** follow the size that is baked. If you add a smaller size to a prop that is baked already, with LODs on, only
+  the new LOD is baked, also when a Retopo job for that size is waiting already. The bake and what you painted on it stay.
+- If an **older Retopo or Projection job** of a prop is still waiting or running, and the run would have to do that step
+  again after it, the prop is left out and named. Press **Night run…** again once that job is done.
 - 3D-Refine and Omni-Texture are not part of it. A stage you skip in the header is not run.
 - If a prop **fails or is stopped in one step**, the later steps leave it out. They never use its older 3D model.
 - **Stop** on one of its jobs offers **Stop the whole run** or **Stop only this step**. Finished props keep their results.
 
 You can close or reload the page. Keep the black console window open. The PC does not go to sleep by itself
-meanwhile (see [Keep this PC awake](Configuration)).
+meanwhile, also while the run waits for a tool that is still being installed (see [Keep this PC awake](Configuration)).
 
 ### How the batch runs
 

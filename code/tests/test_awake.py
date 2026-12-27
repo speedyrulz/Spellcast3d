@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from spellcast import awake
+from spellcast import awake, jobs
 from spellcast.jobs import Job, JobQueue
 from spellcast.settings import SettingsError, SettingsStore
 
@@ -121,6 +121,95 @@ def test_elsewhere_nothing_is_called(tmp_path: Path, monkeypatch: pytest.MonkeyP
         async with awake.held(settings_of(tmp_path)):
             pass
         assert windows.asked == []
+
+    asyncio.run(main())
+
+
+class Installer:
+    """A hub whose jobs wait for a tool as long as `why` says so; `looks`: how often the queue asked."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+        self.why: str | None = "Waiting for Pixal3D to finish installing (40%)"
+        self.looks = 0
+        self.windows = Windows()
+        pretend(monkeypatch, self.windows)
+        monkeypatch.setattr(jobs, "IDLE_POLL", 0.01)
+        self.settings = settings_of(tmp_path)
+        procman: Any = SimpleNamespace(install_wait=self.install_wait)
+        self.queue = JobQueue(procman, None, self.settings, {}, None)        # type: ignore[arg-type]
+        self.ran: list[tuple[str, list[int]]] = []
+        monkeypatch.setattr(self.queue, "_run", self.run)
+
+    def install_wait(self, tool: str) -> str | None:
+        self.looks += 1
+        return self.why if tool == "pixal3d" else None
+
+    async def run(self, job: Job) -> None:
+        self.ran.append((job.id, list(self.windows.asked)))
+        self.queue._finish(job, "done", "Done.")
+
+    def add(self, job_id: str, tool: str = "pixal3d") -> None:
+        self.queue._jobs[job_id] = Job(id=job_id, stage="mesh", tool=tool, project="Demo", prop_ids=[job_id], params={})
+        self.queue._wake.set()
+
+    async def until(self, done: Any) -> None:
+        for _ in range(6000):
+            if done():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError((self.windows.asked, self.ran))
+
+    async def some_looks(self) -> None:
+        since = self.looks
+        await self.until(lambda: self.looks > since + 5)
+
+
+def test_it_is_held_once_over_the_whole_wait_for_an_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """...and let go with it, whether it went well or not (procman.install_wait then has no more to say: the jobs run,
+    and fail where the tool is not there)."""
+    async def main() -> None:
+        hub = Installer(tmp_path, monkeypatch)
+        hub.queue.start()
+        hub.add("j_1")
+        await hub.some_looks()
+        assert hub.windows.asked == [ON] and hub.ran == []
+        hub.add("j_2", "imesh")                 # another tool's job runs meanwhile
+        await hub.until(lambda: hub.ran)
+        await hub.some_looks()
+        assert hub.ran == [("j_2", [ON, OFF, ON])]
+        assert hub.windows.asked == [ON, OFF, ON, OFF, ON]
+        hub.why = None
+        await hub.until(lambda: len(hub.ran) == 2)
+        await hub.until(lambda: hub.windows.asked[5:] == [OFF, ON, OFF])
+        await asyncio.sleep(0.1)
+        assert hub.windows.asked[5:] == [OFF, ON, OFF]
+        await hub.queue.close()
+
+    asyncio.run(main())
+
+
+def test_the_wait_ends_with_the_queue_the_setting_or_the_hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def main() -> None:
+        hub = Installer(tmp_path, monkeypatch)
+        hub.queue.start()
+        hub.add("j_1")
+        hub.add("j_2")
+        await hub.until(lambda: hub.windows.asked == [ON])
+        hub.queue.cancel("j_1")
+        await hub.some_looks()
+        assert hub.windows.asked == [ON]
+        hub.queue.cancel("j_2")                 # none is left
+        await hub.until(lambda: hub.windows.asked == [ON, OFF])
+
+        hub.add("j_3")
+        await hub.until(lambda: hub.windows.asked[2:] == [ON])
+        hub.settings.patch({"keep_awake": False})
+        await hub.until(lambda: hub.windows.asked[3:] == [OFF])
+        hub.settings.patch({"keep_awake": True})
+        await hub.until(lambda: hub.windows.asked[4:] == [ON])
+        await hub.queue.close()
+        assert hub.windows.asked[5:] == [OFF] and hub.ran == []
+        assert hub.windows.threads == {threading.get_ident()}
 
     asyncio.run(main())
 
