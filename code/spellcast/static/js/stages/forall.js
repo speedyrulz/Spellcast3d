@@ -202,7 +202,7 @@ async function ask(stage, id) {
 }
 
 /** The jobs and the props as the hub has them: a job begun in another tab, or a bake painted there, counts too. */
-async function readAnew() {
+export async function readAnew() {
   const known = await pollJobs();
   await reloadProject();
   if (!known) throw new Error('Could not check which props are being worked on, so nothing was changed. Try again in a moment.');

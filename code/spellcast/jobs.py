@@ -27,7 +27,8 @@ own props (adapters/pixal3d.py).
 
 A job whose tool is still being installed in the background waits in the queue (its message says so);
 later jobs for other tools run meanwhile, unless they share a prop with a waiting job (a prop's jobs
-always run in the order they were submitted: its retopo needs its mesh first). A LATO.2 or TriFlow job
+always run in the order they were submitted: its retopo needs its mesh first). A job may name jobs before it that it
+builds on ("after"): the props those did not make are left out when its turn comes (chain.py). A LATO.2 or TriFlow job
 also needs Instant Meshes, which unwraps its clean meshes' UVs: it waits for that installation too.
 
 Before a job runs, its tool takes the graphics card (procman.claim_gpu): the GPU tool that holds it is stopped
@@ -66,7 +67,7 @@ from typing import Any, Awaitable, Callable, TypeVar
 
 import httpx
 
-from . import awake, gpu, paths, ram, toolwatch, vram
+from . import awake, chain, gpu, paths, ram, toolwatch, vram
 from .adapters import base
 from .adapters.base import (AfterContext, BatchContext, BatchItem, StageContext, StageError, ToolAdapter,
                             ToolNeedsRestart)
@@ -271,6 +272,10 @@ class Job:
     part: dict[str, Any] | None = None
     loading: str | None = None
     work: str | None = None
+    # The jobs before this one that it builds on, and the props it left out because one of those did not make them
+    # (chain.py; they are no longer among prop_ids)
+    after: tuple[Job, ...] = field(default=(), repr=False)
+    skipped: list[str] = field(default_factory=list)
 
     def warn(self, prop_id: str, text: str) -> None:
         """What the artist should know about the prop's result, after what was said of it already."""
@@ -345,7 +350,7 @@ class Job:
             # An Omni-Texture repaint of what was masked, not a whole Omni-Texture (the page shows models beside it)
             "retouch": bool((self.params or {}).get("retouch")),
             "errors": dict(self.errors), "warnings": dict(self.warnings), "created": self.created,
-            "finished": self.finished,
+            "finished": self.finished, "after": [job.id for job in self.after], "skipped": list(self.skipped),
         }
 
 
@@ -382,10 +387,11 @@ class JobQueue:
 
     # ---- API --------------------------------------------------------------------------------
     async def submit(self, stage: Any, project: Any, prop_ids: Any, params: Any = None,
-                     tool: Any = None) -> dict[str, Any]:
+                     tool: Any = None, after: Any = None) -> dict[str, Any]:
         """Queue `stage` for the props with `tool` (one of paths.STAGE_TOOLS[stage]). A stage whose props pick
         their tool (Retopo: retopo.settings.method) refuses props that picked another one; without `tool`, the
-        props' own pick when they share one (else 400: one job per method), or the stage's only tool."""
+        props' own pick when they share one (else 400: one job per method), or the stage's only tool. `after`: ids of
+        jobs before it that it builds on - a prop one of them does not make is left out of this one (chain.py)."""
         tools = self._stage_tools.get(stage) if isinstance(stage, str) else None
         if not tools:
             raise JobError(f'"{stage}" is not a stage that can be run. Use one of: {", ".join(self._stage_tools)}.')
@@ -395,6 +401,10 @@ class JobQueue:
             raise JobError("Choose at least one prop to run.")
         if params is not None and not isinstance(params, dict):
             raise JobError('"params" must be a JSON object.')
+        try:
+            before = chain.jobs_before(after, self._jobs, project)
+        except ValueError as e:
+            raise JobError(str(e)) from e
         if stage == "retopo" and params:
             try:
                 params = check_retopo_settings(params)
@@ -438,7 +448,7 @@ class JobQueue:
                 raise ToolError(f"{adapter.display_name}'s clean meshes get their UVs from Instant Meshes: {e}",
                                 e.status_code) from e
         job = Job(id="j_" + secrets.token_hex(4), stage=stage, tool=tool_id, project=project, prop_ids=prop_ids,
-                  params=dict(params or {}))
+                  params=dict(params or {}), after=before)
         self._jobs[job.id] = job
         self.procman.drop_early_starts()        # the job's own tool takes the card: no early start of another
         self._wake.set()
@@ -606,6 +616,9 @@ class JobQueue:
         tool_id = job.tool
         adapter = self.adapters[tool_id]
         job.status, job.message = STARTING_TOOL, f"Starting {adapter.display_name}…"
+        if job.after and not await self._leave_out(job):
+            self._finish(job, CANCELLED, "Cancelled." if job.cancel_requested else chain.NOTHING_LEFT)
+            return
         try:
             tp = await self._start_tool(job, tool_id)
         except ToolError as e:
@@ -657,6 +670,17 @@ class JobQueue:
         else:
             self._finish(job, DONE, "Done.")
         log.info("Job %s finished: %s", job.id, job.status)
+
+    async def _leave_out(self, job: Job) -> bool:
+        """The props the jobs before this one did not make are left out of it (chain.py) -> whether any is left."""
+        try:
+            data = await asyncio.to_thread(self.store.get_project, job.project)
+        except ProjectError:
+            data = {"props": []}        # (each prop says so itself)
+        chain.leave_out(job, {prop["id"]: prop for prop in data["props"]})
+        if job.skipped:
+            log.info("Job %s: %d prop(s) left out, the jobs before it did not make them", job.id, len(job.skipped))
+        return bool(job.prop_ids)
 
     async def _run_props(self, job: Job, adapter: ToolAdapter, tp: ToolProcess) -> None:
         """The job's props one after another (ToolAdapter.run_stage). A prop that lets go of the tool (its UVs

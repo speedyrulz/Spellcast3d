@@ -128,6 +128,8 @@ redoes only those props.
 8. Press **Export all**. Every prop's low poly (`L_` files) and high poly (`H_` files) go into
    `exports/<project>/<prop>/`, and your file manager opens there.
 
+To have steps 2, 5 and 6 done while you are away, use [Night run…](Stage-2-3D#night-run) on the 3D stage.
+
 Then drag the files into your game engine.
 
 > The big button only does the work named on it.
@@ -147,7 +149,7 @@ Then drag the files into your game engine.
   there, so it's ready sooner.
 - **Cancelling.** Press **Stop** by the progress of a running job. Stopping a batch of several props asks first;
   finished props keep their results. Instant Meshes can't stop in the middle of a mesh: it finishes and saves that
-  one first, and says so.
+  one first, and says so. If the job is part of a [night run](Stage-2-3D#night-run), you can stop the whole run.
 - **Sleep.** While a job is at work Windows doesn't put the PC to sleep by itself (*Settings → Advanced → Keep this PC
   awake while jobs run*). A sleep you choose yourself, a closed laptop lid and a restart by Windows Update still
   happen.

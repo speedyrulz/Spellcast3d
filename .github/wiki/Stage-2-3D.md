@@ -16,8 +16,28 @@ Arriving at the 3D stage makes nothing by itself. Use the controls in the viewpo
 - **Textures now: YES | NO**: with **NO**, only the shape is made, with its UVs and plain grey maps. It's quicker,
   and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 
+- **Night run…** goes on past the 3D models: see [below](#night-run).
+
 The panel on the right has **Make 3D model** / **Make 3D again** for the selected prop alone. It appears once
 **Generate All 3D** has run to its end since you opened the project.
+
+### Night run
+
+**Night run…** makes the 3D models, then the clean meshes, then the bakes, one step after the other, without waiting for
+you. It first shows how many props each step works on, and which props are left out and why. Nothing starts until you
+press **Start**.
+
+- It makes only what is **missing or out of date**.
+- It never replaces your work by hand: such a prop is left out and named.
+- Left out as well: tileable textures and props without a picture.
+- **One size box** filled in on Retopo: the prop goes all the way to its bake. **Several sizes**: it stops after
+  Retopo, so that you can pick one. **No size**: it gets its 3D model only.
+- 3D-Refine and Omni-Texture are not part of it. A stage you skip in the header is not run.
+- If a prop **fails or is stopped in one step**, the later steps leave it out. They never use its older 3D model.
+- **Stop** on one of its jobs offers **Stop the whole run** or **Stop only this step**. Finished props keep their results.
+
+You can close or reload the page. Keep the black console window open. The PC does not go to sleep by itself
+meanwhile (see [Keep this PC awake](Configuration)).
 
 ### How the batch runs
 

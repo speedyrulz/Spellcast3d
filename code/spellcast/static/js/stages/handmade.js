@@ -48,7 +48,7 @@ const handWork = (stage, again) => ({
 }[stage]);
 
 /** `plan` for the props `keep(id, the job's own params)` accepts alone. */
-const only = (plan, keep) => plan.map(([stage, ids, tool, params]) => {
+export const only = (plan, keep) => plan.map(([stage, ids, tool, params]) => {
   const left = ids.filter((id) => keep(id, params));
   return [stage, left, tool, ...(params ? [{ ...params, ...(params.only_lods
     ? { only_lods: params.only_lods.filter((id) => left.includes(id)) } : {}) }] : [])];
@@ -72,20 +72,26 @@ export async function sparingHandWork(stage, planOf, again = null) {
   }
 }
 
-/**
- * What was painted or sculpted a moment ago reaches its files, and the project is read: a bake painted in another tab
- * counts too. -> (prop id, params) => `work` would replace something of it, by what the page or the hub has; null,
- * and said, while something is not saved.
- */
-async function riskNow(work) {
+/** What was painted or sculpted a moment ago reaches its files -> whether all of it did; said when it did not. */
+export async function handWorkSaved() {
   await flushSettings();
   await savesOnTheirWay.flushAll();
   const { paintingNow, savePaintings } = await import('./paintbar.js');
   await savePaintings();
   if (savesOnTheirWay.size || paintingNow()) {
     toast('Something you painted or sculpted is not saved yet, so nothing was started. Try again in a moment.', 'warn');
-    return null;
+    return false;
   }
+  return true;
+}
+
+/**
+ * What was painted or sculpted a moment ago reaches its files, and the project is read: a bake painted in another tab
+ * counts too. -> (prop id, params) => `work` would replace something of it, by what the page or the hub has; null,
+ * and said, while something is not saved.
+ */
+async function riskNow(work) {
+  if (!(await handWorkSaved())) return null;
   const theirs = (await api('GET', projectApi(projectId())))?.props || [];
   return (id, params) => [boxesOf(), theirs].some((props) => {
     const p = props.find((box) => box.id === id);

@@ -36,6 +36,7 @@ import {
 import { fasterSwitch } from './faster.js';
 import { forAllButton } from './forall.js';
 import { sparingHandWork } from './handmade.js';
+import { nightButton } from './onego.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
@@ -166,13 +167,15 @@ async function dropped(files) {
  * The button that starts the job for every prop that lacks an up-to-date 3D model (rules.meshPlan), and to its right
  * whether they get their texture (common.texturesBox; OFF: the job's "textured": false). "… again" once no prop lacks
  * one (asked first: every 3D model made from a picture is made anew; the stage is complete whatever the answer, so
- * the panel's button for one prop shows). Hidden where this computer makes no 3D models.
+ * the panel's button for one prop shows). Then "Night run", which goes on to the bakes (onego.js). Hidden where this
+ * computer makes no 3D models.
  */
 function goButtons() {
   let starting = false;
   const whole = stageButton('ms-go', () => go());
   const textures = texturesBox('mesh', () => sync());
-  const el = h('div', { class: 'ms-go-row' }, whole, textures);
+  const night = nightButton();
+  const el = h('div', { class: 'ms-go-row' }, whole, textures, night);
 
   async function go() {
     if (starting) return;
@@ -208,6 +211,7 @@ function goButtons() {
     const n = planCount(todo.length ? todo : again, 'mesh');
     whole.disabled = busy || !n;
     textures.sync();
+    night.sync();
     whole.show({ words: busy ? 'Generating 3D…' : todo.length || !again.length ? 'Generate All 3D' : 'Generate All 3D again',
       icon: 'cube', count: n, busy });
     const does = todo.length ? planSummary(todo) : n ? `${planSummary(again)} Every one is made anew.` : '';

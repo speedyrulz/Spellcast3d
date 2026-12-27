@@ -257,6 +257,18 @@
 }
 .ms-textures .seg-btn { height: 26px; min-width: 44px; font-weight: 650; }
 .sv-stagebox:has(> .ms-go-row:not([hidden])) > .btn.donate { bottom: 62px; }
+/* "Night run" (onego.js), as high as its neighbours, makes the 3D stage's row longer: the brushes' dock stands above it
+   in all but wide windows, and in the narrowest the button gets a line of its own over the others. */
+.ms-night { height: 42px; border-radius: 12px; background: var(--surface-2); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); }
+.sv-stagebox:has(> .ms-go-row:not([hidden]) > .ms-night) > .pt-layer > .pt-dock { max-width: calc(100% - 640px); }
+@media (max-width: 1599px) {
+  .sv-stagebox:has(> .ms-go-row:not([hidden]) > .ms-night) > .pt-layer > .pt-dock { bottom: 62px; max-width: calc(100% - 24px); }
+}
+@media (max-width: 1199px) {
+  .ms-go-row:has(> .ms-night) { flex-wrap: wrap-reverse; }
+  .sv-stagebox:has(> .ms-go-row:not([hidden]) > .ms-night) > .pt-layer > .pt-dock,
+  .sv-stagebox:has(> .ms-go-row:not([hidden]) > .ms-night) > .btn.donate { bottom: 112px; }
+}
 
 /* ---- 3D-Refine (js/stages/refine.js): its corner button is the 3D stage's (.ms-go-row) ------------------------ */
 
