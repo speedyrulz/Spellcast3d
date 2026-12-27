@@ -87,7 +87,7 @@ renames its folder and its export folder.
 
 Besides its props, a project keeps the settings that hold for all of it: `geometry` (the *Shape* new props take),
 `refine` (3D-Refine's refiner, way, unseen side and triangles), `steps` (the sampler steps of 3D and 3D-Refine),
-`omnitexture` (the detail and its boldness), `export` (`{"engine": null | "unreal" | "unity" | "godot" | "blender", "collision": false | true}`:
+`omnitexture` (the detail and its boldness), `export` (`{"engine": null | "unreal" | "unity" | "godot" | "blender", "collision": false | true, "high": true | false}`:
 what its files are [made for](Stage-5-Projection-and-Export#made-for-your-game-engine), `null` for all formats, and
 whether with [collision](Stage-5-Projection-and-Export#collision), which counts for Unreal, Unity and Godot) and `ui` (the stage you're on).
 After [Stand all props on the floor](All-Pivots#every-prop-at-once) there is also `stood`: for each prop it moved, its

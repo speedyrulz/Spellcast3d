@@ -161,7 +161,7 @@ switching needs no new bake.
 | **Unity** | FBX with an OpenGL normal map, and loose PNGs: base colour, normal, metallic, roughness, AO, emissive, opacity, height |
 | **Godot**, **Blender** | GLB with its maps inside (a height map does not fit in a GLB) |
 
-- This goes for the low poly, its LODs and the high poly. Only maps the model has are saved.
+- This goes for the low poly, its LODs and the high poly (see [Without the high poly](#without-the-high-poly)). Only maps the model has are saved.
 - **Unreal** and **Unity** decide the direction of the normal map in the saved FBX and OBJ, whatever *Normal map for*
   says.
 - The **.glb**, **.fbx** and **.obj** buttons all stay. For Unreal and Unity, **.fbx** comes with the loose maps.
@@ -204,14 +204,48 @@ kept with the project, and needs no new bake.
 
 A prop without a clean mesh, or whose retopology is skipped, gets the high poly only.
 
+### Without the high poly
+
+**Also save the high poly**, under *Add collision*, is on at first and is kept with the project. Turn it off when your
+game only needs the low poly:
+
+- **Export all** then saves no `H_` files for a prop whose bake it saves.
+- A prop without a bake, or whose retopology is skipped, still gets its `H_` files (and its collision), so no prop is
+  left out. A prop whose bake could not be saved gets its `H_` files too.
+- `H_` files of earlier exports stay in `exports` and in your game folder. Remove them yourself if you don't want them.
+- The **.glb**, **.fbx** and **.obj** buttons are not changed.
+
 With an engine picked under [Made for](#made-for-your-game-engine), only that engine's files are saved. A change of it, or
-of *Add collision*, on the Export page saves nothing by itself: press **Export all again**.
+of *Add collision* or *Also save the high poly*, on the Export page saves nothing by itself: press **Export all again**.
 
 The page goes to the **Export All** stage at once and saves the props one after another. Each tile says how its prop
 did, and the panel lists anything that could not be saved.
 
 The file manager doesn't open by itself: press **Open the exports folder**, then drag the files into your game engine.
 **Export all again** saves once more.
+
+**Export this prop** saves only the prop on screen, into `exports` and into your game folder if you chose one. Its files
+and folder have the same names as in **Export all**. The other props' tiles keep the result of the last export, and the
+messages and **Replace them…** that follow are about this prop only.
+
+### Check these props
+
+**Export all** saves what each prop has, an out-of-date bake too. The Export page names the props worth a look, the
+worst first:
+
+| Listed as | A click on the name opens the prop in |
+|---|---|
+| **Bake out of date** | Projection, or Retopo while its clean mesh can't be baked |
+| **Clean mesh, but no bake** | Projection, or Retopo while its clean mesh can't be baked |
+| **LODs missing** | Projection |
+| **Baked, but check it** (see [Bakes that need a look](#bakes-that-need-a-look)) | Projection |
+| **No real-world height, unlike the others** (some props have one) | Export, where its height box is |
+
+- The list never stops the export. It stays after the saving, and shows nothing when all is well.
+- A long line ends in **and N more**: click it to see the rest.
+- Once the saving has warned that a prop's LOD was not saved, that prop is not listed again under **LODs missing**.
+- Props whose retopology is skipped are not listed for bakes or LODs. Tileable textures are not listed.
+- A prop whose bake is out of date has an amber dot on its tile here, not the green check.
 
 ### Your game folder
 
@@ -220,7 +254,7 @@ The file manager doesn't open by itself: press **Open the exports folder**, then
 
 - Each prop gets a folder of its own, as in `exports`. Pick your engine under
   [Made for](#made-for-your-game-engine) as well: with *All formats* the engine would get each model three times.
-- The high poly (`H_`) files go there too.
+- The high poly (`H_`) files go there too, unless [you leave them out](#without-the-high-poly).
 - A file is replaced only while it is still what Spellcast3D last put there for that prop. Files that did not change are
   left alone.
 - A file you changed there, one from somewhere else, or one that now belongs to another prop of the same name stays.

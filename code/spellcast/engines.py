@@ -1,5 +1,6 @@
 """Which files a project's models are saved as: "Made for" All formats, Unreal, Unity, Godot or Blender (project.json
-"export": {"engine", "collision"}), and whether with collision: convex parts the engine uses for physics.
+"export": {"engine", "collision", "high"}), whether with collision: convex parts the engine uses for physics, and
+whether Export all saves the high poly of a baked prop too ("high", on unless switched off).
 
 It is a choice of the saving alone (exports.py), which gets it as one small value, Save. No bake setting is written by
 it and no bake goes out of date: another engine takes another save, not another bake. Without an engine (None, "All
@@ -28,6 +29,8 @@ class Save:
     # The engine whose collision the model gets (the worker's "collision"), None: none. Only while the format that
     # carries it (COLLISION) is among `formats`.
     collision: str | None = None
+    # Export all: the H_ files of a prop whose bake it saves too. A prop without one gets them all the same.
+    high: bool = True
 
     def only(self, fmt: str) -> Save:
         """The same, for a save button, which saves the one format it names whatever the engine is. The loose maps
@@ -55,7 +58,8 @@ COLLISION = {"unreal": "fbx", "unity": "fbx", "godot": "glb"}
 NAMES = {"unreal": "Unreal", "unity": "Unity", "godot": "Godot", "blender": "Blender"}     # in the messages
 
 # project.json "export": what each of its keys may be, the default first.
-EXPORT_VALUES: dict[str, tuple[Any, ...]] = {"engine": (None, *ENGINES), "collision": (False, True)}
+EXPORT_VALUES: dict[str, tuple[Any, ...]] = {"engine": (None, *ENGINES), "collision": (False, True),
+                                            "high": (True, False)}
 
 
 def export_value(key: Any, value: Any) -> bool:
@@ -73,4 +77,5 @@ def export_settings(value: Any) -> dict[str, Any]:
 def what(export: dict[str, Any]) -> Save:
     """What a project with these settings (export_settings) saves."""
     save = ENGINES.get(export["engine"], Save())
+    save = replace(save, high=export.get("high", True))
     return replace(save, collision=save.engine) if export["collision"] and save.engine in COLLISION else save

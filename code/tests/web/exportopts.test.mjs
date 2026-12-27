@@ -155,7 +155,7 @@ const { default: EXPORT, SAVES, savesWords } = await load('stages/export.js');
 // slowAsk: its answer to what it has waits for that. refuse: it takes no pick; down: it cannot be reached at all.
 const hub = {
   id: 'Props', engine: null, collision: false, calls: [], sent: [], saves: [], holding: false, held: [], refuse: false,
-  down: false, afterRead: null, slowAsk: null,
+  down: false, afterRead: null, slowAsk: null, high: true,
 };
 const reply = (body, status = 200) => ({ ok: status < 300, status, text: async () => JSON.stringify(body) });
 const wait = () => (hub.holding ? new Promise((resolve) => hub.held.push(resolve)) : null);
@@ -172,7 +172,7 @@ const aProp = (id) => ({
 });
 const project = () => ({
   id: hub.id, name: hub.id, props: [aProp('p_1'), aProp('p_2')], ui: {},
-  export: { engine: hub.engine, collision: hub.collision },
+  export: { engine: hub.engine, collision: hub.collision, high: hub.high },
 });
 globalThis.fetch = async (path, init = {}) => {
   const method = init.method || 'GET';
@@ -222,7 +222,7 @@ async function open(STAGE, engine = null, collision = false, id = 'Props') {
   await engineSaved();
   Object.assign(hub, {
     id, engine, collision, calls: [], sent: [], saves: [], holding: false, held: [], refuse: false, down: false,
-    afterRead: null, slowAsk: null,
+    afterRead: null, slowAsk: null, high: true,
   });
   toasts.length = 0;
   Object.assign(store, {
@@ -741,7 +741,7 @@ test('on Export a changed collision says to export again, and a saving sends bot
 
   exportButton(stage).click();
   await settle();
-  assert.deepEqual(hub.saves, [{ engine: 'unreal', collision: false }, { engine: 'unreal', collision: false }]);
+  assert.deepEqual(hub.saves, [{ engine: 'unreal', collision: false, high: true }, { engine: 'unreal', collision: false, high: true }]);
   assert.deepEqual(told(stage), []);
   stage.tick(true);
   await engineSaved();
@@ -761,7 +761,7 @@ test('on Export a changed collision says to export again, and a saving sends bot
   exportButton(stage).click();
   await settle();
   assert.deepEqual([stage.checkbox().disabled, stage.checkbox().checked, stage.select().disabled], [true, true, true]);
-  assert.match(stage.words(), /Both can be changed once the saving is through/);
+  assert.match(stage.words(), /These can be changed once the saving is through/);
   const sent = hub.sent.length;
   stage.tick(false);                              // (a disabled switch takes no click: one that came is not sent)
   hub.collision = false;                          // (another window, while the first prop is saved)
@@ -770,7 +770,7 @@ test('on Export a changed collision says to export again, and a saving sends bot
   await settle();
   hub.holding = false;
   await release();
-  assert.deepEqual(hub.saves, [{ engine: 'unreal', collision: true }, { engine: 'unreal', collision: true }]);
+  assert.deepEqual(hub.saves, [{ engine: 'unreal', collision: true, high: true }, { engine: 'unreal', collision: true, high: true }]);
   assert.equal(hub.sent.length, sent);
   assert.deepEqual([stage.checkbox().checked, stage.checkbox().disabled, told(stage)],
     [false, false, ['Press “Export all again” to save the files this way.']]);
@@ -780,7 +780,7 @@ test('where it does nothing, a changed collision asks for no new export, and the
   const stage = await open(EXPORT, 'blender', true, 'Third');
   exportButton(stage).click();
   await settle();
-  assert.deepEqual(hub.saves, [{ engine: 'blender', collision: true }, { engine: 'blender', collision: true }]);
+  assert.deepEqual(hub.saves, [{ engine: 'blender', collision: true, high: true }, { engine: 'blender', collision: true, high: true }]);
   setCollision(false);                            // (as another tab may)
   await engineSaved();
   await settle();
@@ -807,4 +807,78 @@ test('a save button, "Export all" and what copies the project\'s files wait for 
   await release();
   await copying;
   assert.equal(hub.collision, false);
+});
+
+// ---- "Export this prop" and "Also save the high poly" ---------------------------------------------------------------
+
+test('"Export this prop" saves that prop alone, and the other tiles keep what the last export of all said', async () => {
+  const stage = await open(EXPORT, 'unreal', false, 'Single');
+  stage.button('Export this prop').click();
+  await settle();
+  assert.equal(hub.saves.length, 1);
+  assert.deepEqual(EXPORT.status(store.project.props[1]), null, 'the other prop: not saved');
+  assert.equal(EXPORT.status(store.project.props[0]).state, 'done');
+  assert.ok(stage.button('Export all'), 'nothing was saved of all yet');
+  assert.match(stage.host.textContent, /Saved p_1 \(low poly\) into/);
+
+  exportButton(stage).click();
+  await settle();
+  const second = EXPORT.status(store.project.props[1]);
+  hub.saves = [];
+  stage.button('Export this prop').click();
+  await settle();
+  assert.equal(hub.saves.length, 1);
+  assert.deepEqual(EXPORT.status(store.project.props[1]), second);
+  assert.ok(stage.button('Export all again'));
+
+  stage.tick(true);                     // the others were saved without collision
+  await engineSaved();
+  await settle();
+  stage.button('Export this prop').click();
+  await settle();
+  assert.deepEqual(told(stage), ['Press “Export all again” to save the files this way.']);
+});
+
+test('"Export all" asked for while one prop is saved comes right after it', async () => {
+  const stage = await open(EXPORT, null, false, 'Then');
+  hub.holding = true;
+  stage.button('Export this prop').click();
+  await settle();
+  EXPORT.enter.run();
+  hub.holding = false;
+  await release();
+  await settle();
+  assert.equal(hub.saves.length, 3, 'the one, then both');
+  assert.ok(stage.button('Export all again'));
+});
+
+test('one prop saved another way does not hide that the others are as they were', async () => {
+  const stage = await open(EXPORT, 'unreal', false, 'Others');
+  stage.pick('unity');
+  await engineSaved();
+  await settle();
+  stage.button('Export this prop').click();
+  await settle();
+  assert.deepEqual(told(stage), ['Press “Export all” to save the files this way.']);
+  exportButton(stage).click();
+  await settle();
+  assert.deepEqual(told(stage), []);
+});
+
+test('"Also save the high poly" is on unless switched off, goes with the saving and changes the words', async () => {
+  const stage = await open(EXPORT, null, false, 'High');
+  const box = () => stage.host.byClass('sv-high')[0].all((e) => e.tagName === 'INPUT')[0];
+  assert.equal(box().checked, true);
+  assert.match(savesWords(null), /both versions/);
+  assert.doesNotMatch(savesWords(null, false, false), /both versions/);
+  assert.match(savesWords(null, false, false), /only for a prop without a bake\. Older H_ files stay/);
+  box().checked = false;
+  box().fire('change');
+  await engineSaved();
+  await settle();
+  assert.deepEqual([hub.sent, box().checked, store.project.export.high], [[{ high: false }], false, false]);
+  assert.match(EXPORT.enter.hover(), /the high poly \(H_ files\) of a prop without a bake/);
+  exportButton(stage).click();
+  await settle();
+  assert.deepEqual(hub.saves.map((s) => s.high), [false, false]);
 });

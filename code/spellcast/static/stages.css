@@ -52,7 +52,7 @@
 .switch:has(input:disabled) { cursor: default; }
 .switch input:disabled ~ .switch-track, .switch input:disabled ~ .switch-text > .switch-title { opacity: 0.45; }
 /* "Add collision" (exportopts.js) stands clear of what "Made for" says above it. */
-.field > .switch.sv-collision { margin-top: 5px; }
+.field > .switch.sv-collision, .field > .switch.sv-high { margin-top: 5px; }
 
 .seed { display: flex; gap: 6px; }
 .count-input { display: flex; align-items: center; gap: 8px; }

@@ -1068,7 +1068,7 @@ export async function downloadModel(model) {
   pollStatusSoon(1500);
 }
 
-// ---- "Made for" and "Add collision" (project.export {engine, collision}; stages/exportopts.js) -------------
+// ---- "Made for", "Add collision", "Also save the high poly" (project.export; stages/exportopts.js) ----------
 
 // project id -> {had: the hub's choice, latest: the keys picked since, each as picked last} until the hub has answered
 const engineAsked = {};
@@ -1076,7 +1076,9 @@ let engineSent = Promise.resolve();   // the picks on their way to the hub, one 
 let engineTurns = 0;      // picks made here: what was asked of the hub before the newest one says nothing
 let rereading = null;
 // What the artist reads when the hub does not take a pick of a key.
-const UNSAVED_PICK = { engine: 'What the models are made for', collision: 'Whether the models get collision' };
+const UNSAVED_PICK = {
+  engine: 'What the models are made for', collision: 'Whether the models get collision', high: 'Whether the high poly is saved too',
+};
 
 /**
  * Resolves once every pick of "Made for" and "Add collision" is with the hub and what the hub was asked for is here
@@ -1084,9 +1086,10 @@ const UNSAVED_PICK = { engine: 'What the models are made for', collision: 'Wheth
  */
 export const engineSaved = () => Promise.all([engineSent, rereading]);
 
-/** A project's choice, both keys of it. */
+/** A project's choice, every key of it. */
 const exportOf = (project) => ({
   engine: project?.export?.engine ?? null, collision: project?.export?.collision === true,
+  high: project?.export?.high !== false,
 });
 
 /** Shows `choice` (the keys it holds) on the page, when project `id` is the open one. */
@@ -1141,6 +1144,9 @@ export const setEngine = (engine) => pickExport('engine', engine);
 
 /** Whether the open project's models get collision, where their engine takes it. */
 export const setCollision = (on) => pickExport('collision', on);
+
+/** Whether Export all saves the high poly of the open project's baked props too. */
+export const setHigh = (on) => pickExport('high', on);
 
 /** Takes what the hub has, which another tab may have changed. */
 export function rereadEngine() {

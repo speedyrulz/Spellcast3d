@@ -98,7 +98,7 @@ Moving between stages swipes the whole page up or down. You can switch to cross-
 | 5 | [Retopo](Stage-4-Retopo) | optional | up to three clean low-poly meshes with UVs, one of them picked |
 | 6 | [Projection](Stage-5-Projection-and-Export) | optional | the baked low poly: GLB + FBX + OBJ with PBR maps |
 | 7 | [All Pivots](All-Pivots) | optional | where the model stands in its saved files |
-| 8 | [Export](Stage-5-Projection-and-Export#export-all) | — | every prop's low poly and high poly saved into `exports/` |
+| 8 | [Export](Stage-5-Projection-and-Export#export-all) | — | every prop's low poly and high poly saved into `exports/` (the high poly [can be left out](Stage-5-Projection-and-Export#without-the-high-poly)) |
 
 Each stage's result remembers what it was made from. If you change an earlier stage (pick another picture, make the
 3D model again), the later results are marked **out of date** (the amber dot), and the next run of that stage

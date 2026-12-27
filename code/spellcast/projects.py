@@ -882,8 +882,8 @@ def chosen_export(export: dict[str, Any], picked: Any) -> dict[str, Any]:
     """A project's "export" (engines.export_settings) with what was `picked` in its place, each key given; raises
     ProjectError for a key or a value there is not."""
     if not isinstance(picked, dict) or any(not engines.export_value(key, value) for key, value in picked.items()):
-        raise ProjectError("Models are saved for Unreal, Unity, Godot or Blender, or in all formats, with collision "
-                           "or without. Reload the page and pick again.")
+        raise ProjectError("Models are saved for Unreal, Unity, Godot or Blender, or in all formats, and collision and "
+                           "the high poly are each on or off. Reload the page and pick again.")
     return {**export, **picked}
 
 

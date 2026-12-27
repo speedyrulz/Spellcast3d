@@ -123,7 +123,7 @@ def _pick(store: ProjectStore, engine: str | None) -> None:
 
 def _export(engine: str | None) -> dict[str, Any]:
     """project.json "export" with that engine and nothing else picked."""
-    return {"engine": engine, "collision": False}
+    return {"engine": engine, "collision": False, "high": True}
 
 
 def _names(saved: exports.Saved) -> list[str]:
@@ -413,3 +413,58 @@ def test_the_choice_survives_a_backup(store: ProjectStore, tmp_path: Path) -> No
     other = ProjectStore(tmp_path / "other", tmp_path / "other_exports")
     projectzip.unpack(other, Path(made["path"]), Transfer("open"))
     assert other.get_project("P")["export"] == _export("unity")
+
+
+# ---- "Also save the high poly" ------------------------------------------------------------------------------------
+
+def test_without_the_high_poly_a_baked_prop_saves_its_low_poly_alone(store: ProjectStore,
+                                                                      exporter: exports.Exporter) -> None:
+    _prop(store, "Crate", lod=True)
+    _prop(store, "Plain", baked=False)                  # no bake: it keeps its H_ files, never nothing
+    assert store.patch_project("P", {"export": {"engine": "godot", "high": False}})["export"]["high"] is False
+    assert _names(exporter.save_all("P")) == ["H_Plain.glb", "L_Crate.glb", "L_Crate_LOD1.glb", "L_Plain_retopo.obj"]
+    assert _names(exporter.save_all("P", export={"high": True})) \
+        == ["H_Crate.glb", "H_Plain.glb", "L_Crate.glb", "L_Crate_LOD1.glb", "L_Plain_retopo.obj"]
+    exporter.save_all("P")
+    kept = store.export_dir(store.get_project("P")) / "Crate" / "H_Crate.glb"
+    assert kept.is_file(), "an H_ file of an earlier save is not deleted"
+
+
+def test_a_bake_that_cannot_be_saved_leaves_the_high_poly(store: ProjectStore, converter: Converter) -> None:
+    """The bake has no FBX of its own, and the program that makes one is missing."""
+    def can_convert(fmt: str) -> None:
+        raise projects.ProjectError(f"No {fmt} here.", 409)
+
+    _prop(store, own=())
+    store.patch_project("P", {"export": {"high": False}})
+    saved = exports.Exporter(store, converter, can_convert).save_all("P")
+    assert "H_Crate.glb" in _names(saved) and saved.warnings
+
+
+def test_one_prop_asked_for_alone_is_named_as_in_a_saving_of_all(store: ProjectStore,
+                                                                  exporter: exports.Exporter) -> None:
+    _prop(store, "Barrel")
+    second = _prop(store, "Barrel")
+    _pick(store, "godot")
+    saved = exporter.save_all("P", [second])
+    assert _names(saved) == ["H_Barrel_2.glb", "L_Barrel_2.glb"]
+    assert all(file.startswith("Barrel_2") for file in saved.files)
+
+
+def test_an_older_project_saves_the_high_poly_and_a_backup_keeps_the_switch(store: ProjectStore,
+                                                                            tmp_path: Path) -> None:
+    file = store.project_dir("P") / projects.PROJECT_FILE
+    data = json.loads(file.read_text(encoding="utf-8"))
+    data["export"] = {"engine": "unity", "collision": False}
+    file.write_text(json.dumps(data), encoding="utf-8")
+    assert store.get_project("P")["export"]["high"] is True
+    assert engines.what(store.get_project("P")["export"]).high
+    for wrong in (0, None, "no"):
+        with pytest.raises(projects.ProjectError):
+            store.patch_project("P", {"export": {"high": wrong}})
+    _prop(store)
+    store.patch_project("P", {"export": {"high": False}})
+    made = projectzip.pack(store, "P", Transfer("backup", "P"))
+    other = ProjectStore(tmp_path / "other", tmp_path / "other_exports")
+    projectzip.unpack(other, Path(made["path"]), Transfer("open"))
+    assert other.get_project("P")["export"]["high"] is False

@@ -4,9 +4,11 @@
 // into a game engine. The call to action that leads here ("Export all") moves the page
 // at once and starts the saving (exportAll): the props are saved one after another (POST .../export-all
 // {props: [one], export}), each tile saying where its prop is and the panel how many are done; a toast says what came of it.
+// "Export this prop" saves the prop on screen alone, the same way; the other tiles keep what they said.
 // The workbench shows the prop's finished model where it stands in its saved files (placed in All Pivots); the side
-// panel has that page's height box, and "Made for" with "Add collision" (exportopts.js): which files are saved. A
-// change there saves nothing by itself; the panel says to export again. Under it stands the game folder (gamefolder.js),
+// panel has that page's height box, and "Made for" with its two switches (exportopts.js): which files are saved. A
+// change there saves nothing by itself; the panel says to export again. The panel also names the props worth a look
+// (exportcheck.js). Under it stands the game folder (gamefolder.js),
 // a folder of the game project that gets the same files, once one is chosen.
 // Rigging (skeletons for characters) is to come.
 
@@ -21,15 +23,20 @@ import {
   afterMove, boxFile, boxHeading, discordCorner, donateCorner, emptyState, fadeIn, finishedModel, focusBox, thumbUrl,
 } from './common.js';
 import { DEFAULT_VIEW, modelPane, rereadLods, toastSaved } from './preview.js';
-import { choiceOf, collisionOf, engineOf, holdMadeFor, madeFor } from './exportopts.js';
+import { choiceOf, collisionOf, engineOf, highOf, holdMadeFor, madeFor } from './exportopts.js';
 import { askReplace, gameFolder, gameFolderRow, gameLine, gameNotes, gameOf, readGameFolder } from './gamefolder.js';
 import { heightField } from './pivots.js';
+import { bakeOld, exportCheckBox } from './exportcheck.js';
 import { finishedStage } from './rules.js';
 
-/** What Export all saves, under its buttons, for a project made for `engine`, with collision or without. */
-export const savesWords = (engine, collision = false) => 'Each prop is saved in both versions, into its own folder '
+/** What Export all saves, under its buttons, for a project made for `engine`, with collision or without, and with
+ * the high poly of baked props or without. */
+export const savesWords = (engine, collision = false, high = true) => (high
+  ? 'Each prop is saved in both versions, into its own folder '
+  : 'Each prop is saved into its own folder ')
   + 'of the project’s exports folder: L_ files are the low poly (the clean mesh with its baked textures) and its LODs '
   + `(_LOD1, _LOD2 and so on), H_ files the high poly (the detailed 3D model), each ${choiceOf(engine).models}. `
+  + (high ? '' : 'H_ files are saved only for a prop without a bake. Older H_ files stay. ')
   + (collision ? 'Collision comes with the L_ file, or with the H_ file of a prop that has no bake. ' : '')
   + 'A clean mesh that is not baked yet is saved as a plain .obj. Sorted by name, each version’s files stay together. '
   + 'Rigging (skeletons for characters) is coming later.';
@@ -49,7 +56,9 @@ export function savedVersions(files) {
 /** Opens the project's exports folder in File Explorer (the saving never opens it). */
 const openExports = () => attempt(() => api('POST', '/api/open-folder', { which: 'exports', project: projectId() }));
 
-// The saving under way, or the one done last: {project, engine and collision (what it saves for), ids (the props, in
+// The saving under way, or the one done last: {project, engine, collision and high (what it saves for), only (the one
+// prop asked for, or null), thenAll (Export all was asked for meanwhile), full (what the last saving of all props was for, when `only` is set), before (prop id ->
+// result of earlier savings, for the tiles of the props this one leaves alone), ids (the props, in
 // order), at (the one being saved; null once all are through), results (prop id -> {saved, words: the versions saved,
 // or why not}), files (every file saved), warnings, answer (the hub's last: the folder), games (what each prop's answer
 // says of the game folder: gamefolder.js gameOf)}.
@@ -57,10 +66,11 @@ let run = null;
 const runHere = () => (run?.project === projectId() ? run : null);
 const saving = () => !!runHere() && runHere().at !== null;
 holdMadeFor(saving);
-// {project, engine, collision}: what "Made for" and "Add collision" made of the saving before the first pick of either
-// on this page since the last saving.
+// {project, engine, collision, high}: what the choices of "Made for" were before the first pick of one on this page
+// since the last saving.
 let pickedFrom = null;
-const savedFor = () => ({ engine: engineOf(), collision: collisionOf() });
+const savedFor = () => ({ engine: engineOf(), collision: collisionOf(), high: highOf() });
+const otherThan = (was) => was.engine !== engineOf() || was.collision !== collisionOf() || was.high !== highOf();
 
 /** The tiles and the panel follow the saving (the shell draws the page again). */
 const changed = () => emit('export');
@@ -68,23 +78,30 @@ const changed = () => emit('export');
 /**
  * Saves every prop that has a finished model, one after another, each where All Pivots placed it and at the height
  * typed for it (both reach the hub first). Nothing while a saving runs. replace: the artist's yes to replacing files in
- * the game folder (gamefolder.js askReplace).
+ * the game folder (gamefolder.js askReplace). only: the one prop to save ("Export this prop"); the hub names its files
+ * as in a saving of all.
  */
-export async function exportAll({ replace = null } = {}) {
-  if (saving()) return;
+export async function exportAll({ replace = null, only = null } = {}) {
+  if (saving()) {
+    if (!only && runHere().only) runHere().thenAll = true;     // asked for while one prop is saved: right after it
+    return;
+  }
   const project = projectId();
-  const ids = boxesOf().filter(finishedStage).map((b) => b.id);
+  const ids = boxesOf().filter((b) => finishedStage(b) && (!only || b.id === only)).map((b) => b.id);
   if (!ids.length) return;
+  const last = only ? runHere() : null;
   const mine = {
-    project, ...savedFor(), ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null, games: [],
+    project, ...savedFor(), only, full: last && (last.only ? last.full : last),
+    before: new Map(last ? [...last.before, ...last.results] : []),
+    ids, at: ids[0], results: new Map(), files: [], warnings: [], answer: null, games: [],
   };
   run = mine;
-  pickedFrom = null;
+  if (!only) pickedFrom = null;      // (the others' files are still what they were)
   changed();
   await placementsSaved();
   await engineSaved();
   // (A pick the hub did not take is gone again.) Every prop is saved for this one, whatever another tab picks meanwhile.
-  const made = store.project?.export && { engine: engineOf(), collision: store.project.export.collision === true };
+  const made = store.project?.export && { engine: engineOf(), collision: store.project.export.collision === true, high: highOf() };
   if (projectId() === project) Object.assign(mine, savedFor());
   for (const id of ids) {
     if (projectId() !== project) break;           // another project opened: this one's saving stops
@@ -107,12 +124,15 @@ export async function exportAll({ replace = null } = {}) {
   tell(mine);
   readGameFolder(true);        // (its drive may be gone or back, or another tab chose one)
   if (mine.warnings.length) rereadLods();
+  if (mine.thenAll) exportAll();
 }
 
-/** "3 props (high and low poly)": what a saving saved, for its result line and its toast. */
+/** "3 props (high and low poly)", or the name of the one prop asked for: what a saving saved, for its result line
+ * and its toast. */
 function savedWhat(done, saved) {
   const versions = savedVersions(done.files);
-  return versions ? `${plural(saved, 'prop')} (${versions})` : plural(saved, 'prop');
+  const what = done.only ? getProp(done.only)?.name || done.only : plural(saved, 'prop');
+  return versions ? `${what} (${versions})` : what;
 }
 
 /** The toast once a saving is through: where the props went, what was warned of, which ones failed and why. */
@@ -129,14 +149,15 @@ function tell(done) {
 async function replaceKept() {
   const mine = runHere();
   const replace = mine && !saving() ? await askReplace(gameOf(mine.games)) : null;
-  if (replace && runHere() === mine) exportAll({ replace });
+  if (replace && runHere() === mine) exportAll({ replace, only: mine.only });
 }
 
 /**
  * The panel's account of the saving: how far it is (the prop at work, a bar), or what came of the last one; with
- * "Export all" (again) and the button that opens the exports folder. -> its element, with sync().
+ * "Export all" (again), "Export this prop" (`propId`) and the button that opens the exports folder. -> its element,
+ * with sync().
  */
-function savingBox() {
+function savingBox(propId) {
   const title = h('div', { class: 'ex-title' });
   const now = h('div', { class: 'hint' });
   const placed = h('div', { class: 'hint gf-line', hidden: true });
@@ -146,11 +167,16 @@ function savingBox() {
   const stale = h('span');
   const staleBox = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), stale);
   const again = h('button', { class: 'btn primary', onclick: () => exportAll() }, icon('folder'), againWords);
+  const one = h('button', {
+    class: 'btn ghost', onclick: () => exportAll({ only: propId }),
+    title: 'Saves only this prop, the same way Export all does. The other props’ files are not touched.',
+  }, icon('folder'), 'Export this prop');
   const open = h('button', { class: 'btn ghost', onclick: openExports }, icon('folder'), 'Open the exports folder');
   const swap = h('button', { class: 'btn ghost', hidden: true, onclick: replaceKept });
   const saves = h('p', { class: 'hint' });
-  const el = h('div', { class: 'ex-box' }, title, now, placed, bar, problems, staleBox,
-    h('div', { class: 'ex-buttons' }, again, open, swap), saves);
+  const check = exportCheckBox();
+  const el = h('div', { class: 'ex-box' }, title, now, placed, bar, problems, staleBox, check,
+    h('div', { class: 'ex-buttons' }, again, one, open, swap), saves);
   el.sync = () => {
     const mine = runHere();
     const through = mine ? mine.results.size : 0;
@@ -159,7 +185,7 @@ function savingBox() {
     bar.hidden = !working;
     bar.set(working ? through / mine.ids.length : 0);
     const saved = through - failed.length;
-    title.textContent = working ? `Saving ${Math.min(through + 1, mine.ids.length)} of ${mine.ids.length} props…`
+    title.textContent = working ? (mine.only ? 'Saving 1 prop…' : `Saving ${Math.min(through + 1, mine.ids.length)} of ${mine.ids.length} props…`)
       : !mine ? 'Not saved yet'
         : saved ? `Saved ${savedWhat(mine, saved)} into ${String(mine.answer?.folder || 'the exports folder').replace(/\//g, '\\')}`
           : 'Nothing was saved';
@@ -168,6 +194,7 @@ function savingBox() {
     const game = mine && !working ? gameOf(mine.games) : null;
     placed.textContent = gameLine(game);
     placed.hidden = !placed.textContent;
+    check.sync(boxesOf(), mine?.warnings);
     const notes = mine && !working ? [...mine.warnings, ...gameNotes(game), ...failed.map((id) => `${getProp(id)?.name || id}: ${mine.results.get(id).words}`)] : [];
     problems.replaceChildren(...notes.map((words) => h('li', null, words)));
     problems.hidden = !notes.length;
@@ -175,12 +202,13 @@ function savingBox() {
     swap.hidden = !game?.kept.length || gameFolder()?.folder !== game.folder;
     swap.textContent = game?.kept.length === 1 ? 'Replace it…' : 'Replace them…';
     again.disabled = working || !boxesOf().some(finishedStage);
-    againWords.textContent = mine ? 'Export all again' : 'Export all';
-    saves.textContent = savesWords(engineOf(), collisionOf());
-    // "Made for" or the collision is not what the saving was for, or (none yet on this page) not what it was before a
+    againWords.textContent = mine && (!mine.only || mine.full) ? 'Export all again' : 'Export all';
+    one.disabled = working || !boxesOf().some((b) => b.id === propId && finishedStage(b));
+    saves.textContent = savesWords(engineOf(), collisionOf(), highOf());
+    // "Made for" or one of its switches is not what the saving was for, or (none yet on this page) not what it was before a
     // pick here: a pick saves nothing.
-    const before = mine || (pickedFrom?.project === projectId() ? pickedFrom : null);
-    const changedSince = !working && !!before && (before.engine !== engineOf() || before.collision !== collisionOf());
+    const before = pickedFrom?.project === projectId() ? pickedFrom : null;
+    const changedSince = !working && [mine, mine?.full, before].some((was) => was && otherThan(was));
     staleBox.hidden = !changedSince;
     stale.textContent = changedSince ? `Press “${againWords.textContent}” to save the files this way.` : '';
   };
@@ -196,7 +224,7 @@ let lastView = DEFAULT_VIEW;   // the map view picked last, kept from prop to pr
 function buildProp(prop) {
   const pane = modelPane({ discord: true, onView: (mode) => { lastView = mode; }, groundLights: true });
   const heading = boxHeading();
-  const box = savingBox();
+  const box = savingBox(prop.id);
   const height = heightField(prop.id);     // All Pivots' box: that stage may be skipped
   const made = madeFor({
     onPick: () => {
@@ -254,8 +282,10 @@ export default {
   // The call to action that leads here starts the saving and moves on at once: the page shows how far it is.
   enter: {
     label: 'Export all',
-    hover: () => 'Saves every prop’s high poly (H_ files) and low poly (L_ files, its LODs with them), each prop in '
-      + 'its own folder of the project’s exports folder, ready to drag into your game engine. Made for '
+    hover: () => (highOf() ? 'Saves every prop’s high poly (H_ files) and low poly (L_ files, its LODs with them), '
+      : 'Saves every prop’s low poly (L_ files, its LODs with them), and the high poly (H_ files) of a prop without a '
+        + 'bake, ')
+      + 'each prop in its own folder of the project’s exports folder, ready to drag into your game engine. Made for '
       + `${choiceOf(engineOf()).label}: ${choiceOf(engineOf()).saves}${collisionOf() ? ', with collision' : ''}.`,
     gate: () => (boxesOf().some(finishedStage) ? { enabled: true }
       : { enabled: false, hint: 'Nothing to export yet: make a 3D model first.' }),
@@ -287,11 +317,18 @@ export default {
   /** A prop's tile: waiting, being saved, saved or why not, while a saving runs and after it. */
   status(prop) {
     const mine = runHere();
-    const result = mine?.results.get(prop.id);
-    if (result) return result.saved ? { state: 'done', message: `Saved into the exports folder: ${result.words}` } : { state: 'error', message: result.words };
+    // (a saving of one prop leaves the other tiles as they were)
+    const result = mine?.results.get(prop.id) ?? (mine?.ids.includes(prop.id) ? undefined : mine?.before.get(prop.id));
+    const old = bakeOld(prop);
+    if (result) {
+      if (!result.saved) return { state: 'error', message: result.words };
+      const message = `Saved into the exports folder: ${result.words}`;
+      return old ? { state: 'stale', message: `${message}. Its bake is out of date.` } : { state: 'done', message };
+    }
     if (mine && mine.at !== null && mine.ids.includes(prop.id)) {
       return mine.at === prop.id ? { state: 'processing', message: 'Being saved…' } : { state: 'waiting', message: 'Waits to be saved' };
     }
+    if (old) return { state: 'stale', message: 'Its bake is out of date' };
     return finishedStage(prop) ? null : { state: 'unreachable', message: NOTHING };
   },
 

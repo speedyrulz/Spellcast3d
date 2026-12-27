@@ -25,7 +25,7 @@ the more time you save.
 | [Retopo](Stage-4-Retopo) | clean low-poly mesh with UVs | TriFlow, LATO.2 or Instant Meshes |
 | [Projection](Stage-5-Projection-and-Export) | bakes the detailed textures onto the clean mesh | Spellcast3D's own baker |
 | [All Pivots](All-Pivots) | optional: stands each model on the floor, or moves and turns it, as its saved files will have it | |
-| [Export](Stage-5-Projection-and-Export#export-all) | saves every prop's low poly and high poly: GLB, FBX, OBJ + PBR maps | |
+| [Export](Stage-5-Projection-and-Export#export-all) | saves every prop's low poly and (unless switched off) high poly: GLB, FBX, OBJ + PBR maps | |
 
 ## Start here
 

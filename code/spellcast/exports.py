@@ -41,6 +41,9 @@ worker makes from the GLB: in the FBX for Unreal, as L_Wooden_barrel_collision.f
 Godot. They go with the prop's bake, never with its LODs; the high poly gets them only where Export all saves no bake
 (_for_high).
 
+With "Also save the high poly" off ("export": {"high"}), Export all saves no H_ files for a prop whose bake it saved.
+A prop without a usable bake, or whose bake could not be saved, gets them as always. H_ files of earlier saves stay.
+
 The same worker saves the artist's painting on a bake into the bake's own files (run_repaint_worker).
 """
 
@@ -381,7 +384,8 @@ class Exporter:
     def save_all(self, project: str, only: Collection[str] | None = None,
                  export: dict[str, Any] | None = None) -> Saved:
         """Both versions of every prop - or of the props `only` names -, each prop in its own folder: its low poly
-        (_save_low: the bake, else the retopo OBJ) and its high poly (_save_high), in GLB, FBX and OBJ + MTL + maps - or
+        (_save_low: the bake, else the retopo OBJ) and its high poly (_save_high; with "high" off only where no bake
+        was saved), in GLB, FBX and OBJ + MTL + maps - or
         as the engine the project is made for wants them (engines.py); `export` says it for this saving, whatever the
         project says by now (projects.chosen_export).
         A prop with a picture only has nothing to save. A version or a format that cannot be made leaves the rest
@@ -399,9 +403,12 @@ class Exporter:
             stem, before = stems[prop["id"]], len(saved.files)
             saved.into = folder / stem
             said: set[str] = set()      # this prop's reasons: both versions may meet the same one
+            baked = False               # whether its bake was saved
             for version in (self._save_low, self._save_high):
+                if baked and not what.high and version == self._save_high:
+                    continue
                 try:
-                    version(project, prop, stem, what, saved)
+                    baked = version(project, prop, stem, what, saved) or baked
                 except ProjectError as e:
                     if str(e) not in said:      # (not by name: two props may share theirs)
                         said.add(str(e))
@@ -417,18 +424,20 @@ class Exporter:
         return saved
 
     # ---- the parts ----------------------------------------------------------------------------------
-    def _save_low(self, project: str, prop: dict[str, Any], stem: str, what: Save, saved: Saved) -> None:
+    def _save_low(self, project: str, prop: dict[str, Any], stem: str, what: Save, saved: Saved) -> bool:
         """The prop's low poly as L_<stem>: its bake with its LODs as `what` says, else its clean mesh alone
         (L_<stem>_retopo.obj, no maps, for every engine). Nothing while its retopology is skipped
-        (projects.retopo_skipped) or it has neither."""
+        (projects.retopo_skipped) or it has neither. -> whether it was the bake."""
         if retopo_skipped(prop):
-            return
+            return False
         baked = self._low_bake(project, prop)
         if baked is not None:
             self._save_bakes(project, prop, baked, stem, what, saved)
-        elif (low := self.store.result_file(project, prop, "retopo", "obj")) is not None:
+            return True
+        if (low := self.store.result_file(project, prop, "retopo", "obj")) is not None:
             placement = self._placement(project, prop)
             self._write(saved, f"{LOW}{stem}_retopo.obj", lambda tmp: _copy_obj(low, tmp, None, placement))
+        return False
 
     def _save_high(self, project: str, prop: dict[str, Any], stem: str, what: Save, saved: Saved) -> None:
         """The prop's high poly (_high_poly) as H_<stem>, as `what` says. Nothing without a 3D model."""
