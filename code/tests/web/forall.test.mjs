@@ -202,7 +202,10 @@ globalThis.fetch = async (path, init = {}) => {
 };
 const onHub = (id) => hub.props.find((p) => p.id === id);
 const toasts = () => hub.toasts.children.map((c) => c.textContent);
-const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => realTimeout(resolve, 0)); };
+// Lets the page finish what it does by itself. Few of the rounds wait for a timer: on Windows each of those takes 16 ms.
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((resolve) => (i % 8 ? setImmediate(resolve) : realTimeout(resolve, 0)));
+};
 
 let opened = 0;
 let onScreen = null;

@@ -148,7 +148,10 @@ globalThis.fetch = async (path, init = {}) => {
 const realSet = globalThis.setTimeout;
 // (the page's own waits: the short ones at once, the polls never)
 globalThis.setTimeout = (fn, ms = 0, ...rest) => (ms >= 1000 ? 0 : realSet(fn, 0, ...rest));
-const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => realSet(resolve, 0)); };
+// Lets the page finish what it does by itself. Few of the rounds wait for a timer: on Windows each of those takes 16 ms.
+const settle = async () => {
+  for (let i = 0; i < 40; i++) await new Promise((resolve) => (i % 8 ? setImmediate(resolve) : realSet(resolve, 0)));
+};
 
 // ---- props ----
 

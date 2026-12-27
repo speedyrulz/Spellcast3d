@@ -204,7 +204,8 @@ globalThis.fetch = async (path, init = {}) => {
   if (method !== 'GET' && !path.includes('/thumbs/')) hub.calls.push(`${method} ${path}`);
   return reply(path.startsWith('/api/jobs') ? [] : null);
 };
-const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => realTimeout(resolve, 0)); };
+// Few of the rounds wait for a timer: on Windows each of those takes 16 ms.
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => (i % 8 ? setImmediate(resolve) : realTimeout(resolve, 0))); };
 
 // ---- a stage on screen ----------------------------------------------------------------------------------------------
 
