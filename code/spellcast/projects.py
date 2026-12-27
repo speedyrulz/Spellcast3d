@@ -2049,7 +2049,8 @@ class ProjectStore:
     def rename_project(self, project: str, name: Any) -> dict[str, Any]:
         """Give a project a (new) name: its folder is renamed to the name, and so is its folder of saved
         models (exports/<name>) when there is one. The caller makes sure no job or export of the project is
-        waiting or running (their files would move away under them)."""
+        waiting or running (their files would move away under them). -> the project, with "exports_followed": whether
+        its saved models are under the new name now (or there are none)."""
         folder = safe_name(name) if isinstance(name, str) else ""
         if not folder:
             raise ProjectError("Please give the project a name (letters or numbers).")
@@ -2070,8 +2071,7 @@ class ProjectStore:
                 self._set_last_opened(folder)
             self._cache.pop(project, None)
             renamed = self._read(folder)
-            _rename_exports(old_exports, self.export_dir(renamed))
-            return renamed
+            return {**renamed, "exports_followed": _rename_exports(old_exports, self.export_dir(renamed))}
 
     def export_dir(self, data: dict[str, Any]) -> Path:
         """exports/<the project's name, made safe>: where its models are saved (it may not exist yet)."""
@@ -3528,25 +3528,26 @@ def _rename_folder(src: Path, dst: Path) -> None:
                                f"Try another name.", 409) from e
 
 
-def _rename_exports(src: Path, dst: Path) -> None:
-    """The saved models follow their renamed project, when there are any. Best effort: a folder already
-    called `dst`, or one that another program holds open, leaves them where they are (logged)."""
+def _rename_exports(src: Path, dst: Path) -> bool:
+    """The saved models follow their renamed project, when there are any -> whether none stayed behind. Best effort: a
+    folder already called `dst`, or one that another program holds open, leaves them where they are (logged)."""
     if src == dst or not src.is_dir():
-        return
+        return True
     try:
         if dst.exists() and not os.path.samefile(src, dst):
             log.info("Not renaming %s: %s exists already", src, dst)
-            return
+            return False
         for attempt in range(10):
             try:
                 os.rename(src, dst)
-                return
+                return True
             except PermissionError:
                 if attempt == 9:
                     raise
                 time.sleep(0.1)
     except OSError as e:
         log.info("Could not rename the saved models' folder %s to %s (%s)", src, dst, e)
+    return False
 
 
 def too_many_references(have: int) -> str:

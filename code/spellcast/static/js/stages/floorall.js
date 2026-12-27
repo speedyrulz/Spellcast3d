@@ -8,6 +8,7 @@ import { api, projectApi } from '../api.js';
 import { h, isTextField, plural } from '../dom.js';
 import { icon } from '../icons.js';
 import { boxesOf, getProp, projectId, store } from '../store.js';
+import { projectRef } from '../renames.js';
 import { placeInLine, reloadProject, saveEverything } from '../actions.js';
 import { attempt, dialogOpen, modal, toast } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
@@ -23,7 +24,7 @@ const WAIT = 'The props are being saved. Wait until that is done.';
 const NAMED = 5;        // this many props are named, then "and 3 more"
 
 let working = null;     // 'measure' | 'move' while the hub is at it: one at a time, whichever prop is on screen
-let pressed = null;     // {project, stamp}: the last press on this page, for Ctrl+Z
+let pressed = null;     // {project (its ref), stamp}: the last press on this page, for Ctrl+Z
 let live = null;        // the buttons on screen
 
 // (rounded as the hub keeps them: a placement made on this page still has all its digits)
@@ -99,33 +100,33 @@ async function during(what, job) {
 
 /** The page after a move: every prop's place read from the hub, the model on screen where its prop stands now. */
 async function follow(project) {
-  if (projectId() !== project) return;
+  if (projectId() !== project.id) return;
   await reloadProject();
   live?.moved();
 }
 
 async function stand() {
   if (working || savingAll()) return;
-  const project = projectId();
+  const project = projectRef();
   const plan = await during('measure', async () => {
     await saveEverything('moved');          // (a shape or a pick of a moment ago counts)
-    return api('GET', `${projectApi(project)}/floor`);
+    return api('GET', `${projectApi(project.id)}/floor`);
   });
   // (Another page meanwhile: it asks nothing there. Nor once the props are being saved: half of them would move.)
-  if (!plan || projectId() !== project || !live || savingAll()) return;
+  if (!plan || projectId() !== project.id || !live || savingAll()) return;
   if (!plan.moves.length) {
     if (plan.problems.length) toast(`No prop has to move. ${stays(plan.problems)}`, 'warn', 12000);
     else toast('Every prop stands on the floor already.');
     return;
   }
   const ids = await ask(plan);
-  if (!ids || projectId() !== project) return;
+  if (!ids || projectId() !== project.id) return;
   if (savingAll()) {
     toast(WAIT, 'warn');
     return;
   }
   await during('move', async () => {
-    const { moved, problems } = await placeInLine(() => api('POST', `${projectApi(project)}/floor`, { props: ids }));
+    const { moved, problems } = await placeInLine(() => api('POST', `${projectApi(project.id)}/floor`, { props: ids }));
     if (moved.length) pressed = { project, stamp: undoStamp() };
     if (moved.length) toast(`${plural(moved.length, 'prop')} moved to the floor.`, 'success');
     else if (!problems.length) toast('No prop had to move.');
@@ -136,10 +137,10 @@ async function stand() {
 
 async function putBack() {
   if (working || savingAll()) return;
-  const project = projectId();
+  const project = projectRef();
   await during('move', async () => {
     try {
-      const { moved, left } = await placeInLine(() => api('POST', `${projectApi(project)}/floor/undo`));
+      const { moved, left } = await placeInLine(() => api('POST', `${projectApi(project.id)}/floor/undo`));
       if (!left) pressed = null;            // (one that stays: its own Ctrl+Z, then the press's)
       const since = left ? ` ${left} placed again since ${left === 1 ? 'stays' : 'stay'}.` : '';
       toast(`${plural(moved.length, 'prop')} put back.${since}`, 'success');
@@ -150,7 +151,7 @@ async function putBack() {
 }
 
 /** The newest press this page can take back, for the page's Ctrl+Z. */
-const newest = () => (pressed?.project === projectId() && canGoBack() ? pressed.stamp : 0);
+const newest = () => (pressed?.project.id === projectId() && canGoBack() ? pressed.stamp : 0);
 
 function onKey(e) {
   if (!isUndoKey(e) || dialogOpen() || isTextField()) return;

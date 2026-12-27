@@ -160,7 +160,7 @@ const STATIC = new URL('../../spellcast/static/js/', import.meta.url);
 const load = (path) => import(new URL(path, STATIC));
 
 const { on, store, TOOL_NAMES, TOOL_ROLES, STAGE_TOOLS, stageTool } = await load('store.js');
-const { completeStages, flushSettings } = await load('actions.js');
+const { completeStages, flushSettings, renameProject } = await load('actions.js');
 const { carryDown, jobState, liveDeps, toolGate } = await load('stages/common.js');
 const {
   RETOPO_KEEP_VERTICES, RETOPO_SIZES, RETOPO_VERTICES, retopoFresh, retopoSizeName, retopoSkipped, retopoSwitched,
@@ -233,6 +233,7 @@ globalThis.fetch = async (path, init = {}) => {
     Object.assign(p.retopo, { obj: variant.obj, stats: variant.stats, accepted: true });
     return answer(p);
   }
+  if (path.endsWith('/rename')) return answer({ ...structuredClone(store.project), id: body.name, name: body.name });
   if (path === '/api/imesh/session') return answer({ session_id: 's1', viewer_url: 'http://127.0.0.1:7776/viewer?session=s1' });
   const patched = /\/props\/([^/]+)$/.exec(path);
   const kept = patched ? store.project.props.find((x) => x.id === patched[1]) : {};
@@ -745,6 +746,31 @@ test('Instant Meshes\' viewer opens from the prop\'s panel and goes back to its 
   host.byClass('rt-back')[0].click();
   await settle();
   assert.deepEqual([host.byClass('sv-imesh-frame').length, host.byClass('rt-variants').length], [0, 1]);
+});
+
+test('the project renamed while the viewer is open: it stays as it is, with its guide strokes, and Accept saves to the new name', async () => {
+  const p = made(prop('a', 'imesh'), 'imesh', { 2: 2000 }, { picked: 2 });
+  const { host, update } = await mount([p]);
+  const heard = [];                    // (what the page listens to of the viewer in it)
+  const listen = globalThis.addEventListener;
+  globalThis.addEventListener = (type, fn) => { if (type === 'message') heard.push(fn); };
+  host.all((e) => e.tagName === 'BUTTON' && e.textContent === 'Shape it by hand in the viewer')[0].click();
+  globalThis.addEventListener = listen;
+  await settle();
+  const [frame] = host.byClass('sv-imesh-frame');
+  frame.contentWindow = { postMessage() {} };
+  const off = on('project', update);
+  await renameProject('Tavern');
+  await settle();
+  off();
+  assert.equal(host.byClass('sv-imesh-frame')[0], frame, 'the same page in it');
+  assert.equal(hub.calls.filter((call) => call === 'POST /api/imesh/session').length, 1, 'no other session');
+  for (const fn of heard) {
+    fn({ source: frame.contentWindow, origin: 'http://127.0.0.1:7776', data: { source: 'instant-meshes', type: 'export-request', session: 's1' } });
+  }
+  await settle();
+  const at = hub.calls.indexOf('POST /api/imesh/session/s1/save');
+  assert.deepEqual(hub.bodies[at], { project: 'Tavern', prop_id: 'a' });
 });
 
 // ---- a prop's status, its settings, the clean meshes each method keeps ---------------------------------------

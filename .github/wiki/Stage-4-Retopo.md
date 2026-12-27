@@ -110,7 +110,7 @@ If you change TriFlow's **Quad pairing** or a TriFlow or LATO.2 **Seed** after a
 
 **Shape it by hand in the viewer** opens Instant Meshes' interactive viewer inside the workbench. Set the polygon
 count and mesh type there, and draw **guide strokes** to steer the edge flow. **Accept** keeps that mesh and stores the
-viewer's settings on the prop.
+viewer's settings on the prop. Renaming the project keeps strokes you have not accepted yet.
 
 ## Placing the model
 

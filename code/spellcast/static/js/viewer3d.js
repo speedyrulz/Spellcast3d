@@ -19,7 +19,7 @@ import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { isTyping } from './dom.js';
 import { fullMotion } from './shell/anim.js';
 import { plainEdges } from './shell/graphics.js';
-import { store } from './store.js';
+import { on, store } from './store.js';
 
 const CACHE_SIZE = 2;   // high-poly GLBs are big; keep only the last two in memory
 const LAYERS_KEPT = 4;  // ... and of the pictures shown alone on a model (setLayer), the last few
@@ -699,6 +699,16 @@ class Viewer {
         if (pivot !== this.current || !this.container) pivot.userData.views.offload();
       }, OFFLOAD_AFTER));
     }
+  }
+
+  /**
+   * The project's files have other URLs now (it was renamed): the models kept are found under those, as they are, with
+   * the painting and the sculpting on them and what of that can be undone.
+   */
+  renamed({ was, now }) {
+    const [from, to] = [was, now].map((id) => `/files/${encodeURIComponent(id)}/`);    // (api.js fileUrl)
+    this.cache = new Map([...this.cache].map(([url, pivot]) => (
+      [url.startsWith(from) ? to + url.slice(from.length) : url, pivot])));
   }
 
   /** `pivot` is on screen again, or is let go: no timer takes it off the card. */
@@ -1671,3 +1681,4 @@ function dispose(object) {
 }
 
 export const viewer = new Viewer();
+on('renamed', (names) => viewer.renamed(names));

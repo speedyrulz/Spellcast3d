@@ -139,6 +139,7 @@ registerHooks({
 });
 await import(VIEWER);      // (read here, so that no test waits for its file)
 const { on, store } = await load('store.js');
+const { renameProject } = await load('actions.js');
 const { gameLine, gameNotes, gameOf } = await load('stages/gamefolder.js');
 const { default: EXPORT } = await load('stages/export.js');
 
@@ -170,6 +171,12 @@ globalThis.fetch = async (path, init = {}) => {
     }
     if (method === 'DELETE') hub.state[of] = NONE;
     return reply(hub.state[of] ?? null);
+  }
+  if (path.endsWith('/rename')) {
+    const { name } = JSON.parse(init.body);
+    hub.state[name] = hub.state[of];                  // (its folder follows it: gamefolder.py renamed)
+    delete hub.state[of];
+    return reply({ ...project(name), ...hub.renamed });
   }
   if (path.endsWith('/export-all')) {
     const body = JSON.parse(init.body);
@@ -412,6 +419,43 @@ test('"Replace them…" asks, and a yes sends the files that were left and the p
   hub.saves = [];
   await page.save();
   assert.ok(hub.saves.length === 3 && hub.saves.every((s) => !('replace' in s)), 'the yes counts once');
+});
+
+test('the project renamed: what was saved is still told, with the name the files are under now, and "Replace it…" is still there', async () => {
+  for (const [renamed, folder] of [[{ exports_followed: true }, (name) => `exports\\${name}`], [{ exports_followed: false }, (_name, was) => `exports\\${was}`],
+    [{}, () => 'the exports folder']]) {
+    const page = await open(PICKED);
+    hub.games = [game({ kept: ['p_1/H_p_1.glb'] }), game({ copied: 2 }), game({ copied: 2 })];
+    await page.save();
+    const title = () => page.host.byClass('ex-title')[0].textContent;
+    assert.equal(title(), `Saved 3 props (high poly) into exports\\${page.id}`);
+    hub.renamed = renamed;                            // (another program may hold the old folder of saved files)
+    const off = on('project', () => EXPORT.update(view));
+    await renameProject(`Inn-${page.id}`);
+    off();
+    await settle();
+    assert.equal(title(), `Saved 3 props (high poly) into ${folder(`Inn-${page.id}`, page.id)}`);
+    assert.equal(EXPORT.status(store.project.props[0]).state, 'done');
+    assert.ok(page.button('Replace it…'));
+    assert.equal(page.line(), `Put 4 files into ${PROPS}.`);
+    openProject(page.id);                             // a new one of the old name
+    await settle();
+    assert.equal(title(), 'Not saved yet');
+  }
+});
+
+test('the project renamed between two props of a saving: the others are saved too, under the new name', async () => {
+  const page = await open(NONE);
+  hub.holding = true;
+  page.button('Export all').click();
+  await settle();
+  const renamed = renameProject(`Inn-${page.id}`);    // (the hub takes it once the first prop is through)
+  await settle();
+  await release();
+  await renamed;
+  await settle();
+  assert.deepEqual([hub.saves.map((s) => s.props[0]), store.project.id], [['p_1', 'p_2', 'p_3'], `Inn-${page.id}`]);
+  assert.equal(page.host.byClass('ex-title')[0].textContent, `Saved 3 props (high poly) into exports\\Inn-${page.id}`);
 });
 
 test('one file left has its own words', async () => {

@@ -151,9 +151,9 @@ registerHooks({
 });
 const { viewer } = await import(VIEWER);
 const load = (path) => import(new URL(`../../spellcast/static/js/${path}`, import.meta.url));
-const { store } = await load('store.js');
+const { on, store } = await load('store.js');
 const { undoList, undoStamp } = await load('undo.js');
-const { completeStages, flushSettings } = await load('actions.js');
+const { completeStages, flushSettings, renameProject } = await load('actions.js');
 const { default: OMNI } = await load('stages/omnitexture.js');
 const { hubJob } = await import('./hub_job.mjs');
 
@@ -1508,4 +1508,70 @@ test('the pictures a prop is painted by stand in four slots at the top of the pa
   assert.match(note().textContent, /Add the Front picture/);
   assert.match(s.host.byClass('ot-go')[0].title, /needs a Front picture/);
   OMNI.unmount();
+});
+
+/** The hub names the project: it is `id` from now on. */
+async function rename(stage, id) {
+  const asHub = globalThis.fetch;
+  globalThis.fetch = async (path, init = {}) => (path.endsWith('/rename')
+    ? answer({ ...structuredClone(store.project), id, name: id }) : asHub(path, init));
+  const off = on('project', () => stage.update());      // (as the page draws itself: shell.js)
+  try {
+    await renameProject(id);
+    await settle();
+  } finally {
+    off();
+    globalThis.fetch = asHub;
+  }
+}
+
+test('the project gets a name: the four picture slots ask for it by that one', async () => {
+  const s = await mount();
+  hub.answer = (path) => (path.includes('/omnitexture/examples') ? { examples: [] } : { prop: store.project.props[0], renamed: {} });
+  await rename(s, 'Tavern');
+  hub.calls = [];
+  s.host.byClass('ot-slot')[2].fire('drop', { dataTransfer: { types: ['Files'], files: [{ type: 'image/png', name: 'mine.png' }] } });
+  await settle();
+  store.project.props[0].mesh.source = 'views:1';     // (the prop's pictures changed: the hub is asked anew)
+  s.update();
+  await settle();
+  const asked = hub.calls.filter((call) => call.includes('/omnitexture/examples'));
+  assert.deepEqual(asked, ['PUT /api/projects/Tavern/props/p_1/omnitexture/examples/left', 'GET /api/projects/Tavern/props/p_1/omnitexture/examples']);
+  OMNI.unmount();
+});
+
+test('the project gets a name: the mask stays, tool up or not, and Ctrl+Z still takes its strokes back, then the steps before it', async () => {
+  for (const tool of ['Mask marker', 'Orbit']) {
+    const stage = await mount();
+    stage.release();
+    const words = () => stage.host.byClass('sv-wide')[0].textContent;
+    const masked = async () => Math.max(...(await viewer.current.userData.paint.readOverlay()).data) > 0;
+    stage.tool('Mask marker').click();
+    strokeAt(viewer, { x: 20, y: 20, w: 8, h: 8 });
+    await settle();
+    stage.tool(tool).click();
+    if (tool === 'Mask marker') stage.tool(tool).click();     // (a second click put it down)
+    await settle();
+    assert.equal(words(), 'Render Masked');
+    await rename(stage, 'Tavern');
+    assert.equal(store.project.id, 'Tavern');
+    assert.deepEqual([words(), await masked()], ['Render Masked', true], tool);
+    // Another project under the old name has no mask on its model (which the viewer loads anew: viewer3d.js renamed).
+    for (const url of new Set(viewer.shown)) if (url.startsWith('/files/Props/')) viewer.forget(url);
+    const show = async (id) => {
+      OMNI.unmount();
+      stage.ctx.project = store.project = { id, name: id, props: [prop()], ui: {} };
+      OMNI.mount(stage.host, stage.ctx);
+      await settle();
+    };
+    await show('Props');
+    assert.notEqual(words(), 'Render Masked');
+    await show('Tavern');
+    assert.equal(words(), 'Render Masked', 'the one it was drawn in has it');
+    hub.calls = [];
+    keyDown('z', { ctrlKey: true });
+    await settle();
+    assert.deepEqual([changes(), await masked()], [[], false], 'the stroke, not a step of the prop');
+    OMNI.unmount();
+  }
 });

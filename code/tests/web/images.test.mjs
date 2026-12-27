@@ -1367,18 +1367,20 @@ test('a picture dragged out of the row and let go on the props column becomes a 
   globalThis.fetch = async (path, init = {}) => {
     calls.push([init.method || 'GET', path, init.body ? JSON.parse(init.body) : null]);
     if (init.method === 'POST' && path.endsWith('/props')) {
-      return { ok: true, status: 200, text: async () => JSON.stringify({ id: 'p_new', name: JSON.parse(init.body).name, images: {} }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ id: refused ? 'p_new2' : 'p_new', name: JSON.parse(init.body).name, images: {} }) };
     }
+    if (path.endsWith('/discard')) return { status: 200, text: async () => JSON.stringify({ removed: true, prop: null }) };
     return { ok: true, status: 200, blob: async () => ({ type: 'image/png' }), text: async () => JSON.stringify(hubProp) };
   };
+  let refused = null;     // why the hub does not take the next picture
   const uploads = [];
   globalThis.XMLHttpRequest = class {
     constructor() { this.upload = {}; }
     open(method, path) { this.path = path; }
     send() {
       uploads.push(this.path);
-      this.status = 200;
-      this.responseText = JSON.stringify({ id: 'p_new', name: 'Cabin 2', images: { chosen: 'images/upload_001.png' } });
+      this.status = refused ? 413 : 200;
+      this.responseText = JSON.stringify(refused ? { detail: refused } : { id: 'p_new', name: 'Cabin 2', images: { chosen: 'images/upload_001.png' } });
       queueMicrotask(() => this.onload());
     }
   };
@@ -1455,6 +1457,18 @@ test('a picture dragged out of the row and let go on the props column becomes a 
     assert.deepEqual(uploads.map((u) => u.split('/props/')[1]), ['p_new/images/upload']);
     assert.ok(rang.includes('p_new'), 'its tile rings');
     assert.match(toasts.textContent, /“Cabin 2” is a prop of its own now\./);
+
+    // The hub does not take it: no empty prop stays behind, and nothing rings.
+    rang.length = 0;
+    refused = 'This picture is too big.';
+    send('pointerdown', 500, 600);
+    send('pointermove', 500, 560);
+    send('pointermove', 60, 300);
+    send('pointerup', 60, 300);
+    await tick();
+    assert.ok(calls.some(([m, p]) => m === 'POST' && p.endsWith('/props/p_new2/discard')));
+    assert.deepEqual([store.project.props.some((p) => p.id === 'p_new2'), rang], [false, []]);
+    assert.match(toasts.textContent, /This picture is too big\./);
 
     // Let go anywhere else: nothing happens.
     calls.length = 0;
@@ -1843,6 +1857,67 @@ test('New prop: the cards say Use Existing Images and Render Images; Ctrl+V take
     document.activeElement = null;
     delete globalThis.XMLHttpRequest;
     for (const k of Object.keys(flight)) delete FakeEl.prototype[k];
+  }
+});
+
+test('several props\' pictures dropped at once: the ones the hub refuses leave no empty prop, the others come in, the first of them selected', async () => {
+  const selected = [];
+  const ctx = { selectedId: null, select(id) { selected.push(id); }, goto() {} };
+  const made = [];          // the names props were asked for with, in order
+  const back = [];          // the props taken back
+  const asHub = (body, code = 200) => ({ status: code, text: async () => JSON.stringify(body) });
+  const props = [];
+  globalThis.fetch = async (path, init = {}) => {
+    if (init.method === 'POST' && path.endsWith('/props')) {
+      made.push(JSON.parse(init.body).name);
+      props.push({ id: `p_${made.length}`, name: made.at(-1), images: { candidates: [], views: [], settings: {} } });
+      return asHub(props.at(-1));
+    }
+    if (path.endsWith('/discard')) {
+      const id = path.split('/').at(-2);
+      back.push(id);
+      props.splice(props.findIndex((p) => p.id === id), 1);
+      return asHub({ removed: true, prop: null });
+    }
+    return asHub(path.endsWith(`/projects/${store.project.id}`) ? { ...store.project, props: structuredClone(props) } : {});
+  };
+  globalThis.XMLHttpRequest = class {
+    constructor() { this.upload = {}; }
+    open(method, path) { this.id = path.split('/props/')[1].split('/')[0]; }
+    send() {
+      const refused = this.id !== 'p_2';
+      this.status = refused ? 415 : 200;
+      this.responseText = JSON.stringify(refused ? { detail: 'Not a picture.' } : { ...props.find((p) => p.id === this.id) });
+      queueMicrotask(() => this.onload());
+    }
+  };
+  const toasts = new FakeEl('div');
+  document.getElementById = (id) => (id === 'toasts' ? toasts : null);
+  const { setTimeout: realTimeout } = globalThis;
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 1000 ? 0 : realTimeout(fn, ms, ...rest));
+  const remove = FakeEl.prototype.remove;
+  FakeEl.prototype.remove ??= () => {};
+  try {
+    reset(status('qwen'));
+    props.push({ id: 'd_9', name: '', draft: true, images: { candidates: [], views: [], settings: {} } });
+    store.project.props = structuredClone(props);
+    const host = new FakeEl('div');
+    IMAGES.mount(host, ctx);
+    const files = ['barrel_front.png', 'barrel_back.png', 'dragon_front.png', 'dragon_back.png', 'ork_front.png', 'ork_back.png']
+      .map((name) => ({ name, type: 'image/png' }));
+    const [chooser] = host.byClass('sv-chooser');
+    for (const fn of chooser.listeners.drop) fn({ dataTransfer: { types: ['Files'], files }, preventDefault() {}, stopPropagation() {} });
+    for (let i = 0; i < 40 && !toasts.children.length; i++) await new Promise((r) => { realTimeout(r, 0); });
+    assert.deepEqual([made, back], [['Barrel', 'Dragon', 'Ork'], ['p_1', 'p_3']]);
+    assert.deepEqual(store.project.props.map((p) => p.name), ['', 'Dragon'], 'the draft is still the next, empty prop');
+    assert.deepEqual(selected, ['p_2']);
+    assert.match(toasts.textContent, /Imported 1 prop: Dragon .*Could not import Barrel: Not a picture\.; Ork: Not a picture\./);
+    IMAGES.unmount();
+  } finally {
+    globalThis.setTimeout = realTimeout;
+    delete document.getElementById;
+    delete globalThis.XMLHttpRequest;
+    if (!remove) delete FakeEl.prototype.remove;
   }
 });
 
@@ -2311,6 +2386,29 @@ test('Smart Mask: the brush beside the wand; strokes add up to a mask the pictur
     assert.deepEqual(shed[0][2].parts.map(([field, , name]) => `${field}:${name}`), ['file:viewport.png']);
     assert.deepEqual(Object.keys(shed[1][2].params), ['from_viewport', 'use_references', 'prompt']);
     IMAGES.unmount();
+  });
+});
+
+test('the project gets a name: the mask of Smart Mask stays on the picture, which is read from its new place', async () => {
+  await withMarkedPicture(async (kit) => {
+    reset(status('qwen'));
+    const { host, brush, layer, stroke } = mountMarked(kit);
+    const [img] = host.byClass('sv-picture-img');
+    const [scratch] = host.byClass('sv-render');
+    brush.click();
+    stroke([100, 100], [300, 120], [300, 120]);
+    assert.deepEqual([layer.hidden, scratch.disabled], [false, true]);
+    const was = store.project.id;
+    store.project.id = 'Tavern';
+    try {
+      IMAGES.update(kit.ctx);
+      assert.deepEqual([layer.hidden, scratch.disabled, brush.getAttribute('aria-pressed')], [false, true, 'true']);
+      assert.equal(host.byClass('sv-picture-img')[0], img);
+      assert.match(img.attrs.src, /^\/files\/Tavern\//);
+    } finally {
+      store.project.id = was;
+      IMAGES.unmount();
+    }
   });
 });
 

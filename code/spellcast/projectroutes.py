@@ -1,6 +1,7 @@
 """Routes of a project's own upkeep, apart from server.py (whose create_app registers them): the disk space it uses and
 the removal of its deleted props for good (space.py), a prop duplicated (propcopy.py), every prop stood on the floor
-at once (floor.py), and the project's game folder (gamefolder.py)."""
+at once (floor.py), a prop made for pictures that were refused taken back (propfiles.py), and the project's game folder
+(gamefolder.py)."""
 
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from fastapi import Body, FastAPI, Request
 
-from . import dialogs, floor, gamefolder, propcopy, space
+from . import dialogs, floor, gamefolder, propcopy, propfiles, space
 from .projects import ProjectError
 
 if TYPE_CHECKING:
@@ -139,6 +140,18 @@ def register(app: FastAPI, hub: Hub) -> None:
                     return await asyncio.to_thread(propcopy.duplicate_prop, hub.store, project, prop_id, check_no_job)
             finally:
                 hub.copying.discard((project, prop_id))
+
+    @app.post("/api/projects/{project}/props/{prop_id}/discard")
+    def discard_prop(project: str, prop_id: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        """{"made": the prop as POST .../props gave it}: taken back when the pictures it was made for were refused
+        (propfiles.discard_as_made) -> {"removed": whether it was, "prop": it as it is, or null once removed}. A prop
+        that was changed since stays. 409 while a job of it waits or runs, or its files are being copied."""
+        def check() -> None:
+            hub.check_not_copying(project, [prop_id])
+            if hub.submitting[(project, prop_id)] or prop_id in hub.jobs.active_props(project):
+                raise ProjectError("This prop is being worked on, so it stays.", 409)
+
+        return propfiles.discard_as_made(hub.store, project, prop_id, body.get("made"), check)
 
     # ---- the game folder (gamefolder.py): {"local": whether this page may choose it, "folder": its path or null,
     # "problem": why nothing can be put there now, or null}. No request names a folder: the window alone does.

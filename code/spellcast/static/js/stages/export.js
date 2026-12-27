@@ -15,7 +15,8 @@
 import { api, projectApi } from '../api.js';
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
-import { boxesOf, emit, getProp, projectId, store } from '../store.js';
+import { boxesOf, emit, getProp, on, projectId, store } from '../store.js';
+import { projectRef } from '../renames.js';
 import { engineSaved, placementsSaved } from '../actions.js';
 import { progressBar } from '../controls.js';
 import { attempt, toast } from '../ui.js';
@@ -56,21 +57,29 @@ export function savedVersions(files) {
 /** Opens the project's exports folder in File Explorer (the saving never opens it). */
 const openExports = () => attempt(() => api('POST', '/api/open-folder', { which: 'exports', project: projectId() }));
 
-// The saving under way, or the one done last: {project, engine, collision and high (what it saves for), only (the one
+// The saving under way, or the one done last: {project (its ref, renames.js), engine, collision and high (what it saves for), only (the one
 // prop asked for, or null), thenAll (Export all was asked for meanwhile), full (what the last saving of all props was for, when `only` is set), before (prop id ->
 // result of earlier savings, for the tiles of the props this one leaves alone), ids (the props, in
 // order), at (the one being saved; null once all are through), results (prop id -> {saved, words: the versions saved,
 // or why not}), files (every file saved), warnings, answer (the hub's last: the folder), games (what each prop's answer
 // says of the game folder: gamefolder.js gameOf)}.
 let run = null;
-const runHere = () => (run?.project === projectId() ? run : null);
+const runHere = () => (run?.project.id === projectId() ? run : null);
 const saving = () => !!runHere() && runHere().at !== null;
 holdMadeFor(saving);
-// {project, engine, collision, high}: what the choices of "Made for" were before the first pick of one on this page
+// {project (its ref), engine, collision, high}: what the choices of "Made for" were before the first pick of one on this page
 // since the last saving.
 let pickedFrom = null;
 const savedFor = () => ({ engine: engineOf(), collision: collisionOf(), high: highOf() });
 const otherThan = (was) => was.engine !== engineOf() || was.collision !== collisionOf() || was.high !== highOf();
+
+// The project got another name, and so did its folder of saved files, unless the hub says that it stayed where it was
+// (exports: false). When that is not known, no name is given.
+on('renamed', ({ now, exports }) => {
+  if (run?.project.id !== now || !run.answer || exports === false) return;
+  const root = String(run.answer.folder).split(/[\\/]/).slice(0, -1);
+  run.answer = { ...run.answer, folder: exports ? [...root, now].join('\\') : 'the exports folder', folder_path: '' };
+});
 
 /** The tiles and the panel follow the saving (the shell draws the page again). */
 const changed = () => emit('export');
@@ -86,7 +95,7 @@ export async function exportAll({ replace = null, only = null } = {}) {
     if (!only && runHere().only) runHere().thenAll = true;     // asked for while one prop is saved: right after it
     return;
   }
-  const project = projectId();
+  const project = projectRef();
   const ids = boxesOf().filter((b) => finishedStage(b) && (!only || b.id === only)).map((b) => b.id);
   if (!ids.length) return;
   const last = only ? runHere() : null;
@@ -102,13 +111,13 @@ export async function exportAll({ replace = null, only = null } = {}) {
   await engineSaved();
   // (A pick the hub did not take is gone again.) Every prop is saved for this one, whatever another tab picks meanwhile.
   const made = store.project?.export && { engine: engineOf(), collision: store.project.export.collision === true, high: highOf() };
-  if (projectId() === project) Object.assign(mine, savedFor());
+  if (projectId() === project.id) Object.assign(mine, savedFor());
   for (const id of ids) {
-    if (projectId() !== project) break;           // another project opened: this one's saving stops
+    if (projectId() !== project.id) break;           // another project opened: this one's saving stops
     mine.at = id;
     changed();
     try {
-      const answer = await api('POST', `${projectApi(project)}/export-all`, { props: [id], export: made, ...(replace ? { replace } : {}) });
+      const answer = await api('POST', `${projectApi(project.id)}/export-all`, { props: [id], export: made, ...(replace ? { replace } : {}) });
       mine.answer = answer;
       mine.warnings.push(...(answer?.warnings || []));
       mine.files.push(...(answer?.files || []));
@@ -120,7 +129,7 @@ export async function exportAll({ replace = null, only = null } = {}) {
   }
   mine.at = null;
   changed();
-  if (projectId() !== project) return;
+  if (projectId() !== project.id) return;
   tell(mine);
   readGameFolder(true);        // (its drive may be gone or back, or another tab chose one)
   if (mine.warnings.length) rereadLods();
@@ -207,7 +216,7 @@ function savingBox(propId) {
     saves.textContent = savesWords(engineOf(), collisionOf(), highOf());
     // "Made for" or one of its switches is not what the saving was for, or (none yet on this page) not what it was before a
     // pick here: a pick saves nothing.
-    const before = pickedFrom?.project === projectId() ? pickedFrom : null;
+    const before = pickedFrom?.project.id === projectId() ? pickedFrom : null;
     const changedSince = !working && [mine, mine?.full, before].some((was) => was && otherThan(was));
     staleBox.hidden = !changedSince;
     stale.textContent = changedSince ? `Press “${againWords.textContent}” to save the files this way.` : '';
@@ -228,7 +237,7 @@ function buildProp(prop) {
   const height = heightField(prop.id);     // All Pivots' box: that stage may be skipped
   const made = madeFor({
     onPick: () => {
-      if (pickedFrom?.project !== projectId()) pickedFrom = { project: projectId(), ...savedFor() };
+      if (pickedFrom?.project.id !== projectId()) pickedFrom = { project: projectRef(), ...savedFor() };
     },
   });
   const folder = gameFolderRow({ held: saving });

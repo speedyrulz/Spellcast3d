@@ -27,6 +27,7 @@ import { bustFor, on, projectId } from '../store.js';
 import { deleteProp, duplicateProp, isDuplicating, renameProp, restoreProp } from '../actions.js';
 import { spinner } from '../controls.js';
 import { attempt, confirmDialog, dialogOpen, toast } from '../ui.js';
+import { projectRef } from '../renames.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
 import { croppedPicture, propPicture } from '../cropped.js';
 import { VIEW_ORDER, effectiveViews, tileable } from '../stages/rules.js';
@@ -464,6 +465,12 @@ export function createPropList(handlers) {
     if (i >= 0) deletions.splice(i, 1);
   });
 
+  // The project was renamed: they are in its "deleted" folder all the same, and the tiles are the same props'.
+  on('renamed', ({ was, now }) => {
+    if (shownProject === was) shownProject = now;
+    for (const d of deletions) if (d.project === was) d.project = now;
+  });
+
   /** The copy button of a tile: a spinner that takes no click while its prop is being duplicated. */
   function paintCopying(t) {
     const copying = isDuplicating(t.id);
@@ -509,10 +516,10 @@ export function createPropList(handlers) {
       ok: 'Delete prop', danger: true,
     });
     if (!ok) return;
-    const project = shownProject;
+    const project = projectRef(shownProject);      // (renamed while the hub deletes it: renames.js)
     const stage = shownStage;
     const name = await attempt(() => deleteProp(t.id));
-    if (name) deletions.push({ project, stage, name, called: t.propName, at: undoStamp() });
+    if (name) deletions.push({ project: project.id, stage, name, called: t.propName, at: undoStamp() });
   }
 
   globalThis.addEventListener?.('keydown', (e) => {

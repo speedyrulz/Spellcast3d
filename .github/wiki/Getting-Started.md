@@ -15,6 +15,8 @@ in the header (the folder icon and the project's name) to:
 
 - **Save as**: give an untitled project a name
 - **Rename**: rename the project (its export folder is renamed too)
+  - Both save what you changed a moment ago first. If something cannot be saved, nothing is renamed and a message says
+    so. Your mask and Ctrl+Z stay as they are.
 - **New project**, or open a **recent project**
 - open the project's folder in your file manager
 

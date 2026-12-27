@@ -103,6 +103,22 @@ def folder_pictures(folder: Path) -> list[Path]:
     return sorted(found, key=lambda p: str(p.relative_to(folder)).lower())
 
 
+def discard_as_made(store: ProjectStore, project: str, prop_id: str, made: Any,
+                    check: Callable[[], None] = lambda: None) -> dict[str, Any]:
+    """Takes back a prop the page only just made for pictures that were refused then: gone for good, not in deleted/, so
+    that the corrected picture gets its name. Only while it is exactly as add_prop gave it (`made`) and its folder has
+    no file: anything done to it since, or a doubt, keeps it. check(): raises while it is in use; asked under the
+    store's lock. -> {"removed": bool, "prop": it as it is now, or None once removed}"""
+    with store._lock:
+        prop = store.get_prop(project, prop_id)
+        check()
+        folder = store.prop_dir(project, prop_id)
+        if prop != made or prop["draft"] or any(not path.is_dir() for path in folder.rglob("*")):
+            return {"removed": False, "prop": prop}
+        store.discard_prop(project, prop_id)
+        return {"removed": True, "prop": None}
+
+
 def import_prop_folder(store: ProjectStore, project: str, folder: Path,
                        say: Callable[[str], None] | None = None) -> dict[str, Any]:
     """The pictures of `folder` become props of `project` (ProjectStore.add_prop + add_images, the sides their

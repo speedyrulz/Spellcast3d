@@ -43,7 +43,9 @@ the start or end of the name, after a `_`, `-`, space or `.`, gives the side. Th
 
 Subfolders are read too. When two files claim the same prop and side, the second becomes a prop of its own. One
 folder import makes at most 60 props. You can also drop many pictures onto the cards, and the same naming rules
-apply.
+apply. If pictures dropped there cannot be imported, the message says which. The empty prop made for them is taken
+away again. If that is not possible, for example because Spellcast3D stopped answering, the message says that it is left
+in the list.
 
 ## Render Images
 
