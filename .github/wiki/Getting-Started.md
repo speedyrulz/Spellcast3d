@@ -45,7 +45,8 @@ Spellcast3D reopens the last project you had open.
   - clock: queued
   - orange bar with a pulse: being made
   - bar standing still: waiting for its next step
-  - red **!**: failed (hover it to see why)
+  - red **!**: failed (hover it to see why). The reason is still there after a reload of the page or a look into
+    another project, until a newer result or job replaces it. It is gone once Spellcast3D is closed.
   - amber ✓: skipped (no clean mesh sizes given, so Retopo and Projection leave it out)
   - amber dot: made from older input, so it's out of date
   - hollow dot: ready to review
@@ -145,7 +146,11 @@ Then drag the files into your game engine.
   one stops the one before it and frees its video memory. A stage's tool usually starts loading as you arrive
   there, so it's ready sooner.
 - **Cancelling.** Press **Stop** by the progress of a running job. Stopping a batch of several props asks first;
-  finished props keep their results.
+  finished props keep their results. Instant Meshes can't stop in the middle of a mesh: it finishes and saves that
+  one first, and says so.
+- **Sleep.** While a job is at work Windows doesn't put the PC to sleep by itself (*Settings → Advanced → Keep this PC
+  awake while jobs run*). A sleep you choose yourself, a closed laptop lid and a restart by Windows Update still
+  happen.
 - **Deleting a prop while it's being worked on** cancels it for that prop. Ctrl+Z still brings the prop back.
 
 If something seems stuck, open *Settings → Debugging*. It shows each tool's state, a Start / Stop button, its live

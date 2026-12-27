@@ -216,7 +216,9 @@ class ImeshAdapter(ToolAdapter):
     async def _retopo(ctx: StageContext, body: dict[str, Any]) -> dict[str, Any]:
         """One blocking request to the launcher (the solve cannot report progress), so it shows time passing."""
         message = "Retopologizing and unwrapping UVs"
-        ctx.report(0.02, message + "...")
+        stopping = ("Stopping after this mesh: Instant Meshes can’t stop in the middle of one, so it finishes and is "
+                    "saved")
+        ctx.report(0.02, stopping if ctx.cancelled() else message + "...")
         request = asyncio.ensure_future(_post(ctx.client, f"{ctx.base_url}/spellcast/retopo",
                                               body, WORK_TIMEOUT))
         started = time.monotonic()
@@ -225,7 +227,8 @@ class ImeshAdapter(ToolAdapter):
                 await asyncio.wait({request}, timeout=1.0)
                 elapsed = time.monotonic() - started
                 # An estimate that approaches but never reaches the end: most meshes take 5-60 s.
-                ctx.report(min(0.95, 0.02 + elapsed / (elapsed + 20.0)), f"{message}... {elapsed:.0f} s")
+                ctx.report(min(0.95, 0.02 + elapsed / (elapsed + 20.0)),
+                           stopping if ctx.cancelled() else f"{message}... {elapsed:.0f} s")
         finally:
             request.cancel()    # no-op once done; drops the request if this job itself is cancelled
         return request.result()

@@ -2,6 +2,7 @@
 // settings autosave, jobs (with polling), tools and the status poll.
 
 import { pending as savesOnTheirWay } from './pending.js';
+import { takePastErrors } from './pasterrors.js';
 import { api, projectApi, propApi, uploadFiles } from './api.js';
 import { ACTIVE_JOB, PROP_ENDED, RUNNING, bump, emit, getProp, projectId, store, toolName, toolStatus } from './store.js';
 import { confirmDialog, toast } from './ui.js';
@@ -16,6 +17,8 @@ function setProject(project) {
   store.project = project;
   store.jobs = [];
   store.jobErrors = {};
+  jobPollHandled = jobPolls;      // an answer still on its way was asked for before this
+  polledProject = null;   // the next poll reads the jobs that ended anew (takePastErrors)
   store.completed = {};
   runsForAll = [];
   keepEngine(project);
@@ -571,7 +574,9 @@ export async function pollJobs() {
   const seq = ++jobPolls;
   let jobs = null;
   try {
-    jobs = await api('GET', `/api/jobs?project=${encodeURIComponent(project)}`);
+    // The first time: with what of the ended jobs' errors still holds.
+    const past = polledProject === project ? '' : '&outdated=1';
+    jobs = await api('GET', `/api/jobs?project=${encodeURIComponent(project)}${past}`);
   } catch { /* the status poll reports connection problems */ }
   if (projectId() !== project) return !!jobs;
   if (jobs && seq > jobPollHandled) {
@@ -632,6 +637,7 @@ function handleJobs(project, jobs) {
     if (!finished) for (const id of Object.keys(states)) taken.add(`${job.stage}:${id}`);
     seen.set(job.id, { status: job.status, states, shown, polled: true });
   }
+  if (first) takePastErrors(jobs, store.jobErrors);
   store.jobs = jobs;
   completeStages();
   emit('jobs');

@@ -74,6 +74,7 @@ _CHECKS: list[tuple[tuple[str, ...], Callable[[Any], bool], str]] = [
     *((("ports", t), _is_port, "a port number between 1024 and 65535") for t in paths.ALL_VENV_IDS),
     (("open_browser",), _is_bool, "true or false"),
     (("gpu_exclusive",), _is_bool, "true or false"),
+    (("keep_awake",), _is_bool, "true or false"),     # no sleep while a job is at work (awake.py)
     # The stages the page's buttons pass over: how the artist works, in every project (paths.SKIPPABLE_STAGES)
     (("skip_stages",), lambda v: _is_str_list(v) and set(v) <= set(paths.SKIPPABLE_STAGES),
      f"a list of: {', '.join(paths.SKIPPABLE_STAGES)}"),
