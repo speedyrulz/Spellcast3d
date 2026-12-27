@@ -97,7 +97,11 @@ In 3D, 3D-Refine, Omni-Texture and Retopo, a prop that has a result in the stage
 such as *Make 3D again*. For a prop without one, buttons such as *Make 3D model* show once the stage's own button for all
 props has done its work since you opened the project. A run you stopped doesn't count. Press that button first.
 
-In Omni-Texture the prop's tile must also say **Include**. *Bake textures* waits for the button for all props too.
+To try one prop before you start them all, turn on *Settings → Advanced → Always show the buttons for one prop*. It is
+off at first, because props made one at a time load the AI models again each time.
+
+In Omni-Texture the prop's tile must also say **Include**. A prop not painted yet then has **OmniTex it** in its panel
+while the switch above is on. *Bake textures* waits for the button for all props too, unless the switch is on.
 
 ### 3D-Refine or Hi3D is waiting for a download
 

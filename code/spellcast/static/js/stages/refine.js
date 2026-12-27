@@ -572,6 +572,9 @@ export default {
 
   status,
 
+  /** A prop that can't be refined has nothing to look at here: what is wrong with it is put right in 3D. */
+  nothingToDo: (prop) => !!cannotRefine(prop),
+
   /**
    * "Skip | 1024 | 1536" on the tile of every prop with a 3D model: left out, or chosen and refined at that grid - 1024
    * only where its model may take it (rules.js refineChoices: one made at 1536 shows none). None while a 3D job of

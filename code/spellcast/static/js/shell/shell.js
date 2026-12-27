@@ -209,6 +209,18 @@ function pick(id) {
 }
 
 /**
+ * The next prop that needs a look in this stage (the line over the list, and N): picked as by a click on its tile, and
+ * brought into view, also when it is the one picked already. -> its id, or null.
+ */
+function lookNext() {
+  const id = list.nextToLook(state.selectedId);
+  if (!id) return null;
+  pick(id);
+  refresh().then(() => list.reveal(id, true));
+  return id;
+}
+
+/**
  * The artist typed in the boxes on a prop's tile (view.tileSizes): the view on screen keeps the numbers
  * (view.sizeTile), and the page is drawn again with them.
  */
@@ -393,6 +405,13 @@ function onKey(e) {
     select(null);
     return;
   }
+  if (e.key === 'n' || e.key === 'N') {
+    const id = e.repeat ? null : lookNext();
+    if (!id) return;
+    e.preventDefault();
+    list.tile(id)?.focus({ preventScroll: true });
+    return;
+  }
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
   const props = boxesOf();
   if (!props.length) return;
@@ -411,7 +430,7 @@ export async function mountShell(host) {
   initMotion();
   initTooltips();
   statusLine = createStatusLine({ go: (s) => goto(s) });
-  list = createPropList({ select, pick, sizes, choose });
+  list = createPropList({ select, pick, sizes, choose, look: lookNext });
   column = createColumn({ list, statusLine }, {
     go: (s) => goto(s), cta: onCta, plus: onPlus, row: onRowAction, all: chooseAll,
   });

@@ -7,7 +7,7 @@
 import { api } from '../api.js';
 import { h } from '../dom.js';
 import { icon } from '../icons.js';
-import { RUNNING, TOOL_ETA, TOOL_ROLES, imageTool, on, store, toolName, toolStatus } from '../store.js';
+import { RUNNING, TOOL_ETA, TOOL_ROLES, emit, imageTool, on, store, toolName, toolStatus } from '../store.js';
 import { restartTool, toggleTool } from '../actions.js';
 import { field, segmented, toggle } from '../controls.js';
 import { attempt, confirmDialog, modal, toast, toastError } from '../ui.js';
@@ -41,6 +41,7 @@ export async function openSettings(section = 'advanced') {
   store.settings = s;
   let gpuExclusive = s.gpu_exclusive !== false;
   let keepAwake = s.keep_awake !== false;
+  let oneProp = s.one_prop_buttons === true;
   let motion = motionPref();
   let tooltips = tooltipsOn();
   let plain = plainEdges();
@@ -72,6 +73,10 @@ export async function openSettings(section = 'advanced') {
         toggle(keepAwake, (v) => { keepAwake = v; }, 'Keep this PC awake while jobs run',
           'Windows does not go to sleep by itself while a job is at work; the screen may still switch off. It does '
           + 'not stop a sleep you choose yourself, a closed laptop lid, or a restart by Windows Update. On battery some laptops go to sleep all the same.'),
+        toggle(oneProp, (v) => { oneProp = v; }, 'Always show the buttons for one prop',
+          'The button for just the prop on screen is there from the start in every stage (in Omni-Texture: once its '
+          + 'tile says Include), so you can try one prop before you start them all. Props made one at a time load the '
+          + 'AI models again each time.'),
         field('Animations', segmented(MOTION, motion, (v) => { motion = v; }),
           'Full slides the whole page up or down from one stage to the next. Reduced keeps every move short and '
           + 'plain: the stages cross-fade. Only this browser remembers the choice.'),
@@ -123,6 +128,7 @@ export async function openSettings(section = 'advanced') {
           const restart = [];   // running tools that only see the change after a restart
           if (gpuExclusive !== (s.gpu_exclusive !== false)) patch.gpu_exclusive = gpuExclusive;
           if (keepAwake !== (s.keep_awake !== false)) patch.keep_awake = keepAwake;
+          if (oneProp !== (s.one_prop_buttons === true)) patch.one_prop_buttons = oneProp;
           if (JSON.stringify(ckpt) !== JSON.stringify(s.forge?.ckpt_dirs || [])) {
             patch.forge = { ckpt_dirs: ckpt };
             restart.push('forge');
@@ -138,6 +144,7 @@ export async function openSettings(section = 'advanced') {
             toastError(e);
             return;
           }
+          emit('settings');     // the stage on screen follows at once (its button for one prop)
           close(true);
           await offerRestart(restart);
           redrawn();

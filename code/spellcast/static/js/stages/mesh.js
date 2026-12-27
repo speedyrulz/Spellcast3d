@@ -100,6 +100,8 @@ const importText = h('span');
 const importLine = h('div', { class: 'sv-importing', hidden: true, role: 'status' }, spinner(), importText, importBar);
 
 const unsupported = () => toolGate('mesh').kind === 'unsupported';
+/** The panel can make this prop's 3D model: not without a picture, not of a tileable texture. */
+const canMake = (p) => !!p.images?.chosen && !unsupported() && !tileable(p);
 
 /** 45 -> "45 s", 635 -> "10 min 35 s". */
 const duration = (seconds) => {
@@ -473,11 +475,11 @@ function buildProp(prop) {
     const j = jobFor('mesh', id);
     // Its job has begun it: it is on the 3D generator now, or waits there for its next step.
     const begun = j?.phase === 'running' || j?.phase === 'resting';
-    const canMake = !!p.images?.chosen && !unsupported() && !tileable(p);
-    settingsGroup.hidden = !canMake;
+    const can = canMake(p);
+    settingsGroup.hidden = !can;
     forAll.sync(p);
     go.sync();
-    makeBtn.hidden = !canMake || !forOneShows('mesh', go.offered(), !!p.mesh?.glb);
+    makeBtn.hidden = !can || !forOneShows('mesh', go.offered(), !!p.mesh?.glb);
     makeBtn.disabled = starting || !!j || !gateOpen(toolGate('mesh'));
     makeBtn.classList.toggle('working', !!j);
     makeLabel.textContent = j ? (begun ? 'Making 3D…' : 'Waiting…')
@@ -606,6 +608,9 @@ export default {
   },
 
   status,
+
+  /** Nothing can be done for this prop here, whatever its tile says: it is not among those that need a look. */
+  nothingToDo: (prop) => !canMake(prop),
 
   /** The prop the workbench shows. */
   shownId: () => shownId,
