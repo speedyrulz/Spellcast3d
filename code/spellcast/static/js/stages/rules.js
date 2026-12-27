@@ -437,6 +437,17 @@ export function retopoMissing(box) {
  */
 export const retopoReady = (box) => retopoFresh(box) && !!box.retopo.accepted;
 
+/** The prop's clean meshes are up to date, but the artist has picked none of them: it is not baked until they do. */
+export const retopoUnpicked = (box) => retopoFresh(box) && !box.retopo.accepted && (box.retopo.variants || []).length > 0;
+
+/**
+ * Once the prop's retopo job that waits or runs is done, it uses a picked clean mesh (projects._variants_patch): the
+ * one of its only size, or the picked one, which stays while the job only adds the sizes it lacks. Else the artist has
+ * several new ones to pick from, and a bake queued behind that job would take one nobody picked.
+ */
+export const retopoPicksItself = (box, pending) => retopoSizes(box).length < 2
+  || (retopoReady(box) && !pending('mesh', box) && retopoMissing(box).length > 0);
+
 /**
  * "Retopo All"'s jobs, one per method in RETOPO_ORDER (each tool loads once for its props): [['retopo', [prop id,
  * ...], tool], ...]. A prop goes when it has a 3D model (or one on its way: then every size is made again), asks
@@ -808,11 +819,13 @@ const FRESH = { mesh: meshFresh, retopo: retopoFresh, projection: bakeFresh };
 const CARRIES = { mesh: 'mesh', retopo: 'mesh', projection: 'projection' };
 // What a prop needs before a stage's work can be done for it, besides lacking a fresh result there: what that work
 // reads, there or on its way (pending). An imported prop brings its own 3D model; Retopo reads the 3D model, never
-// the Omni-Texture; a bake reads the clean mesh the prop uses, with UVs.
+// the Omni-Texture; a bake reads the clean mesh the prop uses, with UVs - never one of several that nobody picked, nor
+// of several on their way (sizeSet: the caller knows that the right one is picked by then, as a night run does: onego.js).
 const READY = {
   mesh: (b) => !!b.images?.chosen,
-  projection: (b, pending) => !retopoSkipped(b)
-    && (pending('retopo', b) || (retopoFresh(b) && b.retopo.stats?.has_uv !== false)),
+  projection: (b, { pending, sizeSet = false }) => !retopoSkipped(b)
+    && (pending('retopo', b) ? sizeSet || retopoPicksItself(b, pending)
+      : retopoFresh(b) && (sizeSet || !retopoUnpicked(b)) && b.retopo.stats?.has_uv !== false),
 };
 
 /**
@@ -829,7 +842,7 @@ export function carryPlan(upTo, boxes, deps) {
   const tool = STAGE_TOOLS[stage][0];
   if (!deps.open(stage, tool)) return [];
   const onlyLods = (b) => stage === 'projection' && lodsAlone(b, deps.pending);
-  const need = boxes.filter((b) => !tileable(b) && READY[stage](b, deps.pending) && (!FRESH[stage](b, deps) || onlyLods(b))
+  const need = boxes.filter((b) => !tileable(b) && READY[stage](b, deps) && (!FRESH[stage](b, deps) || onlyLods(b))
     && !deps.pending(stage, b));
   const lods = need.filter(onlyLods).map((b) => b.id);
   return need.length ? [[stage, need.map((b) => b.id), tool, ...(lods.length ? [{ only_lods: lods }] : [])]] : [];

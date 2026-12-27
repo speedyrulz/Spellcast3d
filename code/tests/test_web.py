@@ -20,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from spellcast import engines
+from spellcast import engines, exports
 from spellcast.jobs import Job
 from spellcast.projects import (RETOPO_KEEP_VERTICES, box_name_from_prompt, effective_views, front_only, mesh_fresh,
                                 mesh_source, retopo_fresh, switch_retopo_method, thumb_crop, views_signature)
@@ -122,6 +122,32 @@ def test_suggested_names_are_the_hubs() -> None:
     run = _node("--input-type=module", "-e", script)
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout) == [box_name_from_prompt(p) for p in PROMPTS]
+
+
+FOLDER_NAMES = [
+    "Wooden barrel", "  Wooden   barrel ", "Wooden_barrel", "Barrel.", "Crate?", "a/b\\c:d", "???", "", "CON", "con.old", "Lpt1",
+    "Ölfass", "O\u0308lfass", "Straße", "\u0915\u093f\u0924\u093e\u092c", "\u0e17\u0e35\u0e48", "\U0001fa91\ufe0f chair", "木箱 2", "B" * 80, "\U00020000" * 70,
+    "L'armoire (old), [2]+!", "_x_", "Tab\there", "½ barrel", "." * 5 + "x", "A" * 59 + " B",
+]
+
+
+def test_the_folders_of_shared_names_are_the_hubs() -> None:
+    """The Export page's check names the props that share a name by the folders the hub gives them."""
+    names = RULES.with_name("samenames.js")
+    shared = [["Crate", "Lamp", "crate", "Crate 2", "Crate"], ["Crate 2", "Crate", "Crate"], ["A", "B"], ["Straße", "STRASSE"]]
+    script = (f"import {{ exportFolder, sharedNames }} from {json.dumps(names.as_uri())};\n"
+              f"const props = (names) => names.map((name, i) => ({{ id: `p_${{i}}`, name }}));\n"
+              f"console.log(JSON.stringify([{json.dumps(FOLDER_NAMES)}.map(exportFolder), {json.dumps(shared)}.map((names) => "
+              f"sharedNames(props(names)).map(({{ prop, folder }}) => [prop.id, folder]))]));")
+    run = _node("--input-type=module", "-", script=script)
+    assert run.returncode == 0, run.stderr
+    folders, listed = json.loads(run.stdout)
+    assert folders == [exports.file_stem(name) for name in FOLDER_NAMES]
+    for names_, got in zip(shared, listed):
+        stems = exports.file_stems([{"id": f"p_{i}", "name": name} for i, name in enumerate(names_)])
+        numbered = {i: stem for i, stem in stems.items() if stem != exports.file_stem(names_[int(i[2:])])}
+        assert {i: folder for i, folder in got if folder} == numbered
+    assert listed[0] == [["p_0", ""], ["p_2", "crate_2"], ["p_3", "Crate_2_2"], ["p_4", "Crate_3"]] and listed[2] == []
 
 
 FRONT = {"view": "front", "src": "images/0003.png", "rect": [0, 0, 512, 512]}

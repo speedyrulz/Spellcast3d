@@ -439,8 +439,12 @@ test('"Generate All 3D" and "Textures now: YES | NO" in the viewport\'s corner m
   assert.deepEqual(sent, [], 'arriving in the stage starts nothing');
   // The stage holds its props back until each that can have a 3D model has one: never for a tileable texture, a
   // prop without a picture, or the artist's own model.
+  // (The other two are ready, so the artist may go on without them: goon.test.mjs.)
+  const [p1, p2] = store.project.props;
   assert.deepEqual(MESH.ctaEnabled(), { enabled: false, blocked: true,
-    hint: '2 props have no 3D model yet: press “Generate All 3D” in the corner of the viewport first.' });
+    hint: '2 props have no 3D model yet: press “Generate All 3D” in the corner of the viewport first. '
+      + 'Or press this button to go on without them.',
+    without: { stage: 'mesh', missing: [p1, p2], ready: 2 } });
   // Textures OFF: the shapes alone, and the project keeps that choice for the stage.
   off.click();
   assert.deepEqual(store.project.ui.textures, { mesh: false });

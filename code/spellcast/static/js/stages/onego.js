@@ -128,7 +128,7 @@ export function nightPlan(boxes, deps) {
   const jobs = [
     ...meshPlan(goes('mesh'), deps),
     ...retopoPlan(goes('retopo'), then('retopo')),
-    ...carryPlan('projection', goes('projection').map((p) => ways.get(p.id).then), then('projection')),
+    ...carryPlan('projection', goes('projection').map((p) => ways.get(p.id).then), { ...then('projection'), sizeSet: true }),
   ];
   const works = (p) => STEPS.some((stage) => ways.get(p.id)[stage]);
   return {

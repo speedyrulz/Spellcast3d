@@ -26,6 +26,7 @@ from spellcast.projectzip import Transfer
 from spellcast.server import create_app
 from spellcast.settings import SettingsStore
 from test_engines import BAKE, Converter, _prop
+from test_prop_names import name_as_before
 
 GAME = "/api/projects/P/game-folder"
 ALL = "/api/projects/P/export-all"
@@ -436,6 +437,7 @@ def test_files_dragged_there_by_hand_are_taken_over(bench: Bench) -> None:
 def test_a_prop_that_takes_over_a_name_does_not_replace_the_other_props_file(bench: Bench) -> None:
     """The second "Barrel" is saved as Barrel_2, and as Barrel once the first is deleted."""
     first, second = _prop(bench.store, "Barrel"), _prop(bench.store, "Barrel")
+    name_as_before(bench.store, "P", {second: "Barrel"})
     bench.edit(first, b"glTF first")
     (bench.store.prop_dir("P", first) / BAKE / "projection.glb").write_bytes(b"glTF first baked")
     bench.pick()
@@ -504,6 +506,7 @@ def test_a_file_that_is_the_same_in_two_projects_stays_the_first_ones(bench: Ben
 
 def test_a_file_that_is_the_same_stays_the_deleted_props_of_that_name(bench: Bench) -> None:
     first, second = _prop(bench.store, "Barrel"), _prop(bench.store, "Barrel")
+    name_as_before(bench.store, "P", {second: "Barrel"})
     bench.pick()
     bench.export()
     bench.store.delete_prop("P", first)

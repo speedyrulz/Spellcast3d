@@ -69,7 +69,10 @@ The viewport shows a clean mesh with its edges drawn, because topology is what y
 - The boxes at the bottom, one per size, show each variant. Click one to **pick** it, and a green check marks the pick.
 - A prop with a single size has it picked as soon as it's made.
 
-**Project textures ↓** is ready once every prop has a picked, up-to-date clean mesh.
+**Project textures ↓** is ready once every prop has a picked, up-to-date clean mesh. If only some have none, it asks
+whether to go on without them. A prop with several sizes and none picked is left out of every bake until you pick one,
+and so is one whose sizes are all still being made. Only a [night run](Stage-2-3D#night-run) can pick for you: its
+question has a switch for that.
 
 ## Method settings
 

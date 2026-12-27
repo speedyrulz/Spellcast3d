@@ -24,7 +24,8 @@ import {
 } from './common.js';
 import { engineOf, madeFor, normalNote } from './exportopts.js';
 import {
-  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped, rowPlan,
+  bakeFresh, carryPlan, highPoly, lodsMissing, omniChosen, omniOwn, omniTextured, omnitextureUsed, retopoSizeName, retopoSkipped,
+  retopoPicksItself, retopoUnpicked, rowPlan,
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt } from './bakedoubt.js';
@@ -107,6 +108,7 @@ function notReady(p) {
   if (!p.mesh?.glb) return 'This prop has no 3D model yet.';
   if (!p.retopo?.obj) return 'This prop has no clean mesh yet: retopologize it first.';
   if (p.retopo.stats?.has_uv === false) return 'The clean mesh has no UVs. Retopologize it again, then bake.';
+  if (retopoUnpicked(p)) return 'No clean mesh is picked for this prop yet: pick a size in Retopo first.';
   return '';
 }
 
@@ -376,7 +378,8 @@ function buildProp(prop) {
   let wasFresh = null;
   function sync(p, auto = false) {
     const j = jobFor('projection', id);
-    const reason = notReady(p);
+    const reason = notReady(p) || (jobFor('retopo', id) && !retopoPicksItself(p, liveDeps().pending)
+      ? 'Its clean meshes are being made: pick a size in Retopo when they are done, then bake.' : '');
     sides.sync(p, side);
     lods.sync(p);
     forAll.sync(p);
@@ -453,7 +456,7 @@ function status(prop) {
     return ['images', 'mesh', 'retopo'].some((s) => jobFor(s, prop.id)) ? { state: 'waiting', message: 'Waiting for its clean mesh' }
       : { state: 'unreachable', message: notReady(prop) };
   }
-  if (prop.retopo.stats?.has_uv === false) return { state: 'unreachable', message: notReady(prop) };
+  if (notReady(prop)) return { state: 'unreachable', message: notReady(prop) };
   if (jobFor('omnitexture', prop.id)) return { state: 'waiting', message: 'Waiting for its Omni-Texture' };
   if (awaitsOmniTexture(prop) && gateOpen(toolGate('omnitexture'))) {
     return { state: 'idle', message: 'Not baked yet: chosen for Omni-Texture, which is not made yet' };

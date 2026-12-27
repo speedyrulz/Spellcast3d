@@ -21,7 +21,7 @@ import os
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Collection
 
 from .exports import CACHE_FOLDER, file_stem, file_stems
 from .projects import (DELETED_RECORD, MAX_PROJECT_NAME, MAX_PROP_NAME, ORPHAN_SUFFIX, ProjectError, ProjectStore,
@@ -116,18 +116,48 @@ def _compared(prop: dict[str, Any]) -> dict[str, Any]:
     return {**prop, "thumbs": None, "retopo": _without_viewer(prop["retopo"])}
 
 
-def free_name(props: list[dict[str, Any]], name: str) -> str:
+def name_of_its_own(props: list[dict[str, Any]], prop_id: str, name: str) -> str:
+    """The name a prop gets when it is to be called `name`: that, or with the next free number (free_name) where another
+    of `props` saves its files into the folder it gives. Props that share a name are numbered by their order
+    (exports.file_stems), so a rename or deletion of one would hand its folder to another: here none comes to share
+    one. Props that already do keep their names (the Export page's check names them)."""
+    folders = {stem.casefold() for other, stem in file_stems(props).items() if other != prop_id}
+    if (file_stem(name) or prop_id).casefold() not in folders:
+        return name
+    return free_name([p for p in props if p["id"] != prop_id], name, folders)
+
+
+def name_when_back(props: list[dict[str, Any]], prop: dict[str, Any], index: int, folders: Any) -> str:
+    """The name of a deleted prop that comes back into `props` at `index`: its own, or a numbered one
+    (name_of_its_own) where another prop has its export folder by now.
+
+    In a project from before props got names of their own, a prop that shared its name has another export folder once it
+    is gone: the second "Crate" moves from Crate_2 to Crate. Undoing the deletion must put both back, not leave them
+    swapped. So the prop keeps a name it shares while that gives it, and every prop that shares it or moves, the folder
+    it had then. folders: those of all props as it was deleted ({prop id: folder}, its record's; None: not kept)."""
+    name = str(prop["name"])
+    numbered = name_of_its_own(props, prop["id"], name)
+    if numbered == name or not isinstance(folders, dict):
+        return numbered
+    now, back = file_stems(props), file_stems([*props[:index], prop, *props[index:]])
+    shares = {p["id"] for p in props if file_stem(str(p["name"])).casefold() == file_stem(name).casefold()}
+    touched = shares | {i for i, stem in back.items() if stem != now.get(i)}
+    return name if all(folders.get(i) == back.get(i) for i in touched) else numbered
+
+
+def free_name(props: list[dict[str, Any]], name: str, folders: Collection[str] | None = None) -> str:
     """The name of a copy of the prop called `name`: with the first free number after it, "Barrel" -> "Barrel 2",
     "Barrel 2" -> "Barrel 3" (a longer number is part of the name: "Chair 1950" -> "Chair 1950 2").
 
     Free is a number only while no prop saves its files into the folder that name gives (exports.file_stems). Beside
     two props called "Barrel" the copy is "Barrel 3": as "Barrel 2" it would take the folder Barrel_2 from the second
     one, whose saved files it would then replace. A folder's name ends after MAX_PROJECT_NAME letters, so a longer name
-    is cut to keep its number within them."""
+    is cut to keep its number within them. folders: the taken ones, casefolded; None: those of all `props`."""
     numbered = re.fullmatch(r"(.*\S) (\d{1,3})", name, re.DOTALL)
     base, first = (numbered[1], int(numbered[2]) + 1) if numbered else (name, 2)
     names = {str(p["name"]).casefold() for p in props}
-    folders = {stem.casefold() for stem in file_stems(props).values()}
+    if folders is None:
+        folders = {stem.casefold() for stem in file_stems(props).values()}
     longest = min(MAX_PROP_NAME, MAX_PROJECT_NAME)
     # Each prop can hold two of the numbers, by its name and by its folder. ("Prop": should a name's folder not show
     # the number after all.)
@@ -138,7 +168,7 @@ def free_name(props: list[dict[str, Any]], name: str) -> str:
             stem = file_stem(made).casefold()
             if made.casefold() not in names and stem and stem not in folders:
                 return made
-    raise ProjectError("Spellcast3D found no free name for the copy. Rename the prop, then duplicate it again.", 409)
+    raise ProjectError("Spellcast3D found no free name like this one. Give the prop another name, then try again.", 409)
 
 
 # ---- the files ----------------------------------------------------------------------------------------

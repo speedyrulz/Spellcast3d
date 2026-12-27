@@ -527,7 +527,7 @@ function buildChooser(prop) {
         try {
           const fresh = await addProp(g.name, pid);
           await uploadImages(fresh.id, own.map((f) => f.file), null, own.length > 1 ? sides : null, pid);
-          made.push({ id: fresh.id, name: g.name, sides: own.map((f) => f.side).filter(Boolean) });
+          made.push({ id: fresh.id, name: fresh.name, sides: own.map((f) => f.side).filter(Boolean) });
         } catch (e) {
           console.warn(e);
           failed.push(`${g.name}: ${e?.message || e}`);
@@ -1805,7 +1805,7 @@ function buildBench(prop) {
       const made = await addProp(name);
       await uploadImages(made.id, [new File([blob], 'picture.png', { type: blob.type || 'image/png' })]);
       emit('pulse-prop', { id: made.id });
-      toast(`“${name}” is a prop of its own now.`, 'success', 2250);
+      toast(`“${made.name}” is a prop of its own now.`, 'success', 2250);
     });
   }
 

@@ -9,6 +9,7 @@ import { h, isTyping } from '../dom.js';
 import { STAGES, boxesOf, draftOf, emit, on, stageTool, store, workStage } from '../store.js';
 import { updateUi, warmTool } from '../actions.js';
 import { warmAsk } from '../stages/rules.js';
+import { goOnWithout, wayOn } from '../stages/goon.js';
 import { popAfterCues } from '../stages/common.js';
 import { spinner } from '../controls.js';
 import { ShellRefusal, attempt, dialogOpen, toast, toastError } from '../ui.js';
@@ -297,11 +298,14 @@ async function goto(target, opts = {}) {
 
 /**
  * The artist clicked a stage in the header: the page goes there at once - back to any stage, and on to a later one
- * unless a stage on the way holds its props back: the page then stops at that one, whose button says why.
+ * unless a stage on the way holds its props back: the page then stops at that one, whose button says why - or asks
+ * first whether to go on without them (goon.js), and stays where it is when the artist answers "Stay here".
  */
 async function jump(target) {
   if (!state.views || !store.project || state.moving || !STAGES.includes(target)) return;
-  const held = heldOnTheWay(state.stage, target, (stage) => guard(() => state.views[stage].ctaEnabled(makeCtx(stage))));
+  const pid = store.project.id;
+  const { held, asked } = await wayOn(() => heldOnTheWay(state.stage, target, (stage) => guard(() => state.views[stage].ctaEnabled(makeCtx(stage)))));
+  if (asked || store.project?.id !== pid) return;
   await goto(held ? held.stage : target);
   if (!held) return;
   column.refuse('cta');                                       // (the button that would lead on shakes ...)
@@ -319,9 +323,13 @@ async function onCta() {
   if (!cta.gate.enabled) {
     // Nothing to make yet (no picture, no model...): the button still leads down, as the only way to the next
     // stage (its own "+" may import what this stage has not made). A stage that holds the props back
-    // (gate.blocked) says why not.
+    // (gate.blocked) says why not, or asks whether to go on without them.
     if (!cta.gate.blocked) await goto(cta.next, { follow: true, onward: true });
-    else column.refuse('cta', cta.gate.hint);
+    else {
+      const yes = await goOnWithout(cta.gate);
+      if (yes) await onCta();
+      else if (yes === null) column.refuse('cta', cta.gate.hint);
+    }
     return;
   }
   working.cta = true;

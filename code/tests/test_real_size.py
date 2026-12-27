@@ -14,6 +14,7 @@ import pytest
 from spellcast import exports, glbshape
 from spellcast.projects import ProjectError, ProjectStore, check_height
 from test_projection_hub import FakeConverter
+from test_prop_names import name_as_before
 
 QUARTER_TURN = [0.0, 0.0, 0.707106781, 0.707106781]        # a quarter turn about Z: +X goes to +Y
 
@@ -194,6 +195,7 @@ def test_two_props_of_one_name_are_each_warned_of(tmp_path: Path) -> None:
     store, pid, _folder = _project(tmp_path)
     flat = _glb([(0, 0, 0), (1, 0, 1)])
     ids = [pid, store.add_prop("Demo", "Crate")["id"], store.add_prop("Demo", "Barrel")["id"]]
+    name_as_before(store, "Demo", {ids[1]: "Crate"})
     for prop_id in ids:
         glb = store.prop_dir("Demo", prop_id) / "mesh" / "mesh.glb"
         glb.parent.mkdir(parents=True, exist_ok=True)

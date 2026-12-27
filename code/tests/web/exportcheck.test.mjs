@@ -143,3 +143,24 @@ test('the box hides while all is well, cuts a long line open on request, and a n
     Object.assign(globalThis, before);
   }
 });
+
+test('props that share a name are listed, the ones in a numbered folder with it, for a rename on the tile', () => {
+  const named = (id, name, over = {}) => ({ ...prop(name, over), id });
+  const listed = (boxes) => exportCheck(boxes).find((g) => g.id === 'names')?.props;
+  assert.deepEqual(listed([named('a', 'Crate'), named('b', 'Lamp'), named('c', 'crate')]), [
+    { id: 'a', name: 'Crate', stage: 'export' }, { id: 'c', name: 'crate (crate_2)', stage: 'export' }]);
+  assert.equal(listed([named('a', 'Crate'), named('b', 'Crate 2')]), undefined);
+  // "Crate 2" has lost its folder to the second "Crate".
+  assert.deepEqual(listed([named('a', 'Crate'), named('b', 'Crate'), named('c', 'Crate 2')]).map((p) => p.name),
+    ['Crate', 'Crate (Crate_2)', 'Crate 2 (Crate_2_2)']);
+  // A prop with nothing to save has a folder's name too; with nothing at all to save there is nothing to check.
+  const empty = { id: 'e', name: 'Crate', images: { settings: {} }, mesh: {}, retopo: {}, projection: {} };
+  assert.deepEqual(listed([empty, named('a', 'Crate')]).map((p) => p.id), ['e', 'a']);
+  assert.equal(listed([empty, { ...empty, id: 'f' }]), undefined);
+});
+
+test('a clean mesh nobody picked is to be picked first: its missing bake leads to Retopo', () => {
+  const p = unbaked('Chair');
+  p.retopo.accepted = false;
+  assert.deepEqual(said(exportCheck([p])), [['unbaked', ['Chair>retopo']]]);
+});

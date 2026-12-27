@@ -298,6 +298,27 @@ test('an imported model is never made again, and a prop without a bake is not ba
   assert.deepEqual(idsOf(plan('projection', [prop('a'), prop('b', { projection: { glb: null } }), prop('c', { retopo: { stale: true } })])), ['a']);
 });
 
+test('a baked prop whose several clean meshes were made again is not baked by this until one is picked', () => {
+  const several = (accepted) => prop('b', { retopo: { accepted, settings: { sizes: [1, 2] },
+    variants: [1, 2].map((size) => ({ size, obj: `retopo/${size}k/triflow.obj`, stats: { has_uv: true } })) }, projection: { stale: true } });
+  assert.deepEqual(idsOf(plan('projection', [prop('a'), several(false)])), ['a']);
+  assert.deepEqual(idsOf(plan('projection', [prop('a'), several(true)])), ['a', 'b']);
+});
+
+test('the prop\'s own bake button waits too while its several clean meshes are made again', async () => {
+  const several = prop('b', { retopo: { settings: { sizes: [1, 2] }, variants: [1, 2].map((size) => ({ size, obj: `retopo/${size}k/triflow.obj` })) } });
+  const { host, ctx } = await mount(PROJECTION, [several]);
+  const why = () => host.byClass('sv-why').filter((e) => !e.hidden).map((e) => e.textContent);
+  assert.deepEqual(why(), []);
+  store.jobs = [jobOn('b', 'retopo')];
+  PROJECTION.update(ctx);
+  assert.deepEqual(why(), ['Its clean meshes are being made: pick a size in Retopo when they are done, then bake.']);
+  assert.equal(host.all((e) => e.classList.contains('sv-wide') && e.classList.contains('btn')).find((b) => /[Bb]ake/.test(b.textContent)).disabled, true);
+  store.jobs = [];
+  PROJECTION.update(ctx);
+  assert.deepEqual(why(), []);
+});
+
 test('Projection: the question names everything, "Use them" bakes nothing, the other button bakes the props themselves again', async () => {
   const props = () => [prop('Barrel', { projection: { settings: { quality: 3 } } }), prop('Chest'), prop('Lamp', { projection: { painted: '1' } })];
   const { button } = await mount(PROJECTION, props());

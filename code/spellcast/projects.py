@@ -1710,7 +1710,8 @@ def _new_prop(prop_id: str, name: str, previous: dict[str, Any] | None, geometry
 
 def _pack(data: dict[str, Any], prop: dict[str, Any], file_name: str | None = None) -> None:
     """The draft becomes a prop at the end of the list. Unless the artist named it, it is named after its
-    prompt, else after the picture's file (`file_name`, an import), else "Prop N"."""
+    prompt, else after the picture's file (`file_name`, an import), else "Prop N"; with a number where another prop
+    has that name's export folder (_name_of_its_own)."""
     data["props"].remove(prop)
     data["props"].append(prop)
     prop["draft"] = False
@@ -1718,6 +1719,14 @@ def _pack(data: dict[str, Any], prop: dict[str, Any], file_name: str | None = No
         count = sum(1 for p in data["props"] if not p["draft"])
         prop["name"] = (box_name_from_prompt(str(prop["images"]["settings"].get("prompt") or ""))
                         or box_name_from_file(file_name or "") or f"Prop {count}")
+    prop["name"] = _name_of_its_own(data, prop["id"], prop["name"])
+
+
+def _name_of_its_own(data: dict[str, Any], prop_id: str, name: str) -> str:
+    """`name`, or with the next free number where another prop has its export folder (propcopy.name_of_its_own). Asked
+    under the store's lock, as the prop gets the name."""
+    from .propcopy import name_of_its_own           # (that module imports this one)
+    return name_of_its_own(data["props"], prop_id, name)
 
 
 def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
@@ -2131,13 +2140,14 @@ class ProjectStore:
             return _find_prop(self._read(project), prop_id)
 
     def add_prop(self, project: str, name: str | None = None) -> dict[str, Any]:
-        """A new prop at the end of the list (its settings are the last prop's)."""
+        """A new prop at the end of the list (its settings are the last prop's). It gets a number after the name where
+        another prop has that name's export folder."""
         with self._editing(project) as data:
             props = [p for p in data["props"] if not p["draft"]]
             name = name.strip()[:MAX_PROP_NAME] if isinstance(name, str) else ""
             prop_id = self._new_prop_id(project, data["props"])
-            prop = _new_prop(prop_id, name or f"Prop {len(props) + 1}", props[-1] if props else None,
-                             self._geometry(data), self._retopo())
+            prop = _new_prop(prop_id, _name_of_its_own(data, prop_id, name or f"Prop {len(props) + 1}"),
+                             props[-1] if props else None, self._geometry(data), self._retopo())
             prop["omnitexture"]["settings"].update(data["omnitexture"])
             self.prop_dir(project, prop_id).mkdir(parents=True, exist_ok=True)
             data["props"].append(prop)
@@ -2197,7 +2207,8 @@ class ProjectStore:
     def patch_prop(self, project: str, prop_id: str, changes: dict[str, Any]) -> dict[str, Any]:
         """{"name"?, "placement"?, "height_m"?, "<stage>"?: {"settings": {...}}}; settings are shallow-merged - the
         Omni-Texture detail and its boldness into every prop of the project (OMNITEXTURE_SHARED). Only the draft may
-        have an empty name (it is named after its prompt when it becomes a prop). The retopo method, sizes and
+        have an empty name (it is named after its prompt when it becomes a prop). A name whose export folder another
+        prop has gets a number, which the answer says (_name_of_its_own). The retopo method, sizes and
         LATO.2's and TriFlow's numbers are checked (check_retopo_settings), and so are Qwen-Image's settings
         (check_images_settings) and the 3D geometry (check_mesh_settings). placement: where the prop's model stands
         in its saved files (check_placement; null: as it was made); height_m: how tall it is in them (check_height)."""
@@ -2237,7 +2248,10 @@ class ProjectStore:
                 elif key == "name":
                     if not value.strip() and not prop["draft"]:
                         raise ProjectError("Please give the prop a name.")
-                    prop["name"] = value.strip()[:MAX_PROP_NAME]
+                    wanted = value.strip()[:MAX_PROP_NAME]
+                    # (the draft has no export folder yet: _pack; and only another case is no other name)
+                    prop["name"] = wanted if prop["draft"] or wanted.casefold() == str(prop["name"]).casefold() \
+                        else _name_of_its_own(data, prop_id, wanted)
                 else:
                     prop[key]["settings"].update(settings[key])
                     if key == "retopo" and "method" in settings[key]:
@@ -2260,8 +2274,10 @@ class ProjectStore:
         """Remove a prop. Its folder is moved to projects/<project>/deleted/, not destroyed, with the prop's entry
         and place in the list (DELETED_RECORD) -> the folder's name there, which restore_prop takes. All of it or
         nothing: the folder is renamed, never copied, and goes back when the project cannot be saved."""
+        from .exports import file_stems                # (that module imports this one)
         with self._lock:
             data = self._read(project)
+            folders = file_stems(data["props"])        # (where props share a name: propcopy.name_when_back)
             prop = _find_prop(data, prop_id, copy_=False)
             index = data["props"].index(prop)
             data["props"].remove(prop)
@@ -2282,7 +2298,8 @@ class ProjectStore:
                 raise ProjectError(f"Could not remove the prop's folder ({e}). Close any program that "
                                    f"has one of its files open, then try again.", 409) from e
             try:
-                atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index}, durable=True)
+                atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index, "folders": folders},
+                                  durable=True)
             except OSError as e:
                 log.warning("The deleted prop %s cannot be brought back: %s", prop_id, e)
             try:
@@ -2295,7 +2312,9 @@ class ProjectStore:
 
     def restore_prop(self, project: str, name: str) -> dict[str, Any]:
         """Bring back a prop delete_prop removed (`name`: its folder in deleted/) at its place in the list -> it. Its
-        entry (DELETED_RECORD) stays with its folder until the project that lists it again is saved."""
+        entry (DELETED_RECORD) stays with its folder until the project that lists it again is saved. It gets a number
+        after its name where another prop has its export folder by now (propcopy.name_when_back)."""
+        from .propcopy import name_when_back           # (that module imports this one)
         match = _DELETED_RE.match(name) if isinstance(name, str) else None
         if not match:
             raise ProjectError("That deleted prop is not known.", 404)
@@ -2324,7 +2343,10 @@ class ProjectStore:
             except OSError as e:
                 raise ProjectError(f"Could not bring the prop's folder back ({e}). Close any program that has one "
                                    f"of its files open, then try again.", 409) from e
-            data["props"].insert(min(max(index, 0), len(data["props"])), prop)
+            index = min(max(index, 0), len(data["props"]))
+            if not prop.get("draft") and prop.get("name"):
+                prop["name"] = name_when_back(data["props"], prop, index, record.get("folders"))
+            data["props"].insert(index, prop)
             try:
                 self._write(project, data)
             except OSError:

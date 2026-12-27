@@ -143,6 +143,7 @@ globalThis.fetch = async (path, init = {}) => {
 const waits = new Map();
 const [realSet, realClear] = [globalThis.setTimeout, globalThis.clearTimeout];
 globalThis.setTimeout = (fn, ms, ...rest) => {
+  if (ms > 4000) return { wait: true };      // (a toast that goes by itself: the run does not wait for it)
   if (ms !== 3000) return realSet(fn, ms, ...rest);
   const id = { wait: true };
   waits.set(id, fn);
@@ -458,9 +459,24 @@ test('Ctrl+Z does not ask for a prop the dialog restored or removed, and still b
   await deleteCrate();
   assert.equal(await undo(), true);
   assert.deepEqual(asked, [restored], 'without the dialog Ctrl+Z restores it, as before');
+  assert.equal(toasts.textContent, '');
 
+  // Another prop took its name meanwhile: it comes back with a number, and both ways to restore it say so.
+  answers[restored] = [200, { id: 'p_000001', name: 'Crate 2' }];
+  const renamed = 'Another prop already has the export folder of “Crate”, so this prop is now called “Crate 2”.';
+  await deleteCrate();
+  assert.equal(await undo(), true);
+  assert.ok(toasts.textContent.includes(renamed), toasts.textContent);
   await deleteCrate();
   hub = answerOf({ deleted: [gone(BARREL, 'Crate')] });
+  const told = await open();
+  told.button('Restore').click();
+  await settled();
+  assert.ok(told.dialog.textContent.includes(renamed), told.dialog.textContent);
+  await told.close();
+  answers = {};
+
+  await deleteCrate();
   let space = await open();
   space.button('Restore').click();
   await settled();

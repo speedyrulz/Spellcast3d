@@ -52,7 +52,8 @@ Spellcast3D reopens the last project you had open.
   - hollow dot: ready to review
   - dimmed: not reachable yet
 
-  Click a tile to select the prop. Click the pencil, or double-click the name, to rename it. The copy
+  Click a tile to select the prop. Click the pencil, or double-click the name, to rename it
+  (a name another prop has [gets a number](Stage-1-Images#prop-names)). The copy
   button duplicates it: its pictures, model, settings and results become a new prop right after it ("Barrel 2"),
   independent of the first and taking as much disk space again. The bin deletes it, and Ctrl+Z, in the same stage,
   brings it back. A prop made from several views shows a small fanned deck; hover it
@@ -72,6 +73,12 @@ Spellcast3D reopens the last project you had open.
   - Retopo, until every prop has its clean mesh picked
 
   A click on a later stage in the header stops at such a stage too.
+
+  **Going on without some props.** One failed prop doesn't have to stop the others. When 3D or Retopo waits only for
+  props without a result, and nothing is being made there, both ask instead: *"Lantern has no 3D model yet. Go on with
+  the other 28?"* **Go on** leaves those props behind: nothing more is made for them on the way down, and you can come
+  back to them at any time. **Stay here** changes nothing and keeps you in the stage you are in. You are not asked about
+  the same props again until you open a project or reload the page. One more prop that is not ready asks again.
 
   </details>
 
