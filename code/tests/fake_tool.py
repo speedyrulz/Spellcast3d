@@ -540,7 +540,8 @@ def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, required=True)
     p.add_argument("--delay", type=float, default=0.0, help="seconds before the server listens")
-    p.add_argument("--crash-after", type=float, default=None, help="exit with code 3 this long after listening")
+    p.add_argument("--crash-after", type=float, default=None,
+                   help="exit with code 3 this long after its health is first asked for (so never before it is ready)")
     p.add_argument("--linger", type=float, default=30.0, help="FAKE_FATAL: seconds the process stays after the line")
     p.add_argument("--exit-now", action="store_true", help="exit with code 2 before listening")
     p.add_argument("--never-healthy", action="store_true", help="/health always answers 503")
@@ -781,6 +782,8 @@ def main() -> None:
 
         def do_GET(self) -> None:
             parts = self.path.split("/")
+            if self.path in ("/health", "/spellcast/health"):
+                asked.set()
             if self.path == "/health":
                 code = 503 if args.never_healthy else 200
                 self.answer(code, {"ok": code == 200})
@@ -871,13 +874,16 @@ def main() -> None:
             else:
                 self.answer(404, {"detail": "not found"})
 
+    asked = threading.Event()       # its health was asked for
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print("ready ✓", flush=True)
     if args.crash_after is not None:
         def crash() -> None:
+            asked.wait()
+            time.sleep(args.crash_after)
             print("crashing now: CUDA out of memory", flush=True)
             os._exit(3)
-        threading.Timer(args.crash_after, crash).start()
+        threading.Thread(target=crash, daemon=True).start()
     server.serve_forever(poll_interval=0.1)
     while deaf.is_set():        # --batch-deaf-after: nobody is listening any more, and the process stays
         time.sleep(1.0)
