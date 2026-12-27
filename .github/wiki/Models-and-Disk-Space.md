@@ -146,5 +146,5 @@ The full, authoritative list ships in [`models/README.txt`](https://github.com/s
 - Delete Pixal3D's `*.model-dtypes.safetensors` copies. The 3D step then loads more slowly.
 - `code/venvs/downloads` holds the installer's big downloads so a repair never fetches them twice. It's safe to
   delete, but a later repair downloads them again.
-- Your `projects` folder keeps the two most recent Omni-Texture results and bakes per prop, and clears the tools'
+- Your `projects` folder keeps the two most recent Omni-Texture results and two bakes per prop, and clears the tools'
   scratch space (`projects/<project>/temp/`) by itself.

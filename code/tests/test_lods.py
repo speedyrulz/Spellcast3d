@@ -240,8 +240,11 @@ def _baked(store: ProjectStore, pid: str, *have: float, paint: bool = True, **se
 
 
 def _anew(store: ProjectStore, pid: str) -> dict[str, Any]:
-    """The parameters of a job that bakes the prop again, the artist having agreed to lose its painting."""
-    return {"again": True, "replace_painting": {pid: store.get_prop("P", pid)["projection"].get("painted")}}
+    """The parameters of a job that bakes the prop again, the artist having agreed to lose its painting, and
+    that of the bake before it."""
+    bake = store.get_prop("P", pid)["projection"]
+    return {"again": True, "replace_painting": {pid: bake.get("painted")},
+            "replace_other": {pid: (bake.get("previous") or {}).get("painted")}}
 
 
 def _own(prop: dict[str, Any]) -> dict[str, Any]:
@@ -725,12 +728,14 @@ def test_the_folders_of_sizes_no_longer_wanted_go_with_the_next_bake(store: Proj
     lods.tidy(folder, store.get_prop("P", pid))
     assert names() == ["2k", "4k", "9k", "my notes"]            # project.json still names them
 
-    job, _ = _run(store, tmp_path, [pid], _anew(store, pid))
-    assert job["status"] == "done"
-    assert names() == ["4k", "9k", "my notes"] and (outside / "keep.txt").is_file()
+    for left in (["2k", "4k", "9k", "my notes"], ["4k", "9k", "my notes"]):     # (the bake before keeps its own LODs)
+        job, _ = _run(store, tmp_path, [pid], _anew(store, pid))
+        assert job["status"] == "done"
+        assert names() == left and (outside / "keep.txt").is_file()
 
     store.patch_prop("P", pid, {"projection": {"settings": {"lods": False}}})
-    _run(store, tmp_path, [pid])
+    for _ in range(2):
+        _run(store, tmp_path, [pid])
     assert names() == ["9k", "my notes"] and (outside / "keep.txt").is_file()
     assert store.get_prop("P", pid)["projection"]["lods"] == []
 

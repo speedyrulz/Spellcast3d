@@ -83,7 +83,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | POST | `…/duplicate` | copy the prop, with its files, right after it; answers with the new prop. 409 while a job of it waits or runs, or when it changed meanwhile; 507 when the disk is full |
 | POST | `…/discard` | `{"made": the prop as the POST that added it answered}`: take back a prop whose pictures were refused, for good and not into `deleted/`. Answers with `removed` and `prop`: a prop that was changed since, or has a file, stays (`removed` false, `prop` as it is). 409 while a job of it waits or runs, or while it is being copied |
 | POST | `…/pack` | turn the draft into a prop |
-| PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page |
+| PUT | `…/thumbs/{stage}` | store a thumbnail drawn by the page. `of` says what it shows (for `projection` the bake's GLB): one of something the prop no longer shows is not stored |
 | POST | `…/export` | save one prop's 3D model, high poly or bake (`stage`: `mesh`, `high`, `projection`) as `.glb`, `.fbx` or `.obj`; a bake with its LODs. `warnings` names each one that is missing, and says when a model is too flat for collision. With an engine picked (`export`), an FBX comes with its loose maps, and with `collision` on, the engine's format comes with its collision |
 | POST | `…/images/upload`, `…/images/select`, `…/images/remove`, `…/images/restore`, `…/images/save` | pictures |
 | PUT | `…/images/views` | the slices (front / back / left / right) |
@@ -95,6 +95,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | POST | `…/retopo/pick` | pick a clean mesh variant |
 | GET | `…/projection/paint?glb=…&map=…` | a bake's map as it is painted now (PNG), with its version in the header `X-Map-Version` |
 | PUT | `…/projection/paint` | save painting on a bake: the whole map, with `version`, the one it was painted on (see below); 409 while a job may still replace the bake, or once another bake replaced it |
+| POST | `…/projection/other-bake` | `{"leave": the GLB of the bake shown, "want": that of projection.previous}`: swap the prop's [two bakes](Stage-5-Projection-and-Export#going-back-to-the-bake-before). Answers with the prop. 409, and nothing changed, while a bake of it waits or runs, when it has no other bake, or when its bakes are not these two any more |
 | PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint: only the painted texels (alpha 255). For another map than the base colour, `patch=1` says so; without it, a 409 |
 | POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
 | GET | `…/omnitexture/examples` | the pictures Omni-Texture goes by, one a side |
@@ -131,7 +132,7 @@ tool. An id the hub no longer knows is a 400. Without `after`, nothing is left o
 
 A `mesh` job, making or refining, also takes `"textured": false` in `params`: the shape alone, with no texture made on it.
 
-A `projection` job takes four optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
+A `projection` job takes five optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
 prop with LODs on and an up-to-date bake gets only the LODs it lacks. `"only_lods": [prop ids]` lists props whose own
 bake is never replaced: only their missing LODs are baked. `"pick": {prop id: size}` names the clean mesh to bake props with
 several sizes in. When the job's turn comes, the hub picks it for each of these props that has no picked, up-to-date clean
@@ -144,6 +145,10 @@ stamp is the prop's `projection.painted` as you last read it: a painting saved a
 painted prop is baked only if its painting [can be kept](Stage-5-Projection-and-Export#baking-a-painted-prop-again).
 Otherwise the prop fails and keeps the bake it has. The job's `painting_kept`, there once a painting was kept,
 lists the props whose new bake has it.
+
+`"replace_other": {prop id: stamp}` does the same for the other bake of these props (`projection.previous`), which a new
+bake deletes: the stamp is its `painted`. Without it, a prop whose other bake has painting of its own fails and keeps
+both. A yes for one bake never counts for the other.
 
 In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
 409 while a mistake in `spellcast3d-config.ini` leaves no image generator. Omni-Texture jobs fail with 409 unless the image generator is

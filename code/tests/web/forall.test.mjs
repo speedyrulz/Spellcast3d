@@ -422,6 +422,32 @@ test('night run: a painted bake is made again where its painting stays, and only
   assert.deepEqual(old.jobs, []);
 });
 
+/** The bake before: painted, and that painting is nowhere else unless `more` says so. */
+const before = (more = {}) => ({ glb: 'projection/bake_000/projection.glb', painted: 3, stale: true, ...more });
+
+test('a bake before that is painted is deleted only with a yes: the buttons for every prop name it, a night run leaves the prop out', async () => {
+  const props = () => [prop('Barrel', { projection: { stale: true } }), prop('Lamp', { projection: { stale: true, previous: before() } }),
+    prop('Shared', { projection: { stale: true, previous: before({ painting_shared: { of: 'projection/bake_001/projection.glb', painted: 3 } }) } })];
+  for (const yes of [false, true]) {
+    await mount(PROJECTION, props());
+    const done = PROJECTION.enter.run();
+    await settle();
+    assert.match(words(), /Also Lamp, which you painted/);
+    if (yes) await flip();
+    onHub('Lamp').projection.previous.painted = 4;          // (painted on in another tab: the hub will refuse)
+    await press(yes ? 'Bake 3 props' : 'Bake 2 props');
+    await done;
+    assert.deepEqual(hub.jobs, [yes ? ['projection', ['Barrel', 'Lamp', 'Shared'], 'imesh', { replace_other: { Lamp: 3 } }]
+      : ['projection', ['Barrel', 'Shared'], 'imesh', null]]);
+  }
+  const run = { ...deps, skipped: [], early: () => false, anySize: true };
+  const made = nightPlan([...props(), prop('fresh', { projection: { previous: before() } })], run);
+  assert.deepEqual(made.jobs, [['projection', ['Barrel', 'Shared'], 'imesh']]);
+  assert.deepEqual(made.stops.map(({ prop: p, at, why }) => [p.id, at, why]),
+    [['Lamp', 'projection', 'its other bake has painting of its own, and would be deleted']]);
+  assert.equal(made.fresh, 1);
+});
+
 test('Night run says which paintings go along, and sends no yes', async () => {
   const { host } = await mount(MESH, [prop('a', { projection: kept({ stale: true }) })]);
   host.byClass('ms-night')[0].click();
@@ -1384,6 +1410,15 @@ test('night run: a painting that goes along is baked again; one that does not ke
   const stays = nightPlan([lods(kept({ stats, settings: { texture_size: 512, keep_painting: false } }))], { ...night, rebake: true });
   assert.deepEqual(stays.jobs, [['projection', ['p'], 'imesh', { only_lods: ['p'] }]]);
   assert.deepEqual([stopsOf(stays), stays.refused.map((s) => s.why)], [[], ['its bake is painted, and Keep my painting is off']]);
+});
+
+test('night run: changed bake settings never cost the painted bake before the one shown', () => {
+  const before = { glb: 'projection/bake_000/projection.glb', painted: 7 };
+  const box = (previous) => prop('p', { projection: made4k({ previous, settings: { quality: 3 } }) });
+  const plan = (previous) => nightPlan([box(previous)], { ...night, rebake: true });
+  assert.deepEqual([plan(before).jobs, plan(before).refused.map((s) => s.why)],
+    [[], ['its other bake has painting of its own, and would be deleted']]);
+  assert.equal(plan({ ...before, painting_shared: { of: 'projection/bake_001/projection.glb', painted: 7 } }).jobs.length, 1);  // (on the bake shown too)
 });
 
 test('Night run: the switch for changed bake settings is off at first, names the props, and adds no other', async () => {

@@ -441,6 +441,45 @@ def test_the_lods_a_prop_lacks_and_has_are_the_hubs() -> None:
     assert [lod[0] for lod in page[-3][1]] == [1, 2]
 
 
+def test_the_bake_before_is_judged_as_the_hub_does() -> None:
+    """Whether the bake a prop can go back to is out of date once it is back, and whether it holds painting that is
+    nowhere else (rules.js beforeOutOfDate, otherPainted == otherbake.swap with lods.bake_fresh, otherbake.own_painting)"""
+    import tempfile
+
+    from spellcast import lods, otherbake
+    from test_lods import _box
+
+    glb = "projection/bake_002/projection.glb"
+    good = {"glb": glb, "source_mesh": "mesh/mesh.glb", "source_retopo": "retopo/22k/retopo.obj", "stale": False}
+    both = {"of": "projection/bake_001/projection.glb", "painted": 5}       # (the bake every box shows)
+    changes: list[dict[str, Any]] = [
+        {}, {"stale": True}, {"stale": None}, {"source_mesh": "mesh/older.glb"}, {"source_mesh": "omnitexture/ot_001/x.glb"},
+        {"source_retopo": "retopo/4k/retopo.obj"}, {"source_retopo": None}, {"source_mesh": None},
+        {"painted": 5}, {"painted": 5, "painting_shared": both}, {"painted": 6, "painting_shared": both},
+        {"painting_shared": both}, {"painted": 5, "painting_shared": {**both, "of": glb}}, {"painted": 5, "painting_shared": 5}]
+    boxes = [_box(previous={**good, **change}) for change in changes]
+    boxes += [_box(previous=good, retopo={"obj": None}), _box(picked=4, previous=good), _box()]
+    script = (f"import {{ beforeOutOfDate, otherPainted }} from {json.dumps(RULES.as_uri())};\n"
+              f"console.log(JSON.stringify({json.dumps(boxes)}.map((b) => [beforeOutOfDate(b), otherPainted(b)])));")
+    run = _node("--input-type=module", "-", script=script)
+    assert run.returncode == 0, run.stderr
+    hub = []
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / glb
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"glTF")
+        for box in boxes:
+            other = box["projection"].get("previous")
+            own = otherbake.own_painting(other, box["projection"])
+            if other:
+                box["projection"]["settings"] = {}
+                otherbake.swap(box, Path(folder), box["projection"]["glb"], glb)
+            hub.append([bool(other) and not lods.bake_fresh(box), own])
+    assert json.loads(run.stdout) == hub
+    assert [old for old, _own in hub] == [False, True, True, True, True, True, True] + [False] * 8 + [True, False]
+    assert [own for _old, own in hub][8:14] == [True, False, True, False, True, True]
+
+
 # 2.01 and 4.07: a thousand times them is no whole number in floating point (2009.9999999999998, 4070.0000000000005).
 RETOPO_SIZES_SEEN = [0.1, 0.15, 0.2, 0.24, 0.25, 0.3, 0.74, 1, 2, 2.01, 4.07, 5.2, 9.99, 10, 10.01, 12.25, 22, 98.99,
                      99]

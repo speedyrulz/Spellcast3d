@@ -39,7 +39,8 @@ press **Start**.
 
 - It makes only what is **missing or out of date**, unless you switch on the bakes with changed settings (below).
 - It never replaces your work by hand: such a prop is left out and named. A painted bake is made again only if the new
-  one [keeps your painting](Stage-5-Projection-and-Export#baking-a-painted-prop-again).
+  one [keeps your painting](Stage-5-Projection-and-Export#baking-a-painted-prop-again), and not if the prop's
+  [other bake](Stage-5-Projection-and-Export#going-back-to-the-bake-before), which it would delete, has painting of its own.
 - Left out as well: tileable textures and props without a picture.
 - **One size box** filled in on Retopo: the prop goes all the way to its bake. **No size**: it gets its 3D model only.
 - **Several sizes**: a switch in the question, on at first, bakes these props too. The size you picked before is used,

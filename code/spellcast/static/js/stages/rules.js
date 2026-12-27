@@ -874,6 +874,23 @@ export function paintingLost(box, pending = () => false) {
   return '';
 }
 
+/** The bake the prop can go back to (projection.previous: the hub's otherbake.py), or null. */
+export const bakeBefore = (box) => (box?.projection?.glb && box.projection.previous?.glb ? box.projection.previous : null);
+
+/** The prop's other bake has painting that is not on the bake shown too, as far as anyone knows: the hub's
+ * otherbake.own_painting. */
+export function otherPainted(box) {
+  const { painted, painting_shared: shared } = bakeBefore(box) || {};
+  return !!painted && !(shared?.painted === painted && shared.of === box.projection.glb);
+}
+
+/** The bake the prop can go back to is out of date once it is back (otherbake.swap, bakeFresh). */
+export function beforeOutOfDate(box) {
+  const other = bakeBefore(box);
+  const low = box?.retopo?.obj;
+  return !!other && (other.stale !== false || (!!low && other.source_retopo !== low) || !bakeFresh({ ...box, projection: other }));
+}
+
 /** File -> size of all the prop's clean meshes, those kept for its other methods too (retopo.kept). */
 const cleanMeshes = (box) => new Map([box?.retopo, ...Object.values(box?.retopo?.kept || {})]
   .flatMap((made) => (made?.variants || []).map((v) => [v.obj, v.size])));

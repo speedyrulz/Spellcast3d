@@ -29,7 +29,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import UploadFile as FormFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import (__version__, config, dialogs, exports, gamefolder, gpu, model_downloads, multiview, pasterrors, paths,
+from . import (__version__, bakeroutes, config, dialogs, exports, gamefolder, gpu, model_downloads, multiview, pasterrors, paths,
                projectroutes, projectzip, promptlib, propfiles, toolwatch, ziproutes)
 from .adapters.base import StageError, ToolAdapter
 from .adapters.qwen import FLUX3_NEEDS_ENGINE
@@ -1942,5 +1942,6 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
         return {"ok": True, "opened": opened}
 
     projectroutes.register(app, hub)
+    bakeroutes.register(app, hub)
     ziproutes.register(app, hub)
     return app

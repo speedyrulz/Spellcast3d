@@ -79,9 +79,10 @@ nothing is renamed.
 | `omnitexture/ot_NNN/` | Omni-Texture results, each with its painted views, sheets and repaints; the two newest are kept |
 | `omnitexture/given/` | the pictures you gave Omni-Texture to go by, one a side |
 | `retopo/<size>k/` | one clean mesh per size, e.g. `retopo/2k/triflow.obj`, `retopo/0.25k/lato2.obj` |
-| `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; the two newest are kept, and always the one the prop shows |
+| `projection/bake_NNN/` | bakes: GLB, FBX, OBJ, `maps/*.png`, `bake.json`; two are kept: the one the prop shows and [the bake before](Stage-5-Projection-and-Export#going-back-to-the-bake-before) |
 | `projection/bake_NNN/maps/*.unpainted.png` | a map as it was baked, kept once you paint on it; the next bake needs it to keep your painting |
-| `projection/lods/<size>k/bake_NNN/` | the bakes of its [LODs](Stage-5-Projection-and-Export#lods), the two newest of each size |
+| `projection/painted_NNN/` | a painted bake whose model is gone, set aside for its maps; nothing removes it |
+| `projection/lods/<size>k/bake_NNN/` | the bakes of its [LODs](Stage-5-Projection-and-Export#lods), at least those of the two bakes it keeps |
 | `thumbs/<stage>.*` | small pictures for the props list and stage headings |
 | `export_cache/<stage>/<format>/` | FBX/OBJ conversions kept so a re-save is instant |
 
@@ -119,7 +120,7 @@ Each block has `settings` (what you chose) and its results:
 | `mesh` | `seed`, `resolution` (1024/1536), `decimation_target`, `texture_size`, `geometry` (`pixal3d`/`hi3d`), `refine_chosen`, `refine_passes`, `refine_all_round` | `glb`, `source`, `imported`, `geometry`, `textured`, `stats`, `detail`, `sculpted`, `unsculpted`, `refined`, `unrefined` |
 | `omnitexture` | `chosen`, `detail` (`original`/`upscaled`/`detailed`), `detail_boldness`, `examples` | `glb`, `source_mesh`, `views`, `sheets`, `steps`, `repaints`, `bases`, `stale`, `painted`, … |
 | `retopo` | `method` (`triflow`/`lato2`/`imesh`), `sizes`, Instant Meshes' viewer settings, `lato2_seed`, `triflow_quad_ratio`, `triflow_seed`, `uv_leniency` | `obj`, `method`, `source`, `variants`, `accepted`, `stale` |
-| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx`, `lods`, `keep_painting` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_detail`, `source_retopo`, `source_size`, `stale`, `lods`, `painted`, `painted_maps`, `unpainted`, `low_remade` |
+| `projection` | `texture_size`, `quality` (1–3), `ray_distance`, `ao`, `height`, `hard_edge_angle`, `tangent_basis`, `normal_y`, `repack_uvs`, `export_obj`, `export_fbx`, `lods`, `keep_painting` | `glb`, `fbx`, `obj`, `maps`, `source_mesh`, `source_detail`, `source_retopo`, `source_size`, `stale`, `lods`, `painted`, `painted_maps`, `unpainted`, `painting_shared`, `low_remade`, `baked_at`, `previous` |
 
 `projection.lods` lists the baked LODs, largest first: `size` (thousands of vertices), `of` (the bake it was made
 beside), `source_retopo`, `glb`, `fbx`, `obj`, `maps` and `stats`. A new bake starts it empty, and a LOD whose files
@@ -127,7 +128,19 @@ are gone is taken out when the project is opened.
 
 A painted bake has `painted` (a stamp that changes with every save), `painted_maps` (which maps, and whether a copy of each
 without the painting is `kept`) and `unpainted` (the checksums of those copies). `low_remade` names the bake whose clean
-mesh was made again since.
+mesh was made again since. `baked_at` is when the bake was made, in milliseconds.
+
+`projection.previous` is the other bake the prop keeps, for
+[Go back to the bake before](Stage-5-Projection-and-Export#going-back-to-the-bake-before): the results listed above, and
+`settings`, those it was made with (without `lods` and `keep_painting`, which stay the prop's). Swapping the two only
+swaps these entries; no file moves. It is left out when the prop has one bake, and forgotten when its files are gone.
+It also has `looks_fine`, what was ticked off of that bake's doubts, and `seen`, a checksum of the prop's bake and clean
+meshes as they were saved: if it does not match, an older Spellcast3D changed the prop, and the other bake counts as out of
+date.
+
+`painting_shared` is `{"of", "painted"}`: when the bake's `painted` was that, everything painted on it was on the bake `of`
+too. Beside another bake, or painted on since, a bake has painting of its own, and is deleted only after a yes.
+`otherbake.py` has the rules.
 
 ### Freshness
 

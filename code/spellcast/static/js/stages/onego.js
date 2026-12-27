@@ -22,14 +22,15 @@ import { handShaped, nameList, painted, readAnew, STAGES } from './forall.js';
 import { handWorkSaved, only } from './handmade.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  bakedSize, bakeFresh, bakeSettingsChanged, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen,
-  omniTextured, paintingLost, planCount,
+  bakedSize, bakeFresh, bakeSettingsChanged, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan,
+  omniChosen, omniTextured, otherPainted, paintingLost, planCount,
   planSummary, retopoMethod, retopoMissing, retopoPlan, retopoReady, retopoSizes, retopoSkipped, retopoUsed, retopoVariant,
   tileable,
 } from './rules.js';
 
 const STEPS = ['mesh', 'retopo', 'projection'];
 const SEVERAL = 'several sizes: pick one in Retopo first';
+const OTHER_LOST = 'its other bake has painting of its own, and would be deleted';
 const LATER = 'being worked on: press Night run again when that is done';
 
 /** The size to bake a prop with several sizes in: the one picked before, or else baked before, or else the largest. */
@@ -86,7 +87,8 @@ function wayOf(p, deps) {
   const stays = !anew && (adds || !coming('retopo')) && retopoReady(p) && (handShaped(p) || sizes.includes(retopoUsed(p)));
   // LODs of sizes that are only added to it: they replace nothing, not even of a prop worked on by hand. (A mesh shaped by
   // hand makes way for the only size of a prop; and no LOD is baked beside a bake that stays though it is out of date.)
-  const lods = stays && sizes.length > 1 && (bakeFresh(p) || !paintingLost(p))
+  const other = otherPainted(p);         // (baking again would delete that bake: otherbake.js)
+  const lods = stays && sizes.length > 1 && (bakeFresh(p) || (!paintingLost(p) && !other))
     && lodsMissing(withMissing(p)).some((size) => !retopoVariant(p, size));
   if (!coming('retopo') && (anew || retopoMissing(p).length)) {
     if (deps.skipped.includes('retopo')) { if (!stays) return stop('retopo', 'Retopo is skipped in the header'); }
@@ -104,7 +106,7 @@ function wayOf(p, deps) {
   const lossWords = p.projection?.settings?.keep_painting === false ? 'its bake is painted, and Keep my painting is off'
     : 'its painting can’t be kept';
   const changed = !way.remade && !deps.skipped.includes('projection') && retopoReady(p) && bakeFresh(p) && bakeSettingsChanged(p);
-  if (changed && loses()) way.refused = lossWords;
+  if (changed) way.refused = loses() ? lossWords : other ? OTHER_LOST : '';
   const again = !!deps.rebake && changed && !way.refused;
   if (!way.remade && !again && bakeFresh(p) && !lodsMissing(way.then).length) return way;
   if (deps.skipped.includes('projection')) return stop('projection', 'Projection is skipped in the header');
@@ -117,6 +119,7 @@ function wayOf(p, deps) {
     if (way.keeps) way.then = withPick(p, way.pick);
   }
   if (loses() && (way.remade || !bakeFresh(p))) return stop('projection', lossWords);
+  if (other && (way.remade || !bakeFresh(p))) return stop('projection', OTHER_LOST);
   if (way.keeps && way.then.retopo?.stats?.has_uv === false) return stop('projection', 'its clean mesh has no UVs');
   if (!deps.open('projection', 'imesh')) return stop('projection', 'the baking tool can’t work now');
   way.again = again;

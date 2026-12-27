@@ -52,7 +52,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import IO, Any, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 
-from . import engines, glbshape, lods, paths, projectpaths
+from . import engines, glbshape, lods, otherbake, paths, projectpaths
 from .settings import atomic_write_json
 
 log = logging.getLogger(__name__)
@@ -230,6 +230,8 @@ STAGE_DEFAULTS: dict[str, dict[str, dict[str, Any]]] = {
         # source_detail: the model's detail surface the bake took its shape from (projects.model_detail), or None.
         # source_size: the size of the clean mesh it was made from (lods.note_size), or None: not known.
         # lods: the prop's smaller clean meshes baked beside this bake, while settings.lods asks for them (lods.py).
+        # previous (only while there is one): the prop's other bake, which it can go back to (otherbake.py). A new key
+        # here that tells of one bake belongs into otherbake.BAKE_KEYS too.
         "outputs": {"glb": None, "fbx": None, "obj": None, "maps": [], "source_mesh": None, "source_detail": None,
                     "source_retopo": None, "source_size": None, "stale": False, "stats": None, "lods": []},
     },
@@ -239,8 +241,8 @@ DEFAULT_STAGE_SETTINGS: dict[str, dict[str, Any]] = {k: v["settings"] for k, v i
 _STAGE_OUTPUTS: dict[str, dict[str, Any]] = {k: v["outputs"] for k, v in STAGE_DEFAULTS.items()}
 # The result key of a stage whose change makes an existing projection (bake) out of date.
 _PROJECTION_INPUTS: dict[str, str] = {"mesh": "glb", "omnitexture": "glb", "retopo": "obj"}
-# omnitexture/ot_NNN folders kept per prop after a new Omni-Texture: the newest and the one before it (the bakes
-# keep two the same way: launchers/imesh_server.py KEEP_BAKES).
+# omnitexture/ot_NNN folders kept per prop after a new Omni-Texture: the newest and the one before it (of the bakes,
+# those the prop names: otherbake.py).
 KEEP_OMNITEXTURES = 2
 OMNITEXTURE_FOLDER = "omnitexture"            # in a prop's folder: its results, each in a folder ot_NNN
 OMNITEXTURE_MASK = f"{OMNITEXTURE_FOLDER}/mask.png"     # what the artist masked, until its repaint job takes it
@@ -334,6 +336,8 @@ MAX_VIEWPORT_BYTES = 16 * 1024 * 1024
 MAX_PAINT_SIZE = 4096
 MAX_PAINT_BYTES = MAX_PAINT_SIZE * MAX_PAINT_SIZE * 4 + 1024
 BAKED_AGAIN = "This prop was baked again meanwhile, so the painting on the old textures was not saved."
+OTHER_SHOWN = ("This prop shows its other bake now, so what you just painted on this one was not saved. Reload the page, then "
+               "paint on the bake you see.")
 # A save of a painted map names the version of it the page painted on (map_version). Another window's save made it
 # another one: the page takes that painting in and sends its own again (paintbar.js), so this is seldom read.
 PAINTED_ELSEWHERE = ("This map was painted on in another window meanwhile, so nothing was saved over it. Reload the "
@@ -492,7 +496,7 @@ def _carried(block: Mapping[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         raise ProjectError(PAINTED_MEANWHILE, 409)
     if not painting["maps"]:
         return {}
-    return {"painted": _paint_stamp(block.get("painted")), "painted_maps": dict.fromkeys(painting["maps"], OWN_KEPT),
+    return {"painted": _paint_stamp(otherbake.newest_stamp(block)), "painted_maps": dict.fromkeys(painting["maps"], OWN_KEPT),
             "unpainted": {"of": patch["glb"], "sha256": dict(painting["maps"])}}
 
 
@@ -1307,8 +1311,7 @@ def _use_the_only_size(prop: dict[str, Any]) -> None:
         return
     if block.get("obj") != variant["obj"]:
         prop["thumbs"].pop("retopo", None)
-        if (prop.get("projection") or {}).get("glb"):
-            prop["projection"]["stale"] = True
+        _bakes_out_of_date(prop, of_low_poly=True)
     block.update(obj=variant["obj"], stats=variant.get("stats"), accepted=True)
 
 
@@ -1359,6 +1362,19 @@ def _move_quietly(path: Path, to: Path) -> bool:
         return False
 
 
+def _bakes_out_of_date(prop: dict[str, Any], of_low_poly: bool = False, source: str | None = None) -> None:
+    """What the prop's bakes were made from changed: the one it shows and the one kept beside it (otherbake.py) are out
+    of date. A change of the high poly, or a low poly made again, holds too for the bakes whose clean mesh waits for its
+    method (_switch_retopo); `of_low_poly`: another clean mesh is the prop's now, which says nothing of those.
+    `source`: only the bakes made from that high poly."""
+    bakes = [bake for bake in otherbake.bakes(prop) if source is None or bake.get("source_mesh") == source]
+    for bake in bakes:
+        bake["stale"] = True
+    if not of_low_poly and (bakes or source is None):
+        for result in (prop["retopo"], *_kept_retopos(prop["retopo"]).values()):
+            result.pop("bake_stale", None)
+
+
 def _shape_changed(prop: dict[str, Any], sculpted: bool) -> None:
     """The prop's 3D model has another shape now. sculpted: mesh.sculpted is a new stamp (milliseconds, it only
     ever grows); else it and mesh.unsculpted go (the shape is the one the model was made with). What was made from
@@ -1373,8 +1389,7 @@ def _shape_changed(prop: dict[str, Any], sculpted: bool) -> None:
         block.pop("sculpted", None)
         block.pop("unsculpted", None)
     _made_from_older_model(prop)
-    if prop["projection"].get("glb"):
-        prop["projection"]["stale"] = True
+    _bakes_out_of_date(prop)
     prop["thumbs"].pop("mesh", None)
 
 
@@ -1455,21 +1470,24 @@ def _make_room_for_retopo(block: dict[str, Any], method: str) -> None:
 
 def _switch_retopo(prop: dict[str, Any]) -> None:
     """The prop was set to another retopology method (switch_retopo_method). When its clean mesh is another one
-    now, the retopo thumbnail goes (it shows the other one), and the bake is out of date unless it was made from
-    the clean mesh that is back: a kept clean mesh remembers whether its bake was up to date (bake_stale)."""
-    block, bake = prop["retopo"], prop.get("projection") or {}
+    now, the retopo thumbnail goes (it shows the other one), and a bake is out of date unless it was made from
+    the clean mesh that is back: a kept clean mesh remembers which of its bakes were up to date (bake_stale: {the bake's
+    GLB: whether it was out of date}; written by an older version, that of the bake shown then: of the prop's one bake, or
+    nobody knows of which)."""
+    block = prop["retopo"]
     had, made_by = block.get("obj"), block.get("method") or FIRST_RETOPO_METHOD
     if not switch_retopo_method(block, retopo_method(block.get("settings"))):
         return
     prop["thumbs"].pop("retopo", None)
     bake_stale = block.pop("bake_stale", True)
-    if not bake.get("glb"):
-        return
     aside = _kept_retopos(block).get(made_by) if had else None
-    if aside and bake.get("source_retopo") == had:
-        aside["bake_stale"] = bool(bake.get("stale"))
-    if block.get("obj"):
-        bake["stale"] = bool(bake_stale) if bake.get("source_retopo") == block["obj"] else True
+    noted = {bake["glb"]: bool(bake.get("stale")) for bake in otherbake.bakes(prop) if bake.get("source_retopo") == had}
+    if aside and noted:
+        aside["bake_stale"] = noted
+    for bake in otherbake.bakes(prop) if block.get("obj") else []:
+        was = bake_stale.get(bake["glb"], True) if isinstance(bake_stale, dict) \
+            else bool(bake_stale) or len(otherbake.bakes(prop)) > 1
+        bake["stale"] = was if bake.get("source_retopo") == block["obj"] else True
 
 # The artist's own 3D model ("+" in the 3D stage, or a drop there): uploaded files, or .zip files
 # that are unpacked, land in mesh/import_NNN/ and Instant Meshes converts the model into
@@ -1845,6 +1863,7 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
     defaults where the file has none (refine_settings); "steps", its samplers' steps, none where it names none
     (steps_settings); "export", what its models are saved for, no engine and no collision where it names
     none (engines.export_settings)."""
+    otherbake.check(data.get("props"), data.get("updated"))      # first of all: it compares what the file says
     data["id"] = folder_name
     data["untitled"] = data.get("untitled") is True
     data["geometry"] = data["geometry"] if data.get("geometry") in GEOMETRIES else DEFAULT_GEOMETRY
@@ -1966,6 +1985,9 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
             if stage == "projection":
                 block["settings"]["lods"] = block["settings"]["lods"] is True
                 block["lods"] = lods.normalized(block["lods"])
+                other = otherbake.normalized(block.pop(otherbake.KEY, None), block["glb"])
+                if other:
+                    block[otherbake.KEY] = other
             if stage == "images":
                 candidates = block["candidates"] if isinstance(block["candidates"], list) else []
                 block["views"] = _normalize_views(block["views"], candidates)
@@ -2139,11 +2161,13 @@ class ProjectStore:
 
     def _read_for_page(self, project: str, busy: Collection[str]) -> dict[str, Any]:
         """The project without the LODs whose files are gone (lods.forget_lost), so that the page offers to bake those
-        anew. project.json forgets them too, unless the project is `busy`: a backup may be reading it."""
+        anew, and without the bakes to go back to that are gone (otherbake.forget_lost). project.json forgets them too,
+        unless the project is `busy`: a backup may be reading it."""
         data = self._read(project)
-        lost = [prop["id"] for prop in data["props"] if lods.forget_lost(prop, self.prop_dir(project, prop["id"]))]
+        lost = [prop["id"] for prop in data["props"] if lods.forget_lost(prop, self.prop_dir(project, prop["id"]))
+                | otherbake.forget_lost(prop, self.prop_dir(project, prop["id"]), project in busy)]
         if lost and project not in busy:
-            log.info("Project %s: files of the LODs of %s are gone; they are to be baked again", project, lost)
+            log.info("Project %s: files of the LODs or the older bakes of %s are gone; it forgets those", project, lost)
             try:
                 self._write(project, data)
             except OSError as e:
@@ -2414,6 +2438,7 @@ class ProjectStore:
             except OSError as e:
                 raise ProjectError(f"Could not remove the prop's folder ({e}). Close any program that "
                                    f"has one of its files open, then try again.", 409) from e
+            otherbake.note([prop])
             try:
                 atomic_write_json(dst / DELETED_RECORD, {"prop": prop, "index": index, "folders": folders},
                                   durable=True)
@@ -2460,6 +2485,7 @@ class ProjectStore:
             except OSError as e:
                 raise ProjectError(f"Could not bring the prop's folder back ({e}). Close any program that has one "
                                    f"of its files open, then try again.", 409) from e
+            otherbake.check([prop])
             index = min(max(index, 0), len(data["props"]))
             if not prop.get("draft") and prop.get("name"):
                 prop["name"] = name_when_back(data["props"], prop, index, record.get("folders"))
@@ -2711,7 +2737,9 @@ class ProjectStore:
         again, and so does a mesh patch that gives the model another detail surface or none (model_detail: the bake's
         shape); a projection result says itself whether it is (its inputs may change while it bakes), and
         drops "painted" and "painted_maps" (set_painted): the new bake's textures are unpainted, but for what its
-        "painting" says was put onto them (_carried). A projection patch without "glb" is a LOD baked beside the bake
+        "painting" says was put onto them (_carried). The bake the prop had is kept beside the new one, with its painting
+        and LODs, in the place of an older one, whose files go once the project is saved (otherbake.py). What makes the
+        bake out of date does it to the one kept beside it too. A projection patch without "glb" is a LOD baked beside the bake
         (lods.merged): the bake, its painting and whether it is out of date stay as they are. A new bake has no LODs
         yet, and a clean mesh made again loses its own (lods.without); the bake made from the one before it is noted
         (projection.low_remade: that bake's GLB), as the name of the file does not tell.
@@ -2742,7 +2770,10 @@ class ProjectStore:
                 have = list(block.get("candidates") or [])
                 patch["candidates"] = [*have, *(c for c in patch["candidates"] if c not in have)]
             carried: dict[str, Any] = {}
+            before = agreed = None      # the bake to keep beside a new one, and the one that goes for it
             if stage == "projection" and "glb" in patch:
+                before = otherbake.parked(prop, patch, self.prop_dir(project, prop_id))
+                agreed = (block.get(otherbake.KEY) or {}).get("glb") if before else None
                 patch.update(lods=[], source_size=None)     # (its size is noted as the project is read next)
                 carried = _carried(block, patch)
             elif stage == "projection" and "lods" in patch:
@@ -2758,10 +2789,10 @@ class ProjectStore:
                 patch["variants"] = [{"size": retopo_size_of(stats.get("vertices")), "obj": patch["obj"],
                                       "stats": patch.get("stats")}]
                 remade = [patch["obj"]]
-            if remade:
-                prop["projection"]["lods"] = lods.without(prop["projection"], remade)
-                if prop["projection"].get("source_retopo") in remade:
-                    prop["projection"]["low_remade"] = prop["projection"].get("glb")
+            for bake in otherbake.bakes(prop) if remade else []:
+                bake["lods"] = lods.without(bake, remade)
+                if bake.get("source_retopo") in remade:
+                    bake.update(low_remade=bake["glb"], stale=True)
             if stage == "retopo" and "obj" in patch:
                 _make_room_for_retopo(block, patch.get("method") if patch.get("method") in RETOPO_METHODS
                                       else FIRST_RETOPO_METHOD)
@@ -2806,16 +2837,17 @@ class ProjectStore:
             if stage == "projection" and patch.get("source_retopo") not in (None, prop["retopo"].get("obj")):
                 block["stale"] = True       # the artist picked another clean mesh while this one was baked
             if stage == "projection" and "glb" in patch:
-                for key in ("painted", "painted_maps", "unpainted"):
+                for key in otherbake.PAINTING_KEYS:
                     block.pop(key, None)
                 if block.pop("low_remade", None) and block["stale"]:
                     block["low_remade"] = patch["glb"]      # (it may have been made again while this one was baked)
                 block.update(carried)
-            if stage != "projection" and _PROJECTION_INPUTS.get(stage) in patch and prop["projection"].get("glb") \
+                otherbake.keep(block, before)
+            if stage != "projection" and _PROJECTION_INPUTS.get(stage) in patch \
                     and (stage != "omnitexture" or was_used or omnitexture_used(prop)):   # one not used changes no bake
-                prop["projection"]["stale"] = True
-            if stage == "mesh" and model_detail(block) != shape_was and prop["projection"].get("glb"):
-                prop["projection"]["stale"] = True      # the bake's shape came from another file
+                _bakes_out_of_date(prop, of_low_poly=stage == "retopo")
+            if stage == "mesh" and model_detail(block) != shape_was:
+                _bakes_out_of_date(prop)                # the bake's shape came from another file
             if stage == "retopo" and "obj" in patch:
                 block["stale"] = False
                 block["accepted"] = patch.get("accepted") is True
@@ -2831,7 +2863,10 @@ class ProjectStore:
                 _pack(proj, prop)
             if stage == "omnitexture" and patch.get("glb"):
                 self._tidy_omnitextures(project, prop_id, block)
-            return copy.deepcopy(prop)
+            saved = copy.deepcopy(prop)
+        if stage == "projection" and patch.get("glb"):      # (project.json has the new bake now, on the disk)
+            otherbake.tidy(self.prop_dir(project, prop_id), saved, agreed=agreed)
+        return saved
 
     def _tidy_omnitextures(self, project: str, prop_id: str, block: dict[str, Any]) -> None:
         """A new Omni-Texture arrived: the prop's older omnitexture/ot_NNN folders go, but for the newest
@@ -2924,8 +2959,8 @@ class ProjectStore:
                 was_used = omnitexture_used(prop)
                 block["glb"] = glb
                 prop["thumbs"].pop("omnitexture", None)
-                if prop["projection"].get("glb") and (was_used or omnitexture_used(prop)):
-                    prop["projection"]["stale"] = True
+                if was_used or omnitexture_used(prop):
+                    _bakes_out_of_date(prop)
             return copy.deepcopy(prop)
 
     def omnitexture_paint_target(self, project: str, prop_id: str, glb: Any, width: int, height: int,
@@ -2961,11 +2996,11 @@ class ProjectStore:
             prop = _find_prop(proj, prop_id, copy_=False)
             prop["omnitexture"]["painted"] = True
             shown = prop["omnitexture"].get("glb")
-            bake = prop["projection"]
             if glb == shown:
                 prop["thumbs"].pop("omnitexture", None)
-            if bake.get("glb") and (glb == shown and omnitexture_used(prop) or bake.get("source_mesh") == glb):
-                bake["stale"] = True
+            if glb == shown and omnitexture_used(prop):
+                _bakes_out_of_date(prop)
+            _bakes_out_of_date(prop, source=glb)
             return copy.deepcopy(prop)
 
     def pick_retopo(self, project: str, prop_id: str, size: Any) -> dict[str, Any]:
@@ -2999,7 +3034,8 @@ class ProjectStore:
         "crop": the part of the chosen picture an images thumbnail shows (thumb_crop), when not all of it.
         An images thumbnail says what it shows (`of`, kept as "of"): it is stored only while that is what the prop
         shows now (thumb_signature). One of another picture, or of another part of it (drawn before the artist
-        chose again, a generation finished or the views changed) is not stored: the prop comes back as it is."""
+        chose again, a generation finished or the views changed) is not stored: the prop comes back as it is. One of the
+        projection may say the bake it shows (its GLB), and is not stored once the prop shows its other one."""
         if stage not in THUMB_STAGES:
             raise ProjectError(f'There is no stage called "{stage}".', 404)
         if not data:
@@ -3011,7 +3047,8 @@ class ProjectStore:
             raise ProjectError("A thumbnail must be a PNG or WEBP image.", 415)
         with self._editing(project) as proj:
             prop = _find_prop(proj, prop_id, copy_=False)
-            if stage == "images" and of != thumb_signature(prop["images"]):
+            if stage == "images" and of != thumb_signature(prop["images"]) \
+                    or stage == "projection" and of not in (None, prop["projection"].get("glb")):
                 return copy.deepcopy(prop)
             folder = self.prop_dir(project, prop_id) / "thumbs"
             folder.mkdir(parents=True, exist_ok=True)
@@ -3041,7 +3078,8 @@ class ProjectStore:
             raise ProjectError("This prop has not been baked yet, so there is nothing to paint on. Project its "
                                "textures in the Projection stage first.", 404)
         if glb != baked:
-            raise ProjectError(BAKED_AGAIN, 409)
+            other = prop["projection"].get(otherbake.KEY) or {}
+            raise ProjectError(OTHER_SHOWN if glb == other.get("glb") else BAKED_AGAIN, 409)
         try:
             self.resolve_file(project, f"props/{prop_id}/{baked}")
             return self.resolve_file(project, f"props/{prop_id}/{PurePosixPath(baked).parent}/maps/{kind}.png")
@@ -3106,7 +3144,17 @@ class ProjectStore:
                 block["unpainted"] = {"of": glb, "sha256": {**_unpainted_sums(block), kind: _sha256(
                     maps / unpainted_name(kind))}}
             block["painted_maps"] = {kind: OWN_KEPT} | known
-            block["painted"] = _paint_stamp(block.get("painted"))
+            block["painted"] = _paint_stamp(otherbake.newest_stamp(block))
+            prop["thumbs"].pop("projection", None)
+            return copy.deepcopy(prop)
+
+    def other_bake(self, project: str, prop_id: str, leave: Any, want: Any) -> dict[str, Any]:
+        """The prop shows its other bake (`want`) and keeps the one it showed (`leave`) beside it (otherbake.swap) -> the
+        prop, without its projection thumbnail. 409, and nothing changed, when it has no other bake, when they are others
+        by now, or when the other one's files are gone."""
+        with self._editing(project) as proj:
+            prop = _find_prop(proj, prop_id, copy_=False)
+            otherbake.swap(prop, self.prop_dir(project, prop_id), leave, want)
             prop["thumbs"].pop("projection", None)
             return copy.deepcopy(prop)
 
@@ -3481,6 +3529,7 @@ class ProjectStore:
         for prop in data.get("props") or []:
             _drop_stale_thumb(prop)
         data["updated"] = now_iso()
+        otherbake.note(data.get("props") or [], data["updated"])
         folder = self.project_dir(project)
         atomic_write_json(folder / PROJECT_FILE, {k: v for k, v in data.items() if k != "id"}, durable=True,
                           keep=folder / PROJECT_BACKUP)

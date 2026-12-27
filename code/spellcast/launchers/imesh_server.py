@@ -621,7 +621,7 @@ def add_spellcast_routes(app: FastAPI, registry: SessionRegistry) -> None:
 # Anything else it prints, and all of its stderr, goes to this tool's log.
 
 BAKE_WORKER = Path(__file__).resolve().with_name("bake_worker.py")
-KEEP_BAKES = 2                  # bake_NNN folders kept per prop: the newest, and the one before it
+KEEP_BAKES = 2                  # bake_NNN folders kept per prop: the newest, and the one before it (and BakeRequest.keep)
 BAKE_HISTORY = 16               # finished bake tasks whose status can still be asked for
 IMPORT_TIMEOUT_SECONDS = 10 * 60
 LOW_POLY_SUFFIXES = frozenset({".obj", ".glb"})
@@ -638,7 +638,8 @@ class BakeRequest(BaseModel):
     settings: dict[str, Any]    # checked by the hub's adapter and again by the worker
     threads: int = Field(-1, ge=-1)     # -1 = every core
     painting: dict[str, Any] | None = None      # the painted bake whose painting goes onto this one (bake_worker.py)
-    keep: str | None = None     # the bake_NNN of out_root the project shows now: never deleted here
+    keep: str | None = None     # a bake_NNN of out_root the project has (it shows it, or can go back to it): never
+    keep_too: list[str] = Field(default_factory=list)       # deleted here, nor are these
 
 
 class ImportRequest(BaseModel):
@@ -765,7 +766,7 @@ class BakeTask:
     out_root: Path
     tmp_dir: Path               # where the worker writes
     final_dir: Path             # what the worker renames it to when it is done
-    keep: str | None = None     # the name of the bake folder the project shows until this one is recorded
+    keep: tuple[str | None, ...] = ()       # the bake folders the project has until this one is recorded
     state: str = RUNNING
     fraction: float = 0.0
     message: str = "Starting the bake…"
@@ -792,7 +793,8 @@ class BakeWorkers:
         self.import_lock = asyncio.Lock()   # imports one at a time too (RAM)
 
     def start(self, high: Path, low: Path, out_root: Path, settings: dict[str, Any], threads: int,
-              detail: Path | None = None, painting: dict[str, Any] | None = None, keep: str | None = None) -> BakeTask:
+              detail: Path | None = None, painting: dict[str, Any] | None = None,
+              keep: tuple[str | None, ...] = ()) -> BakeTask:
         with self.lock:
             if any(task.state == RUNNING for task in self.tasks.values()):
                 raise HTTPException(409, "Instant Meshes is already baking. Wait for that bake to finish (or "
@@ -867,9 +869,10 @@ class BakeWorkers:
         # The folders are settled before the state says the bake ended.
         if result is not None:
             # (The newest are not always the project's: a bake that was finished and never recorded - the hub stopped,
-            # say - counts too, and the one the project shows must outlive any number of those.)
+            # say - counts too, and those the project has must outlive any number of those. The hub deletes one of them
+            # itself once the new one is recorded.)
             for _, entry in _bake_numbers(task.out_root)[:-KEEP_BAKES]:
-                if entry.name != task.keep:
+                if entry.name not in task.keep:
                     shutil.rmtree(entry, ignore_errors=True)
         else:
             _remove_tree(task.tmp_dir)
@@ -961,7 +964,7 @@ def add_bake_routes(app: FastAPI, workers: BakeWorkers) -> None:
             _inside_projects(source)
             painting = {**req.painting, "from": str(source)}
         task = await asyncio.to_thread(workers.start, high, low, out_root, req.settings, req.threads, detail, painting,
-                                       req.keep)
+                                       (req.keep, *req.keep_too))
         return {"task_id": task.id}
 
     @app.get("/spellcast/bake/{task_id}")
