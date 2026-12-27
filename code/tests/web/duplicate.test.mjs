@@ -1,6 +1,7 @@
 // Duplicating a prop (actions.js duplicateProp, the copy button of static/js/shell/proplist.js): what was changed a
 // moment ago is with the hub before it copies, a second click makes no second copy, the copy is selected, and a refusal
-// is said in the hub's own words. A stand-in page and hub.
+// is said in the hub's own words. And renaming one on its tile: a name the hub gave a number is shown, and said. A
+// stand-in page and hub.
 //   node --test code/tests/web/duplicate.test.mjs
 // (code/tests/test_web.py runs every code/tests/web/*.test.mjs when Node.js is installed)
 import assert from 'node:assert/strict';
@@ -49,6 +50,12 @@ class FakeEl extends FakeNode {
     node.parentNode = this;
   }
 
+  replaceWith(node) {
+    this.parentNode?.insertBefore(node, this);
+    this.remove();
+  }
+
+  select() {}
   get firstElementChild() { return this.children.find((c) => c instanceof FakeEl) ?? null; }
   get nextElementSibling() { return null; }
   get isConnected() { return true; }
@@ -132,9 +139,11 @@ globalThis.fetch = (path, init = {}) => {
   }
   if (what === 'GET /api/projects/Demo') return Promise.resolve(reply(200, { id: 'Demo', props: structuredClone(hub) }));
   const prop = hub.find((p) => path.includes(p.id));
+  if (prop && init.method === 'PATCH' && 'name' in JSON.parse(init.body)) prop.name = named(JSON.parse(init.body).name);
   return Promise.resolve(reply(200, structuredClone(prop || {})));
 };
 let hub;          // the props it has
+let named;        // the name it gives a prop that is to be called so
 // The waits before something is saved, a hundred times shorter.
 const realSet = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms = 0, ...rest) => realSet(fn, ms / 100, ...rest);
@@ -156,6 +165,7 @@ beforeEach(() => {
   selected = [];
   copied = null;
   offline = false;
+  named = (name) => name;
   hub = [propOf(CRATE, 'Crate'), propOf(LAMP, 'Lamp')];
   store.jobs = [];
   store.project = { id: 'Demo', name: 'Demo', ui: { stage: 'mesh' }, props: structuredClone(hub) };
@@ -290,4 +300,27 @@ test('another project opened meanwhile: nothing is selected or read into it', as
   assert.deepEqual(selected, []);
   assert.deepEqual(store.project.props.map((p) => p.id), ['p_00000f']);
   assert.equal(asked.at(-1), DUPLICATE);
+});
+
+test('a typed name another prop has gets a number: the tile shows the name given, and the artist is told', async () => {
+  const nameOn = (id) => list.tile(id).byClass('tile-name')[0].textContent;
+  const type = async (id, text) => {
+    list.tile(id).byClass('tile-name')[0].fire('dblclick');
+    const input = list.tile(id).byClass('tile-rename')[0];
+    input.value = text;
+    input.fire('keydown', { key: 'Enter' });
+    await flush();
+  };
+  await type(LAMP, 'Old lamp');
+  assert.deepEqual([nameOn(LAMP), toasts.textContent], ['Old lamp', ''], 'a free name: nothing to say');
+  render();
+
+  named = (name) => `${name} 2`;
+  await type(LAMP, 'Crate');
+  assert.equal(nameOn(LAMP), 'Crate 2');
+  assert.match(toasts.textContent, /Another prop already has the export folder of “Crate”, so this prop is now called “Crate 2”\./);
+  render();
+  assert.equal(nameOn(LAMP), 'Crate 2');
+  await type(LAMP, 'Crate');
+  assert.equal(nameOn(LAMP), 'Crate 2', 'the name it had already: the tile does not keep the typed one');
 });

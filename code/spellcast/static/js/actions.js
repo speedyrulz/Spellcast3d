@@ -9,6 +9,7 @@ import { confirmDialog, toast } from './ui.js';
 import { plural } from './dom.js';
 import { askWhatToStop, runOf } from './chain.js';
 import { nameFromPrompt } from './stages/rules.js';
+import { nameTaken } from './stages/samenames.js';
 
 // ---- projects ---------------------------------------------------------------------------------
 
@@ -156,8 +157,12 @@ export async function addProp(name, pid = projectId()) {
   return prop;
 }
 
+/** Renames a prop -> it. The hub gives it a number where another prop has the name's export folder: that is said. */
 export async function renameProp(propId, name) {
-  replaceProp(await api('PATCH', propApi(projectId(), propId), { name }));
+  const prop = await api('PATCH', propApi(projectId(), propId), { name });
+  replaceProp(prop);
+  if (nameTaken(name, prop.name)) toast(nameTaken(name, prop.name), 'warn', 9000);
+  return prop;
 }
 
 /** Deletes a prop -> the name the hub keeps it under in the project's "deleted" folder, for restoreProp. */
@@ -218,10 +223,11 @@ export async function duplicateProp(propId) {
   }
 }
 
-/** Brings back a prop deleteProp took away (`deleted`: the name it gave) at its place in the list. */
+/** Brings back a prop deleteProp took away (`deleted`: the name it gave) at its place in the list -> it. */
 export async function restoreProp(deleted) {
-  await api('POST', `${projectApi(projectId())}/deleted/${encodeURIComponent(deleted)}/restore`);
+  const prop = await api('POST', `${projectApi(projectId())}/deleted/${encodeURIComponent(deleted)}/restore`);
   await reloadProject();
+  return prop;
 }
 
 /**

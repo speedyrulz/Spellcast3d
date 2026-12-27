@@ -689,7 +689,8 @@ test('the call to action goes on to Projection only once every prop has a picked
   await mount([ready, pick, none]);
   const gate = RETOPO.ctaEnabled();
   assert.deepEqual(gate, { enabled: false, blocked: true, hint: 'Every prop needs a picked clean mesh first: 1 prop needs a '
-    + 'pick (click a size under the model), 1 prop needs its clean meshes (Retopo All).' });
+    + 'pick (click a size under the model), 1 prop needs its clean meshes (Retopo All). Or press this button to go on without them.',
+  without: { stage: 'retopo', missing: [pick, none], ready: 1 } });
   const callTo = () => callToAction({ retopo: RETOPO, projection: PROJECTION, pivots: PIVOTS }, 'retopo', () => ({}), []);
   assert.deepEqual([callTo().next, callTo().label, callTo().gate], ['projection', 'Project textures', gate]);
   assert.equal(callTo().hover, gate.hint, 'its hover says why');

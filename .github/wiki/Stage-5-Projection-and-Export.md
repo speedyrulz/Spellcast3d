@@ -144,9 +144,10 @@ stage's buttons save the 3D model itself as the `H_` files.
 
 A LOD that isn't baked is left out, and a message says which one and why. The others keep their numbers.
 
-Names come from the prop's name with spaces turned into underscores. Props that share a name get `_2`, `_3` in
-project order. A file of the same name is replaced, and nothing else in the folder is touched. Renaming a project
-renames its export folder too.
+Names come from the prop's name with spaces turned into underscores. A prop that gets a name another one has already is
+[numbered at once](Stage-1-Images#prop-names), so every prop keeps its own folder. Props that share a name from an older
+project get `_2`, `_3` in project order. A file of the same name is replaced, and nothing else in the folder is
+touched. Renaming a project renames its export folder too.
 
 ## Made for: your game engine
 
@@ -240,11 +241,15 @@ worst first:
 | **LODs missing** | Projection |
 | **Baked, but check it** (see [Bakes that need a look](#bakes-that-need-a-look)) | Projection |
 | **No real-world height, unlike the others** (some props have one) | Export, where its height box is |
+| **Same name** (with the numbered folder a prop gets) | Export: rename it on its tile |
 
 - The list never stops the export. It stays after the saving, and shows nothing when all is well.
 - A long line ends in **and N more**: click it to see the rest.
 - Once the saving has warned that a prop's LOD was not saved, that prop is not listed again under **LODs missing**.
 - Props whose retopology is skipped are not listed for bakes or LODs. Tileable textures are not listed.
+- Props of an older project may share a name. Their folders are numbered in project order, so renaming or deleting the
+  first gives its folder to the second (undoing the deletion gives both their own back). Rename those in numbered
+  folders once, and each keeps its own.
 - A prop whose bake is out of date has an amber dot on its tile here, not the green check.
 
 ### Your game folder

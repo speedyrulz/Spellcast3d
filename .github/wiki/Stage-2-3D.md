@@ -12,7 +12,8 @@ Arriving at the 3D stage makes nothing by itself. Use the controls in the viewpo
 - **Your work by hand is safe.** If a model to be replaced was refined, brushed or painted, or its prop has a mesh you
   [shaped by hand](Stage-4-Retopo#shaping-a-mesh-by-hand-instant-meshes) or a painted bake, the button asks first and
   names the prop. It is left out unless you switch it on in the question. The same goes for an out-of-date model, and
-  when going on to Retopo makes the missing models.
+  when going on to Retopo makes the missing models. A prop you
+  [went on without](Getting-Started#the-page-layout) gets none there.
 - **Textures now: YES | NO**: with **NO**, only the shape is made, with its UVs and plain grey maps. It's quicker,
   and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 
@@ -32,9 +33,10 @@ press **Start**.
 - Left out as well: tileable textures and props without a picture.
 - **One size box** filled in on Retopo: the prop goes all the way to its bake. **No size**: it gets its 3D model only.
 - **Several sizes**: a switch in the question, on at first, bakes these props too. The size you picked before is used,
-  else the size you baked before, else the largest. A pick you make while the run is on its way counts instead. If the
-  size can't be made, the prop is not baked in another one, and its tile in Projection says why. With the switch off, these props stop after Retopo until
-  you pick a size.
+  else the size you baked before, else the largest. (A pick is gone once all of a prop's clean meshes were made anew;
+  then the size of its last bake counts.) A pick you make while the run is on its way counts instead. If the size can't
+  be made, the prop is not baked in another one, and its tile in Projection says why. With the switch off, these props
+  stop after Retopo until you pick a size.
 - **LODs** follow the size that is baked. If you add a smaller size to a prop that is baked already, with LODs on, only
   the new LOD is baked, also when a Retopo job for that size is waiting already. The bake and what you painted on it stay.
 - If an **older Retopo or Projection job** of a prop is still waiting or running, and the run would have to do that step

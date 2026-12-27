@@ -13,6 +13,7 @@ import { ACTIVE_JOB, emit, on, projectId, store } from '../store.js';
 import { restoreProp } from '../actions.js';
 import { confirmDialog, modal } from '../ui.js';
 import { croppedPicture } from '../cropped.js';
+import { nameTaken } from '../stages/samenames.js';
 
 const AGAIN_MS = 3000;    // an import or a save is no job: asked again so long after an answer, and after none came
 const enc = encodeURIComponent;
@@ -144,8 +145,9 @@ export async function openSpace() {
   }
 
   const restore = (d) => act(async () => {
-    await restoreProp(d.name);
+    const prop = await restoreProp(d.name);
     gone([d.name]);
+    return nameTaken(d.prop_name, prop?.name);
   });
 
   async function remove(d) {

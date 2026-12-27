@@ -157,7 +157,7 @@ def import_prop_folder(store: ProjectStore, project: str, folder: Path,
             skipped.append(f"{name}: {e}")
             store.delete_prop(project, prop["id"])
             continue
-        made.append({"id": prop["id"], "name": name, "sides": [side for side in shown if side]})
+        made.append({"id": prop["id"], "name": prop["name"], "sides": [side for side in shown if side]})
         if say:
-            say(f"imported {name} ({len(pictures)} picture{'s' if len(pictures) != 1 else ''})")
+            say(f"imported {prop['name']} ({len(pictures)} picture{'s' if len(pictures) != 1 else ''})")
     return {"props": made, "skipped": skipped, "folder": str(folder)}

@@ -71,14 +71,14 @@ export function callToAction(views, stage, ctxOf, skip = skippedStages()) {
 /**
  * The stage that stops the artist on the way from `from` on to the later stage `target`: the first on the way
  * whose view holds its props back (its ctaEnabled says `blocked`: Retopo, until every prop's clean mesh is
- * picked), with what it says -> {stage, hint}, or null when nothing stops them (and for a way back). gateOf(stage):
- * that stage's gate.
+ * picked), with what it says -> {stage, hint, without: when the artist may go on without some props (goon.js)}, or null
+ * when nothing stops them (and for a way back). gateOf(stage): that stage's gate.
  */
 export function heldOnTheWay(from, target, gateOf, skip = skippedStages()) {
   for (let i = Math.max(0, STAGES.indexOf(from)); i < STAGES.indexOf(target); i++) {
     if (skip.includes(STAGES[i])) continue;      // a skipped stage holds nothing back
     const gate = gateOf(STAGES[i]) || {};
-    if (!gate.enabled && gate.blocked) return { stage: STAGES[i], hint: gate.hint };
+    if (!gate.enabled && gate.blocked) return { stage: STAGES[i], hint: gate.hint, ...(gate.without && { without: gate.without }) };
   }
   return null;
 }

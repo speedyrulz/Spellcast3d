@@ -29,6 +29,7 @@ import {
 } from './common.js';
 import { forAllButton } from './forall.js';
 import { sparingHandWork } from './handmade.js';
+import { heldBy, withoutLeft } from './goon.js';
 import { modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
   RETOPO_SIZES, planCount, planSummary, retopoBoxes, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
@@ -896,7 +897,7 @@ export default {
       enabled: false,
       hint: boxesOf().length ? 'Make the 3D models first.' : 'Make some props in Images first, or import a 3D model of your own.',
     }),
-    run: () => carryDown('retopo', (work) => sparingHandWork('mesh', work)),
+    run: () => carryDown('retopo', (work) => sparingHandWork('mesh', () => withoutLeft(work(), boxesOf()))),
   },
   plus: null,
 
@@ -947,9 +948,14 @@ export default {
   /** The prop the workbench shows. */
   shownId: () => shownId,
 
-  /** On to Projection once every prop has a picked, up-to-date clean mesh and none is being made again. */
+  /**
+   * On to Projection once every prop has a picked, up-to-date clean mesh and none is being made again. The artist may go
+   * on without the ones that have none (goon.js); those whose retopology is skipped go on as they are.
+   */
   ctaEnabled() {
     const hint = waitingHint(boxesOf().filter(inStage));
-    return hint ? { enabled: false, blocked: true, hint } : { enabled: true };
+    const missing = boxesOf().filter((p) => inStage(p) && !retopoReady(p));
+    if (hint && (working() || missing.some((p) => jobFor('mesh', p.id)))) return { enabled: false, blocked: true, hint };
+    return heldBy('retopo', missing, boxesOf().filter((p) => p.mesh?.glb && (retopoSkipped(p) || (inStage(p) && retopoReady(p)))).length, hint);
   },
 };

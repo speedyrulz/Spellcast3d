@@ -73,7 +73,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 
 | Method | Path | What |
 |---|---|---|
-| POST | `/api/projects/{project}/props` | add a prop |
+| POST | `/api/projects/{project}/props` | add a prop. Here, in a rename and in a restore, a name whose export folder another prop has gets the next free number: read `name` in the answer |
 | PATCH / DELETE | `…/{prop_id}` | change name, stage settings, `placement` or `height_m` (metres, 0.001 to 1000, or `null`) / delete (moved to `deleted/`) |
 | POST | `/api/projects/{project}/deleted/{name}/restore` | undo a delete |
 | DELETE | `/api/projects/{project}/deleted/{name}` | remove a deleted prop for good (409 while the project is busy or a file is open) |

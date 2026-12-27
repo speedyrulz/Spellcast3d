@@ -17,7 +17,7 @@ import { liveDeps, modelHeld, texturesOn } from './common.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
   DEFAULT_DETAIL, effectiveViews, meshPlan, planCount, refinedModels, retopoBoxes, retopoFresh, retopoPlan, retopoSizeName,
-  retopoSizes, retopoSkipped, tileable,
+  retopoSizes, retopoSkipped, retopoUnpicked, tileable,
 } from './rules.js';
 
 /**
@@ -137,7 +137,7 @@ function againPlan(stage, boxes, deps) {
   if (stage === 'retopo') return retopoPlan(boxes, deps);
   if (!deps.open('projection', 'imesh')) return [];
   const ids = boxes.filter((b) => b.projection?.glb && b.mesh?.glb && !retopoSkipped(b) && retopoFresh(b)
-    && b.retopo.stats?.has_uv !== false).map((b) => b.id);
+    && !retopoUnpicked(b) && b.retopo.stats?.has_uv !== false).map((b) => b.id);
   // (again: the bake itself anew, not only LODs it lacks; the hub's adapters/projection.py)
   return ids.length ? [['projection', ids, 'imesh', { again: true }]] : [];
 }

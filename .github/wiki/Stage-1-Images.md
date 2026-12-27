@@ -203,3 +203,6 @@ folders you already have under *Settings → Advanced → Extra model folders*. 
 
 A prop gets its name from its words: "wooden barrel with iron bands" becomes **Wooden barrel**. Quality tags such as
 "masterpiece" or "4k" are ignored. Rename a prop at any time with the pencil next to its name.
+
+Each prop saves its files into a folder of its name, so no two get the same one: a second "Crate" becomes **Crate 2**,
+and the page tells you when that changed a name you typed. Capitals make no difference, nor do spaces and underscores.

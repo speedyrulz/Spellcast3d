@@ -37,6 +37,7 @@ import { fasterSwitch } from './faster.js';
 import { forAllButton } from './forall.js';
 import { sparingHandWork } from './handmade.js';
 import { nightButton } from './onego.js';
+import { heldBy } from './goon.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
@@ -607,13 +608,13 @@ export default {
   /**
    * On to Omni-Texture (which is optional: the call to action only goes there) once every prop that can have a 3D
    * model has one - never a tileable texture, nor a prop without a picture - and none is being made. Where this
-   * computer makes no 3D models nothing is waited for.
+   * computer makes no 3D models nothing is waited for. The artist may go on without the ones that have none (goon.js).
    */
   ctaEnabled() {
     if (unsupported()) return { enabled: true };
     if (stageJob('mesh')) return { enabled: false, blocked: true, hint: MAKING };
-    const missing = meshMissing(boxesOf()).length;
-    return missing ? { enabled: false, blocked: true, hint: missingHint(missing) } : { enabled: true };
+    const missing = meshMissing(boxesOf());
+    return heldBy('mesh', missing, boxesOf().filter((p) => !tileable(p) && p.mesh?.glb).length, missingHint(missing.length));
   },
 
   /** Imports the artist's own 3D model (its files, or a .zip) as a new prop. */

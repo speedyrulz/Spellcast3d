@@ -24,6 +24,7 @@ from spellcast.projects import (DEFAULT_RETOPO_METHOD, PROJECT_FILE, ProjectErro
                                 omnitexture_fresh, retopo_fresh)
 from spellcast.server import PROJECT_BUSY, create_app
 from spellcast.settings import SettingsStore
+from test_prop_names import name_as_before
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 FILES = {"images/upload_001.png": PNG, "images/upload_002.png": PNG + b"2", "reference/reference_001.png": PNG,
@@ -239,7 +240,8 @@ def test_the_names_count_on(store: ProjectStore) -> None:
     (["\u0958" * 80], 0, None), (["B" * 80], 0, "B" * 58 + " 2"), (["B" * 80, "B" * 60], 0, "B" * 58 + " 2"),
 ])
 def test_no_other_props_export_folder_moves(store: ProjectStore, names: list[str], of: int, made: str | None) -> None:
-    ids = [store.add_prop("P", name)["id"] for name in names]
+    ids = [store.add_prop("P", f"prop {i}")["id"] for i in range(len(names))]
+    name_as_before(store, "P", dict(zip(ids, names)))   # (these may share one)
     before = exports.file_stems(store.get_project("P")["props"])
     for _ in range(3):
         copied = propcopy.duplicate_prop(store, "P", ids[of])

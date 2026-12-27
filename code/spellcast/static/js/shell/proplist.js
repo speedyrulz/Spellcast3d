@@ -25,10 +25,11 @@ import { icon } from '../icons.js';
 import { bustFor, on, projectId } from '../store.js';
 import { deleteProp, duplicateProp, isDuplicating, renameProp, restoreProp } from '../actions.js';
 import { spinner } from '../controls.js';
-import { attempt, confirmDialog, dialogOpen } from '../ui.js';
+import { attempt, confirmDialog, dialogOpen, toast } from '../ui.js';
 import { isNewest, isUndoKey, undoList, undoStamp } from '../undo.js';
 import { croppedPicture, propPicture } from '../cropped.js';
 import { VIEW_ORDER, effectiveViews, tileable } from '../stages/rules.js';
+import { nameTaken } from '../stages/samenames.js';
 import { VIEWS } from '../stages/slicer.js';
 import { RIPPLE_MS, SWIPE, fullMotion, pop, ring, ripple, settle, slideIn } from './anim.js';
 import { hideTip, menuOpen, retip, showTip, tipShown } from './popups.js';
@@ -430,8 +431,8 @@ export function createPropList(handlers) {
       if (refocus) t.el.focus({ preventScroll: true });
       if (save && value && value !== t.propName) {
         t.name.textContent = value;
-        const saved = await attempt(() => renameProp(t.id, value).then(() => true));
-        if (!saved) t.name.textContent = t.propName;   // the hub did not take it: the name it has
+        const saved = await attempt(() => renameProp(t.id, value));
+        t.name.textContent = saved?.name || t.propName;     // (a number behind it, or the hub did not take it)
       }
     };
     input.addEventListener('keydown', (e) => {
@@ -449,7 +450,7 @@ export function createPropList(handlers) {
 
   // Props deleted here, the last one last: Ctrl+Z brings back the newest one deleted in the stage on screen, when
   // nothing done in that stage since is still to undo (undo.js).
-  const deletions = [];   // {project, stage, name: its folder in the project's "deleted" one, at: its undo stamp}
+  const deletions = [];   // {project, stage, name: its folder in the project's "deleted" one, called: its own name, at: its undo stamp}
   const lastDeletion = () => deletions.findLast((d) => d.project === shownProject && d.stage === shownStage);
   undoList(() => lastDeletion()?.at);
   // Restored or removed for good in the project menu's dialog (space.js): nothing for Ctrl+Z to bring back.
@@ -506,7 +507,7 @@ export function createPropList(handlers) {
     const project = shownProject;
     const stage = shownStage;
     const name = await attempt(() => deleteProp(t.id));
-    if (name) deletions.push({ project, stage, name, at: undoStamp() });
+    if (name) deletions.push({ project, stage, name, called: t.propName, at: undoStamp() });
   }
 
   globalThis.addEventListener?.('keydown', (e) => {
@@ -515,7 +516,10 @@ export function createPropList(handlers) {
     e.preventDefault();
     e.stopImmediatePropagation();
     deletions.splice(deletions.indexOf(last), 1);
-    attempt(() => restoreProp(last.name));
+    attempt(async () => {
+      const said = nameTaken(last.called, (await restoreProp(last.name))?.name);
+      if (said) toast(said, 'warn', 9000);
+    });
   }, true);
 
   /** Forgets every tile (another project is open): its list is drawn afresh, without animations. */

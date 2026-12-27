@@ -8,6 +8,7 @@ import { icon } from '../icons.js';
 import { emit, projectId } from '../store.js';
 import { bakeDoubt } from './bakedoubt.js';
 import { bakeFresh, finishedStage, lodsMissing, retopoFresh, retopoSkipped, tileable } from './rules.js';
+import { sharedNames } from './samenames.js';
 
 // The names a group shows before "and N more" (one more name than this is shown rather than cut).
 const SHOWN = 3;
@@ -19,7 +20,7 @@ export const bakeOld = (p) => !tileable(p) && !retopoSkipped(p) && !!p.projectio
 const lodsSaid = (p, warnings) => warnings.some((w) => w.startsWith(`${p.name}: L_`) && /_LOD\d+ \(.*was not saved/.test(w));
 
 /** Where a clean mesh gets baked: Projection, or first Retopo while the clean mesh can't be baked. */
-const bakeStage = (p) => (retopoFresh(p) && p.retopo.stats?.has_uv !== false ? 'projection' : 'retopo');
+const bakeStage = (p) => (retopoFresh(p) && p.retopo.accepted !== false && p.retopo.stats?.has_uv !== false ? 'projection' : 'retopo');
 
 const baked = (p) => !retopoSkipped(p) && !!p.projection?.glb;
 
@@ -44,8 +45,8 @@ const STAGE_WORDS = { retopo: 'Retopo', projection: 'Projection', export: 'Expor
 /**
  * What is worth a look among `boxes` (props) before their saved files are used: [{id, words, props: [{id, name,
  * stage: the one that fixes it}]}], the worst reason first, empty groups left out. Only props Export all saves, and no
- * tileable textures. warnings: the saving's own, which are not said again. The last group: props without a real-world
- * height while others have one (its box is on the Export page).
+ * tileable textures. warnings: the saving's own, which are not said again. The last groups: props without a real-world
+ * height while others have one (its box is on the Export page), and props that share a name (samenames.js).
  */
 export function exportCheck(boxes, warnings = []) {
   const saved = boxes.filter((p) => !tileable(p) && finishedStage(p));
@@ -57,6 +58,12 @@ export function exportCheck(boxes, warnings = []) {
   groups.push({
     id: 'height', words: 'No real-world height, unlike the others',
     props: bare.length < saved.length ? bare.map(entry(() => 'export')) : [],
+  });
+  // (every prop counts, saved or not: the hub numbers the folders over all of them)
+  groups.push({
+    id: 'names', words: 'Same name, so rename the ones in numbered folders on their tiles',
+    props: !saved.length ? [] : sharedNames(boxes).map(({ prop, folder }) => (
+      { id: prop.id, name: folder ? `${prop.name} (${folder})` : prop.name, stage: 'export' })),
   });
   return groups.filter((group) => group.props.length);
 }
