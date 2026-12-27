@@ -8,7 +8,7 @@ import {
   planCount, asideHint, planSummary, reaches, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
   retopoUsed, retopoVariant, rowPlan, omniBatch, omniChosen, omniFront, omniRepaints,
   omniOwn, omniStatus, omniTakeOff, omniTakenOff, omniTextured, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh,
-  omnitextureUsed, toolOf, viewsAside,
+  omnitextureUsed, paintingLost, toolOf, viewsAside,
   tileable, viewsSignature,
   warmAsk,
 } from '../../spellcast/static/js/stages/rules.js';
@@ -715,4 +715,47 @@ test("the × takes a repaint off, a view but the only one, the whole of a result
   for (const now of [{ job: { status: 'running' } }, { changing: true }, { changing: {} }]) {
     assert.equal(omniTakeOff(both, now).waits, true, JSON.stringify(now));
   }
+});
+
+test('what was painted on a bake goes with it wherever the next one has the same UVs, and the reason is said where not', () => {
+  const GLB = 'projection/bake_005/projection.glb';
+  const prop = ({ settings, stats, retopo, ...bake } = {}) => ({
+    retopo: { obj: 'retopo/2k/mesh.obj', ...retopo },
+    projection: { glb: GLB, source_retopo: 'retopo/2k/mesh.obj', painted: 3, painted_maps: { basecolor: 'kept' },
+      stats: { resolution: 2048, repacked: true, ambient_occlusion: true, hard_edge_angle: 60, tangent_basis: 'mikk', ...stats },
+      settings: { texture_size: 4096, ...settings }, ...bake },
+  });
+  const all = { basecolor: 'kept', normal: 'kept', orm: 'kept', emissive: 'kept' };
+  const kept = {
+    'a larger texture': {}, 'the same settings': { settings: { texture_size: 2048 } },
+    '4K to 2K': { stats: { resolution: 4096 }, settings: { texture_size: 2048 } },
+    'a new Omni-Texture or 3D surface': { stale: true }, 'every map': { painted_maps: all },
+    'other samples, ray distance, DirectX, files': { painted_maps: all, settings: { quality: 3, ray_distance: 2, normal_y: 'directx', height: true, export_fbx: false, lods: true } },
+    'hard edges, its normal map not painted': { settings: { hard_edge_angle: -1, tangent_basis: 'per_vertex' } },
+    'no AO, its ORM map not painted': { settings: { ao: false } },
+    'no AO before either': { painted_maps: all, stats: { ambient_occlusion: false }, settings: { ao: false } },
+    'AO off, baked from the model\'s own AO map': { painted_maps: all, stats: { ambient_occlusion: true, ao: false }, settings: { ao: false } },
+    'UVs that could not be packed anew': { stats: { repacked: false, repack_uvs: true } },
+    '... and Repack UVs off since': { stats: { repacked: false, repack_uvs: true }, settings: { repack_uvs: false } },
+    'the clean mesh\'s own UVs, any size': { stats: { resolution: 512, repacked: false }, settings: { repack_uvs: false } },
+    'a bake of before these numbers were kept': { painted_maps: all, stats: { resolution: undefined, hard_edge_angle: undefined, tangent_basis: undefined }, settings: { hard_edge_angle: 30 } },
+    'the clean mesh made again before an earlier bake': { low_remade: 'projection/bake_004/projection.glb' },
+  };
+  for (const [what, extra] of Object.entries(kept)) assert.equal(paintingLost(prop(extra)), '', what);
+  const lost = [
+    [/off/, { settings: { keep_painting: false } }],
+    [/older version/, { painted_maps: undefined }], [/older version/, { painted_maps: {} }],
+    [/older version/, { painted_maps: { basecolor: 'kept', orm: 'unknown' } }],
+    [/another clean mesh/, { retopo: { obj: 'retopo/4k/mesh.obj' } }], [/another clean mesh/, { low_remade: GLB }],
+    [/Texture size/, { settings: { texture_size: 1024 } }], [/Texture size/, { stats: { resolution: 512 } }],
+    [/Repack UVs/, { settings: { repack_uvs: false } }], [/Repack UVs/, { stats: { repacked: false } }],
+    [/normal map/, { painted_maps: all, settings: { hard_edge_angle: 30 } }],
+    [/normal map/, { painted_maps: all, settings: { tangent_basis: 'per_vertex' } }],
+    [/AO map/, { painted_maps: all, settings: { ao: false } }],
+  ];
+  for (const [why, extra] of lost) assert.match(paintingLost(prop(extra)), why, JSON.stringify(extra));
+  for (const stage of ['mesh', 'retopo']) assert.match(paintingLost(prop(), (s) => s === stage), /another clean mesh/, stage);
+  assert.equal(paintingLost(prop(), (s) => s === 'omnitexture'), '');
+  // Nothing painted, or no bake: nothing to lose.
+  assert.deepEqual([prop({ painted: undefined, painted_maps: undefined }), prop({ glb: null }), {}, null].map((b) => paintingLost(b)), ['', '', '', '']);
 });

@@ -798,6 +798,38 @@ export function bakedSize(box) {
   return box?.projection?.source_size ?? sizeOf.get(box?.projection?.source_retopo) ?? sizeOf.get(box?.retopo?.obj) ?? null;
 }
 
+/** How the UVs of a bake lie: the clean mesh's own, or packed anew with gaps for a texture of up to this size (spellbake). */
+const uvLayout = (repacked, size) => (repacked ? Math.min(size, 2048) : 'own');
+
+/**
+ * Why what was painted on the prop's bake can't go onto the next one, made with the settings it has now, in words for a
+ * question; '' when it can, or when nothing is painted. The hub only knows for sure as it bakes, and then replaces no
+ * painting without a yes (adapters/projection.py). pending(stage, prop): as carryPlan's.
+ */
+export function paintingLost(box, pending = () => false) {
+  const { glb, painted, painted_maps: maps = {}, stats = {}, settings = {}, ...bake } = box?.projection || {};
+  if (!glb || !painted) return '';
+  if (settings.keep_painting === false) return 'Keep my painting is off.';
+  if (!Object.keys(maps).length || Object.values(maps).includes('unknown')) {
+    return 'It was painted in an older version, which kept no copy of the textures without the painting.';
+  }
+  if (bake.source_retopo !== box.retopo?.obj || bake.low_remade === glb || ['mesh', 'retopo'].some((stage) => pending(stage, box))) {
+    return 'It is painted on another clean mesh.';
+  }
+  // (UVs that could not be packed anew once can't be the next time either: what was asked for counts too)
+  const next = uvLayout(settings.repack_uvs ?? true, settings.texture_size ?? 4096);
+  if (stats.resolution && ![stats.repacked, stats.repack_uvs ?? stats.repacked].some((on) => uvLayout(on, stats.resolution) === next)) {
+    return 'With this Texture size or Repack UVs, the UVs are laid out in another way.';
+  }
+  if (maps.normal && ((stats.tangent_basis ?? settings.tangent_basis ?? 'mikk') !== (settings.tangent_basis ?? 'mikk')
+    || (stats.hard_edge_angle ?? settings.hard_edge_angle ?? 60) !== (settings.hard_edge_angle ?? 60))) {
+    return 'Its normal map is painted, which does not fit other hard edges or another tangent basis.';
+  }
+  // (a model can bring an AO map of its own, which is baked with the switch off too)
+  if (maps.orm && (stats.ao ?? stats.ambient_occlusion) && settings.ao === false) return 'Its AO map may be painted, and Ambient occlusion is off.';
+  return '';
+}
+
 /** File -> size of all the prop's clean meshes, those kept for its other methods too (retopo.kept). */
 const cleanMeshes = (box) => new Map([box?.retopo, ...Object.values(box?.retopo?.kept || {})]
   .flatMap((made) => (made?.variants || []).map((v) => [v.obj, v.size])));

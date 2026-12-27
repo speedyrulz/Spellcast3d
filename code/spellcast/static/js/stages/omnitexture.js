@@ -37,7 +37,7 @@ import {
 } from './common.js';
 import {
   OMNI_BOLDNESS, TAKEN_OFF, bakeFresh, meshTextured, omniBatch, omniBoldness, omniChosen, omniDetailAsked, omniDetailMade, omniDetailPair, omniFront, omniOwn, omniRepaints, omniStatus, omniTakeOff,
-  omniTakenOff, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh, tileable,
+  omniTakenOff, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh, paintingLost, tileable,
 } from './rules.js';
 import { DEFAULT_VIEW, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import { livePreview } from './images.js';
@@ -1089,14 +1089,15 @@ export default {
 
   /**
    * "Include all | Skip all" over the props. A bake reads the Omni-Texture of a chosen prop alone (rules.highPoly): where
-   * that puts a painted bake out of date, it asks first; and a prop whose model a job reads or makes is left as it is.
+   * that puts a painted bake out of date and the next one can't keep its painting, it asks first; and a prop whose model
+   * a job reads or makes is left as it is.
    */
   allChoice: () => allChoice(boxesOf(), { offers: canChoose, chosen: omniChosen, held: (p) => modelHeld(p.id) }),
   async chooseAll(on) {
     const project = projectRef();
     const todo = () => boxesOf().filter((p) => canChoose(p) && !modelHeld(p.id) && omniChosen(p) !== on);
     const turned = (p) => ({ ...p, omnitexture: { ...p.omnitexture, settings: { ...p.omnitexture?.settings, chosen: on } } });
-    const spoils = (p) => !!p.projection?.painted && bakeFresh(p) && !bakeFresh(turned(p));
+    const spoils = (p) => !!p.projection?.painted && bakeFresh(p) && !bakeFresh(turned(p)) && !!paintingLost(turned(p));
     const old = todo().filter(spoils);
     if (old.length && !(await confirmDialog({
       title: on ? 'Include all props?' : 'Skip all props?', ok: on ? 'Include all' : 'Skip all', danger: true,

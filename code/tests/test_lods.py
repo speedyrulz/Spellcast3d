@@ -239,6 +239,11 @@ def _baked(store: ProjectStore, pid: str, *have: float, paint: bool = True, **se
     return prop
 
 
+def _anew(store: ProjectStore, pid: str) -> dict[str, Any]:
+    """The parameters of a job that bakes the prop again, the artist having agreed to lose its painting."""
+    return {"again": True, "replace_painting": {pid: store.get_prop("P", pid)["projection"].get("painted")}}
+
+
 def _own(prop: dict[str, Any]) -> dict[str, Any]:
     """All that project.json says of the prop's own bake, its painting with it."""
     return {key: value for key, value in prop["projection"].items() if key not in ("lods", "settings")}
@@ -450,7 +455,7 @@ def test_settings_that_cannot_be_read_are_said(store: ProjectStore, tmp_path: Pa
 def test_again_bakes_the_prop_anew_and_all_its_lods(store: ProjectStore, tmp_path: Path) -> None:
     pid = _made(store)
     _baked(store, pid, 4, 2)
-    job, bakes = _run(store, tmp_path, [pid], {"again": True})
+    job, bakes = _run(store, tmp_path, [pid], _anew(store, pid))
     assert job["status"] == "done" and _folders(bakes) == ["projection", "projection/lods/4k", "projection/lods/2k"]
     main = store.get_prop("P", pid)["projection"]
     assert main["glb"] == "projection/bake_002/projection.glb" and "painted" not in main and "painted_maps" not in main
@@ -655,9 +660,9 @@ def test_lods_switched_off_meanwhile_are_not_baked(store: ProjectStore, tmp_path
                                                    monkeypatch: pytest.MonkeyPatch) -> None:
     pid, bake = _made(store), projection._bake
 
-    async def baking(*args: Any) -> Any:
+    async def baking(*args: Any, **more: Any) -> Any:
         store.patch_prop("P", pid, {"projection": {"settings": {"lods": False}}})
-        return await bake(*args)
+        return await bake(*args, **more)
 
     monkeypatch.setattr(projection, "_bake", baking)
     job, bakes = _run(store, tmp_path, [pid])
@@ -720,7 +725,7 @@ def test_the_folders_of_sizes_no_longer_wanted_go_with_the_next_bake(store: Proj
     lods.tidy(folder, store.get_prop("P", pid))
     assert names() == ["2k", "4k", "9k", "my notes"]            # project.json still names them
 
-    job, _ = _run(store, tmp_path, [pid], {"again": True})
+    job, _ = _run(store, tmp_path, [pid], _anew(store, pid))
     assert job["status"] == "done"
     assert names() == ["4k", "9k", "my notes"] and (outside / "keep.txt").is_file()
 

@@ -1,10 +1,11 @@
 // "Night run", beside "Generate All 3D": the 3D models, clean meshes and bakes of every prop, queued at once, so the PC
 // works through them on its own. Never by itself, and one question first: what will be made, and which props are left
 // out, and why. Only what is missing or out of date is made. Nothing the artist worked on by hand is replaced (what
-// counts is forall.js'). A prop is baked if its clean mesh needs no pick (it has one size, or a picked mesh that stays);
-// of the others the question asks whether the run is to pick for them (wantedSize; the hub does it as their bake's turn
-// comes). 3D-Refine and Omni-Texture are no part of it. Each job names the ones before it, and the hub leaves out of it
-// the props those did not make (chain.py): never a clean mesh or a bake of an older 3D model.
+// counts is forall.js'): a painted bake is made again only where its painting goes with it (rules.paintingLost). A prop
+// is baked if its clean mesh needs no pick (it has one size, or a picked mesh that stays); of the others the question
+// asks whether the run is to pick for them (wantedSize; the hub does it as their bake's turn comes). 3D-Refine and
+// Omni-Texture are no part of it. Each job names the ones before it, and the hub leaves out of it the props those did
+// not make (chain.py): never a clean mesh or a bake of an older 3D model.
 
 import { h, plural } from '../dom.js';
 import { icon } from '../icons.js';
@@ -19,7 +20,7 @@ import { handShaped, nameList, painted, readAnew, STAGES } from './forall.js';
 import { handWorkSaved, only } from './handmade.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  bakedSize, bakeFresh, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen, omniTextured, planCount,
+  bakedSize, bakeFresh, carryPlan, lodsMissing, meshFresh, meshGeometry, meshPlan, omniChosen, omniTextured, paintingLost, planCount,
   planSummary, retopoMethod, retopoMissing, retopoPlan, retopoReady, retopoSizes, retopoSkipped, retopoUsed, retopoVariant,
   tileable,
 } from './rules.js';
@@ -78,8 +79,8 @@ function wayOf(p, deps) {
   // Its picked clean mesh stays - one of a size it still asks for, or shaped by hand: it can be baked as it is.
   const stays = !anew && (adds || !coming('retopo')) && retopoReady(p) && (handShaped(p) || sizes.includes(retopoUsed(p)));
   // LODs of sizes that are only added to it: they replace nothing, not even of a prop worked on by hand. (A mesh shaped by
-  // hand makes way for the only size of a prop; and no LOD is baked beside a painted bake that is out of date.)
-  const lods = stays && sizes.length > 1 && (bakeFresh(p) || !painted(p))
+  // hand makes way for the only size of a prop; and no LOD is baked beside a bake that stays though it is out of date.)
+  const lods = stays && sizes.length > 1 && (bakeFresh(p) || !paintingLost(p))
     && lodsMissing(withMissing(p)).some((size) => !retopoVariant(p, size));
   if (!coming('retopo') && (anew || retopoMissing(p).length)) {
     if (deps.skipped.includes('retopo')) { if (!stays) return stop('retopo', 'Retopo is skipped in the header'); }
@@ -102,7 +103,12 @@ function wayOf(p, deps) {
     way.remade = true;
     if (way.keeps) way.then = withPick(p, way.pick);
   }
-  if (painted(p) && (way.remade || !bakeFresh(p))) return stop('projection', 'its bake is painted');
+  // (a clean mesh being made anew gets the name of the one the painting is on)
+  const loses = painted(p) && (!way.keeps || !!paintingLost(way.then));
+  if (loses && (way.remade || !bakeFresh(p))) {
+    return stop('projection', p.projection.settings?.keep_painting === false ? 'its bake is painted, and Keep my painting is off'
+      : 'its painting can’t be kept');
+  }
   if (way.keeps && way.then.retopo?.stats?.has_uv === false) return stop('projection', 'its clean mesh has no UVs');
   if (!deps.open('projection', 'imesh')) return stop('projection', 'the baking tool can’t work now');
   if (way.remade && p.projection?.glb) way.then = { ...way.then, projection: { ...p.projection, stale: true } };
@@ -163,6 +169,7 @@ function notes({ jobs, stops, busy, fresh }, textured) {
   const made = idsOf(jobs, 'mesh');
   const unpainted = boxesOf().filter((p) => baked.has(p.id) && omniChosen(p) && !liveDeps().pending('omnitexture', p)
     && (made.has(p.id) || !omniTextured(p)));
+  const withPaint = boxesOf().filter((p) => baked.has(p.id) && !lodsAlone(jobs).has(p.id) && painted(p));
   const [none, noMesh, noBake] = STEPS.map((stage) => stopLine(stops, stage));
   return [
     jobs.length ? 'Only what is missing or out of date is made.' : '',
@@ -170,6 +177,7 @@ function notes({ jobs, stops, busy, fresh }, textured) {
     none && `Left out: ${none}.`,
     noMesh && `No clean mesh and no bake: ${noMesh}.`,
     noBake && `Not baked: ${noBake}.`,
+    withPaint.length ? `Baked again with what you painted on the bake: ${nameList(withPaint)}.` : '',
     busy.length ? `Being worked on already: ${nameList(busy)}.` : '',
     fresh ? `Up to date already: ${plural(fresh, 'prop')}.` : '',
     jobs.length ? 'Omni-Texture and 3D-Refine are not part of this run.' : '',

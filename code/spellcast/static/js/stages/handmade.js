@@ -3,18 +3,20 @@
 // unless the artist switches them on there, and a prop the question did not name is never added. What counts as made
 // by hand is what "Use these settings for all props" says (forall.js). With no such work a button does what it did:
 // its own question where it has one ("... again"), else none. The panel's button for one prop asks the same way, about
-// that prop (mayMakeOne).
+// that prop (mayMakeOne, mayBakeAgain). A painting that goes with its prop onto the next bake (rules.paintingLost) is
+// not at stake: nothing is asked about it.
 
 import { h, plural } from '../dom.js';
 import { api, projectApi } from '../api.js';
 import { boxesOf, getProp, projectId } from '../store.js';
 import { flushSettings } from '../actions.js';
+import { projectRef } from '../renames.js';
 import { pending as savesOnTheirWay } from '../pending.js';
 import { toggle } from '../controls.js';
 import { confirmDialog, modal, toast } from '../ui.js';
-import { completeStage } from './common.js';
-import { handShaped, nameList, STAGES } from './forall.js';
-import { planCount, retopoFresh, retopoMissing } from './rules.js';
+import { completeStage, liveDeps } from './common.js';
+import { handShaped, nameList, readAnew, STAGES, stampsOf, withYes } from './forall.js';
+import { paintingLost, planCount, retopoFresh, retopoMissing } from './rules.js';
 
 const painted = {
   words: STAGES.projection.handWords,
@@ -34,7 +36,7 @@ const handWork = (stage, again) => ({
   },
   retopo: {
     words: again ? STAGES.retopo.handWords : 'shaped by hand',
-    hint: again ? 'What you shaped is replaced. A painted bake is then out of date, and baking again replaces the painting.'
+    hint: again ? 'What you shaped is replaced. A painted bake is then out of date, and its painting does not fit new clean meshes.'
       : 'Their clean meshes are to be made again. What you shaped is replaced.',
     // (without "again", a mesh that is up to date stays: only sizes are added to it)
     risk: again ? STAGES.retopo.hand : (p) => handShaped(p) && !retopoFresh(p),
@@ -88,16 +90,17 @@ export async function handWorkSaved() {
 
 /**
  * What was painted or sculpted a moment ago reaches its files, and the project is read: a bake painted in another tab
- * counts too. -> (prop id, params) => `work` would replace something of it, by what the page or the hub has; null,
- * and said, while something is not saved.
+ * counts too. -> (prop id, params) => `work` would replace something of it, by what the page or the hub has, with
+ * stamps: the paintings there are now (stampsOf); null, and said, while something is not saved.
  */
 async function riskNow(work) {
   if (!(await handWorkSaved())) return null;
   const theirs = (await api('GET', projectApi(projectId())))?.props || [];
-  return (id, params) => [boxesOf(), theirs].some((props) => {
+  const risk = (id, params) => [boxesOf(), theirs].some((props) => {
     const p = props.find((box) => box.id === id);
     return !!p && work.risk(p, params);
   });
+  return Object.assign(risk, { stamps: { ...stampsOf(boxesOf()), ...stampsOf(theirs) } });
 }
 
 async function spare(stage, planOf, again) {
@@ -110,6 +113,7 @@ async function spare(stage, planOf, again) {
   if (!ids.size) return null;
   const hand = new Set(asked.flatMap(([, list, , params]) => list.filter((id) => risk(id, params))));
   const handProps = boxesOf().filter((p) => hand.has(p.id));
+  const stamps = Object.fromEntries(Object.entries(risk.stamps).filter(([id]) => hand.has(id)));
 
   let withHand = false;
   if (hand.size) {
@@ -128,7 +132,7 @@ async function spare(stage, planOf, again) {
   const jobs = only(planOf(), (id, params) => ids.has(id) && (hand.has(id) ? withHand : !risk(id, params)));
   const left = withHand ? [] : handProps;
   if (left.length) toast(`Left as they are: ${nameList(left)} (${work.words}).`, 'info', 9000);
-  return jobs;
+  return withHand ? withYes(jobs, stamps) : jobs;
 }
 
 // The question before one prop's own button replaces what was made by hand.
@@ -137,7 +141,7 @@ const ONE = {
     message: 'What you brushed, refined or painted on it is replaced, or no longer fits. Its clean meshes, Omni-Texture '
       + 'and bake are then out of date.' },
   retopo: { title: 'Make these clean meshes again?',
-    message: 'What you shaped is replaced. A painted bake is then out of date, and baking again replaces the painting.' },
+    message: 'What you shaped is replaced. A painted bake is then out of date, and its painting does not fit new clean meshes.' },
 };
 // ... and before an imported model is converted again (modelimport.js), which loses the same as making a 3D model again.
 const CONVERT = { ...ONE.mesh, title: 'Convert this 3D model again?', ok: 'Convert it again' };
@@ -170,6 +174,34 @@ export async function mayConvert(id) {
   do if (!(await mayMakeOne('mesh', id, CONVERT))) return false;
   while (savesOnTheirWay.size);      // (sculpted while the page asked the hub: asked about that too)
   return true;
+}
+
+/**
+ * Projection's button for one prop, whose bake is to be made again -> the job's parameters, or null: not now. What was
+ * painted goes with it; the question comes only where it can't. `unsaved()`: strokes on screen the hub did not take.
+ */
+export async function mayBakeAgain(id, unsaved = () => false) {
+  if (asking) return null;
+  asking = true;
+  try {
+    const project = projectRef();
+    if (!(await handWorkSaved())) return null;
+    if (projectId() === project.id) await readAnew();       // (painted or baked in another tab)
+    const prop = projectId() === project.id ? getProp(id) : null;
+    if (!prop) return null;
+    const lost = paintingLost(prop, liveDeps().pending);
+    const why = lost || (unsaved() ? 'Your last strokes could not be saved.' : '');
+    if (!why) return { again: true };
+    const yes = lost ? stampsOf([prop]) : {};         // (strokes never saved: a yes to losing those alone)
+    if (!(await confirmDialog({
+      title: 'Bake again?', ok: 'Bake again', danger: true,
+      message: [`Baking again makes new textures from the 3D model, and what you painted on this prop ${
+        prop.projection.settings?.keep_painting === false ? 'is replaced' : 'can’t be kept, or only in part'}.`, why],
+    })) || projectId() !== project.id) return null;
+    return { again: true, ...(yes[id] ? { replace_painting: yes } : {}) };
+  } finally {
+    asking = false;
+  }
 }
 
 /** The question where hand-made work is at stake -> {withHand}, or null. */

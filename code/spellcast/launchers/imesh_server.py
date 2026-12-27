@@ -614,6 +614,7 @@ def add_spellcast_routes(app: FastAPI, registry: SessionRegistry) -> None:
 # It prints JSON lines on stdout: {"progress": 0..1, "message": str} while it works, then
 # {"result": {...}} (exit code 0) or {"error": "<message for an artist>", "kind": "user"|"internal"}
 # (exit code 1). A bake result names its files relative to the bake folder:
+# ("painting" beside them: what became of the painting the request asked to put onto it)
 #   {"glb": "projection.glb", "fbx": "projection.fbx"|null, "obj": "export/projection.obj"|null,
 #    "maps": [{"id": "basecolor", "label": "Base colour", "file": "maps/basecolor.png",
 #              "colorspace": "srgb"|"linear"}, ...], "stats": {...}}
@@ -636,6 +637,8 @@ class BakeRequest(BaseModel):
     out_root: str               # the prop's projection folder; each bake gets its own bake_NNN/ in it
     settings: dict[str, Any]    # checked by the hub's adapter and again by the worker
     threads: int = Field(-1, ge=-1)     # -1 = every core
+    painting: dict[str, Any] | None = None      # the painted bake whose painting goes onto this one (bake_worker.py)
+    keep: str | None = None     # the bake_NNN of out_root the project shows now: never deleted here
 
 
 class ImportRequest(BaseModel):
@@ -746,7 +749,8 @@ def _bake_outputs(folder: Path, raw: Any) -> dict[str, Any]:
         maps = [{"id": str(m["id"]), "label": str(m.get("label") or m["id"]),
                  "colorspace": str(m.get("colorspace") or "linear"), "path": file(m["file"])}
                 for m in raw.get("maps") or []]
-        return {"dir": str(root), "glb": file(raw["glb"]),
+        painting = {"painting": raw["painting"]} if "painting" in raw else {}
+        return {**painting, "dir": str(root), "glb": file(raw["glb"]),
                 "fbx": None if raw.get("fbx") is None else file(raw["fbx"]),
                 "obj": None if raw.get("obj") is None else file(raw["obj"]),
                 "maps": maps, "stats": raw.get("stats") if isinstance(raw.get("stats"), dict) else {}}
@@ -761,6 +765,7 @@ class BakeTask:
     out_root: Path
     tmp_dir: Path               # where the worker writes
     final_dir: Path             # what the worker renames it to when it is done
+    keep: str | None = None     # the name of the bake folder the project shows until this one is recorded
     state: str = RUNNING
     fraction: float = 0.0
     message: str = "Starting the bake…"
@@ -787,7 +792,7 @@ class BakeWorkers:
         self.import_lock = asyncio.Lock()   # imports one at a time too (RAM)
 
     def start(self, high: Path, low: Path, out_root: Path, settings: dict[str, Any], threads: int,
-              detail: Path | None = None) -> BakeTask:
+              detail: Path | None = None, painting: dict[str, Any] | None = None, keep: str | None = None) -> BakeTask:
         with self.lock:
             if any(task.state == RUNNING for task in self.tasks.values()):
                 raise HTTPException(409, "Instant Meshes is already baking. Wait for that bake to finish (or "
@@ -802,7 +807,8 @@ class BakeWorkers:
             request = {"cmd": "bake", "high": str(high), "low": str(low),
                        "detail": str(detail) if detail is not None else None, "out_dir": str(tmp_dir),
                        "final_dir": str(final_dir), "settings": settings,
-                       "threads": threads if threads > 0 else (os.cpu_count() or 4)}
+                       "threads": threads if threads > 0 else (os.cpu_count() or 4),
+                       **({"painting": painting} if painting is not None else {})}
             request_file = tmp_dir / "request.json"
             request_file.write_text(json.dumps(request, indent=1), encoding="utf-8")
             try:
@@ -811,7 +817,7 @@ class BakeWorkers:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
                 raise
             task = BakeTask(id=secrets.token_hex(6), proc=proc, out_root=out_root, tmp_dir=tmp_dir,
-                            final_dir=final_dir)
+                            final_dir=final_dir, keep=keep)
             self.tasks[task.id] = task
             finished = [tid for tid, t in self.tasks.items() if t.state != RUNNING]
             for tid in finished[:max(0, len(self.tasks) - BAKE_HISTORY)]:
@@ -860,8 +866,11 @@ class BakeWorkers:
                 detail = f"The bake ended, but {exc}. Bake again; the Instant Meshes log has the details."
         # The folders are settled before the state says the bake ended.
         if result is not None:
+            # (The newest are not always the project's: a bake that was finished and never recorded - the hub stopped,
+            # say - counts too, and the one the project shows must outlive any number of those.)
             for _, entry in _bake_numbers(task.out_root)[:-KEEP_BAKES]:
-                shutil.rmtree(entry, ignore_errors=True)
+                if entry.name != task.keep:
+                    shutil.rmtree(entry, ignore_errors=True)
         else:
             _remove_tree(task.tmp_dir)
             _remove_tree(task.final_dir)
@@ -946,7 +955,13 @@ def add_bake_routes(app: FastAPI, workers: BakeWorkers) -> None:
         detail = Path(req.detail).resolve() if req.detail else None
         if detail is not None:
             _inside_projects(detail)
-        task = await asyncio.to_thread(workers.start, high, low, out_root, req.settings, req.threads, detail)
+        painting = None
+        if req.painting is not None:
+            source = Path(str(req.painting.get("from"))).resolve()
+            _inside_projects(source)
+            painting = {**req.painting, "from": str(source)}
+        task = await asyncio.to_thread(workers.start, high, low, out_root, req.settings, req.threads, detail, painting,
+                                       req.keep)
         return {"task_id": task.id}
 
     @app.get("/spellcast/bake/{task_id}")

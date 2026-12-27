@@ -7,7 +7,8 @@
 // "Bake N props" - or once it is baked and no prop is left for that button: common.forOneShows). Once a prop's bake
 // is fresh, those lead and its settings fold away. The Export stage saves both of every prop there.
 // The baked low poly can be painted in the viewport (paintbar.js): a marker and a clone stamp, saved into the
-// bake's map the view shows; baking again starts from new textures, so it asks first when the prop was painted.
+// bake's map the view shows. Baked again, the prop keeps what was painted ("Keep my painting"; the hub's bake puts it
+// onto the new textures: launchers/paint_carry.py); where that can't be, it asks first.
 // A prop can have LODs (lods.js): its smaller clean meshes, baked beside its own bake. Baking those alone leaves that
 // bake and its painting as they are; they can be looked at here, never painted.
 
@@ -16,7 +17,7 @@ import { icon } from '../icons.js';
 import { boxesOf, emit, getProp, jobFor, projectId } from '../store.js';
 import { queueSettings, startForAll, startJob } from '../actions.js';
 import { field, segmented, sliderField, toggle } from '../controls.js';
-import { attempt, confirmDialog } from '../ui.js';
+import { attempt } from '../ui.js';
 import {
   afterMove, bakeFile, boxFile, boxHeading, busyLayer, discordCorner, donateCorner, emptyState, errorLine, fadeIn,
   focusBox, forOneShows, gateLine, gateOpen, jobState, liveDeps, rowAction, rowUnfinished, stageJob, statsBlock, thumbUrl,
@@ -31,7 +32,7 @@ import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt } from './bakedoubt.js';
 import { bakeSettingsChange } from './bakesettings.js';
 import { forAllButton } from './forall.js';
-import { sparingHandWork } from './handmade.js';
+import { mayBakeAgain, sparingHandWork } from './handmade.js';
 import { createPaintBar, paintingNow, savePaintings } from './paintbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 
@@ -293,6 +294,8 @@ function buildProp(prop) {
     update(cur());        // the button, the switch ...
     emit('prop', cur());  // ... and what the stage's own button and the tiles say
   });
+  const keep = toggle(s.keep_painting !== false, (v) => set({ keep_painting: v }), 'Keep my painting',
+    'Baked again, this prop keeps what you painted on it. If it can’t, you are asked first. Off: it is replaced, once you say so.');
   const writeObj = toggle(s.export_obj ?? true, (v) => set({ export_obj: v }), 'Also write OBJ',
     'An OBJ with its MTL and the maps, for programs that read neither GLB nor FBX.');
 
@@ -309,16 +312,19 @@ function buildProp(prop) {
     starting = false;
     sync(cur());
   }
-  /** Bakes the prop itself (with its LODs, if it is to have some): its painting goes, so it asks first. */
+  /** Bakes the prop itself (with its LODs, if it is to have some); asks first where its painting can't be kept. */
   async function bake() {
     if (starting) return;
-    const has = !!cur().projection?.glb;
-    const painted = cur().projection?.painted || paint.painted() || paint.pending();
-    if (painted && has && !(await confirmDialog({
-      title: 'Bake again?', ok: 'Bake again', danger: true,
-      message: 'Baking again makes new textures from the 3D model, so the painting on this prop is replaced.',
-    }))) return;
-    await start(has ? { again: true } : null);
+    if (!cur().projection?.glb) {
+      await start(null);
+      return;
+    }
+    let params = null;
+    starting = bakeBtn.disabled = againBtn.disabled = true;
+    await attempt(async () => { params = await mayBakeAgain(id, () => paint.unsaved()); });
+    starting = false;
+    sync(cur());
+    if (params) await start(params);
   }
   /** Bakes the LODs the prop lacks and nothing else: strokes made a moment ago reach the bake's files first. */
   async function bakeLods() {
@@ -357,6 +363,7 @@ function buildProp(prop) {
         field('Normal map for', normalY, 'OpenGL: Blender, Unity, Godot, glTF. DirectX: Unreal, 3ds Max.'),
         engineNote),
       lods,
+      keep,
       h('details', { class: 'fold' },
         h('summary', null, 'Advanced'),
         h('div', { class: 'sv-group' },

@@ -76,8 +76,7 @@ FIX_CONFIG = "Fix it, save the file, then close Spellcast3D and start it again."
 NO_OMNITEXTURE = (f"Omni-Texture paints with Qwen-Image 2.1, which {paths.CONFIG_FILE.name} does not pick as the "
                    "image generator. To use it, switch on the line backend = qwen there, save the file, then close "
                    "Spellcast3D and start it again.")
-BEING_BAKED = ("This prop is being baked again, so the painting was not saved: the new bake replaces these textures. "
-               "Paint once the bake is done.")
+BEING_BAKED = ("This prop is being baked again, so what you just painted was not saved. Paint once the bake is done.")
 # The painting's raw pixels wait in the prop's folder under this name while the worker reads them.
 PAINT_TEMP = ".paint-"
 # The stages whose jobs replace a prop's 3D model or read it: 3D (3D-Refine's too), Omni-Texture, retopology, the bake.
@@ -185,6 +184,8 @@ class Hub:
     submitting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
     # (project, prop) -> hand paintings of its Omni-Texture being saved
     painting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
+    # (project, prop) -> paintings on its bake on their way into the bake's files (put_paint, strokes_saved)
+    bake_painting: collections.Counter[tuple[str, str]] = field(default_factory=collections.Counter)
     backing_up: str | None = None       # the project packed into a backup now: nothing changes its files (ziproutes.py)
     # project (casefold) -> requests that change it, under way now (ziproutes.holds_still): a backup waits for them
     changing: collections.Counter[str] = field(default_factory=collections.Counter)
@@ -473,6 +474,13 @@ class Hub:
         except ToolError as e:
             raise ProjectError(f"Saving the painting needs the retopology tool. {e}", 409) from e
 
+    async def strokes_saved(self, job: Any, prop_id: str) -> None:
+        """Waits until the paintings on the prop's bake that check_paint let through before `job` was queued are in the
+        bake's files and in project.json (jobs.JobQueue.before_prop): the new bake takes over what is painted, all of
+        it. While the job waits and runs check_paint lets no other one through."""
+        while job.stage == "projection" and self.bake_painting[(job.project, prop_id)] and not job.cancel_requested:
+            await asyncio.sleep(0.05)
+
     def can_convert(self, fmt: str) -> None:
         """Raise ProjectError when an FBX or OBJ (or the GLB of a placed prop or with Godot's collision) cannot be made
         now: its worker runs in the Instant Meshes venv, which may not be installed yet."""
@@ -737,6 +745,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                                      install=hub.install)
         await hub.procman.startup()
         hub.jobs = JobQueue(hub.procman, hub.store, hub.settings, hub.adapters, hub.client)
+        hub.jobs.before_prop = hub.strokes_saved
         hub.jobs.start()
         if hub.install is not None:     # the card is the calibration's alone while the installer measures it
             hub.install.on_tick = lambda: hub.procman.free_card_for_calibration(hub.jobs.tools_at_work())
@@ -1264,16 +1273,20 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             with hub.importing_into(project):       # nor is the project renamed meanwhile
                 folder = await asyncio.to_thread(hub.store.paint_target, project, prop_id, glb, width, height, kind)
                 hub.check_paint(project, prop_id)
-                unpainted = await asyncio.to_thread(hub.store.unpainted_copy, project, prop_id, kind)
-                prop_dir = hub.store.prop_dir(project, prop_id)
-                raw = prop_dir / f"{PAINT_TEMP}{secrets.token_hex(6)}.rgba"
+                hub.bake_painting[(project, prop_id)] += 1      # (at once with the check: a bake now waits for it)
                 try:
-                    await asyncio.to_thread(_write_paint, prop_dir, raw, data)
-                    del data
-                    await asyncio.to_thread(hub.repaint, folder, raw, width, height, unpainted, kind)
+                    unpainted = await asyncio.to_thread(hub.store.unpainted_copy, project, prop_id, kind)
+                    prop_dir = hub.store.prop_dir(project, prop_id)
+                    raw = prop_dir / f"{PAINT_TEMP}{secrets.token_hex(6)}.rgba"
+                    try:
+                        await asyncio.to_thread(_write_paint, prop_dir, raw, data)
+                        del data
+                        await asyncio.to_thread(hub.repaint, folder, raw, width, height, unpainted, kind)
+                    finally:
+                        await asyncio.to_thread(raw.unlink, missing_ok=True)
+                    return await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb, kind)
                 finally:
-                    await asyncio.to_thread(raw.unlink, missing_ok=True)
-                return await asyncio.to_thread(hub.store.set_painted, project, prop_id, glb, kind)
+                    hub.bake_painting[(project, prop_id)] -= 1
 
     @app.put("/api/projects/{project}/props/{prop_id}/mesh/shape")
     async def put_shape(project: str, prop_id: str, request: Request, glb: str, vertices: int) -> dict[str, Any]:

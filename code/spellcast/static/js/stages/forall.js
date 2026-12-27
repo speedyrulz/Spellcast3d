@@ -16,13 +16,14 @@ import { attempt, modal, toast } from '../ui.js';
 import { liveDeps, modelHeld, texturesOn } from './common.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
-  DEFAULT_DETAIL, effectiveViews, meshPlan, planCount, refinedModels, retopoBoxes, retopoFresh, retopoPlan, retopoSizeName,
+  DEFAULT_DETAIL, effectiveViews, meshPlan, paintingLost, planCount, refinedModels, retopoBoxes, retopoFresh, retopoPlan, retopoSizeName,
   retopoSizes, retopoSkipped, retopoUnpicked, tileable,
 } from './rules.js';
 
 /**
  * The settings taken over, with what a prop that has none saved is made with (projects.STAGE_DEFAULTS; tests/test_web.py
- * compares them). Retopo's are its sizes (takenOver).
+ * compares them). Retopo's are its sizes (takenOver). "Keep my painting" is not one: it is about what was painted on that
+ * prop.
  */
 export const SHARED = {
   mesh: { geometry: 'pixal3d', resolution: 1536, decimation_target: DEFAULT_DETAIL, texture_size: 4096 },
@@ -39,6 +40,8 @@ const onOff = (on) => (on ? 'on' : 'off');
 // something the artist made by hand that making the prop again replaces, or puts out of date; whose(names): the props it
 // would make again; does(values, props): what that comes to; loses(set): what the new settings alone change at once.
 export const painted = (p) => !!p.projection?.painted;
+/** Baking the prop again would lose what was painted on its bake (rules.paintingLost). */
+const losesPainting = (p) => paintingLost(p, liveDeps().pending) !== '';
 // A clean mesh kept with the Accept of Instant Meshes' viewer (server.py saves it under this name).
 const shapedIn = (made) => (made?.variants || []).some((v) => v.obj === 'retopo/retopo.obj');
 export const handShaped = (p) => shapedIn(p.retopo);
@@ -100,9 +103,9 @@ export const STAGES = {
       const n = set.filter(({ prop, patch }) => patch.lods === false && prop.projection?.lods?.length).length;
       return n ? `LODs you baked for ${plural(n, 'prop')} are no longer exported.` : '';
     },
-    hand: painted,
+    hand: losesPainting,
     handWords: 'painted',
-    handHint: 'Their painting is replaced.',
+    handHint: 'Their painting doesn’t fit the new bake, or Keep my painting is off: it is replaced, all or in part.',
     what: 'settings',
     done: 'Bake settings',
   },
@@ -177,7 +180,8 @@ export function planForAll(stage, source, boxes, { deps, held, withHand = false 
   return {
     values, set, left, others: may.filter((p) => p.id !== source.id).length,
     plan: again(withHand ? then : then.filter((p) => !hand(p))),
-    hand: may.filter((p) => hand(p) && touched.has(p.id)),
+    // (with the settings it is to get: a painting that fits a 4K bake may not fit a 1K one)
+    hand: all.then.filter((p) => hand(p) && touched.has(p.id)),
   };
 }
 
@@ -252,7 +256,8 @@ async function run(stage, id) {
   const took = hasUnsaved() ? [] : plan.set.filter(({ prop }) => getProp(prop.id)
     && !Object.keys(differing(stage, getProp(prop.id), first.values)).length);
   const refused = new Set(plan.set.filter((s) => !took.includes(s)).map((s) => s.prop.id));
-  const jobs = again ? only(plan.jobs, (x) => !refused.has(x)) : [];
+  const yes = withHand && stage === 'projection' ? stampsOf(first.hand) : {};
+  const jobs = again ? withYes(only(plan.jobs, (x) => !refused.has(x)), yes) : [];
   const said = [];
   if (took.length) said.push(`${words.done} set for ${plural(took.length, 'prop')}.`);
   if (again && !jobs.length) said.push('Nothing was made again.');
@@ -267,6 +272,19 @@ async function run(stage, id) {
   if (line) toast(line, took.length ? 'success' : 'info', 9000);
   if (jobs.length) await startForAll(stage, jobs, stage === 'mesh' && !texturesOn('mesh') ? { textured: false } : null);
 }
+
+/** {prop id: the stamp of its painting}: which painting a "yes, replace it" is about. */
+export const stampsOf = (props) => Object.fromEntries(props.filter(painted).map((p) => [p.id, p.projection.painted]));
+
+/**
+ * `plan` with the artist's yes to replacing the paintings in `stamps` (stampsOf, as the question was asked). The hub
+ * replaces no other: not one that was painted on since (adapters/projection.py).
+ */
+export const withYes = (plan, stamps) => plan.map(([stage, ids, tool, params]) => {
+  const own = stage === 'projection' ? ids.filter((id) => stamps[id] && !params?.only_lods?.includes(id)) : [];
+  const all = own.length ? { ...params, replace_painting: Object.fromEntries(own.map((id) => [id, stamps[id]])) } : params;
+  return [stage, ids, tool, ...(all ? [all] : [])];
+});
 
 /** `plan` (planForAll's jobs) for the props `keep` accepts alone. */
 const only = (plan, keep) => plan.map(([s, ids, ...rest]) => [s, ids.filter(keep), ...rest]).filter(([, ids]) => ids.length);

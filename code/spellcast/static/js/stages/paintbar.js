@@ -573,6 +573,8 @@ export function createPaintBar(options = {}) {
     flush,
     /** The model on screen has strokes on a saved map from this visit (its undo history). */
     painted: () => SAVED.some((layer) => session()?.painted(layer)),
+    /** ... and strokes that are not in its files: on their way, or refused by the hub. */
+    unsaved: () => !!session()?.unsaved().length,
     destroy() {
       unbind();
       dropUndo();

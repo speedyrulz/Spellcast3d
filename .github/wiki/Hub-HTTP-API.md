@@ -93,7 +93,7 @@ All under `/api/projects/{project}/props/{prop_id}`:
 | PUT / DELETE | `…/mesh/shape` | save the shape the Smooth and Sharpen brushes gave the model / get the shape as made back |
 | POST | `…/mesh/refinement?glb=…&use=N` | make a kept version the prop's model (`0` the one as made, `N` the N-th refinement) |
 | POST | `…/retopo/pick` | pick a clean mesh variant |
-| PUT | `…/projection/paint` | save painting on a bake; 409 while a job may still replace it |
+| PUT | `…/projection/paint` | save painting on a bake; 409 while a job may still replace it, or once another bake replaced that one |
 | PUT | `…/omnitexture/mask`, `…/omnitexture/paint` | Omni-Texture mask and hand paint |
 | POST | `…/omnitexture/step`, `…/fade`, `…/hide`, `…/own`, `…/remove` | Omni-Texture steps, edge fade, hide / take off views |
 | GET | `…/omnitexture/examples` | the pictures Omni-Texture goes by, one a side |
@@ -125,13 +125,19 @@ tool. An id the hub no longer knows is a 400. Without `after`, nothing is left o
 
 A `mesh` job, making or refining, also takes `"textured": false` in `params`: the shape alone, with no texture made on it.
 
-A `projection` job takes three optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
+A `projection` job takes four optional `params`. `"again": true` bakes the prop itself again, then its LODs; without it, a
 prop with LODs on and an up-to-date bake gets only the LODs it lacks. `"only_lods": [prop ids]` lists props whose own
 bake is never replaced: only their missing LODs are baked. `"pick": {prop id: size}` names the clean mesh to bake props with
 several sizes in. When the job's turn comes, the hub picks it for each of these props that has no picked, up-to-date clean
 mesh by then. A prop that has none of that size, or no longer asks for it, moves to `skipped`, with the reason in `errors`
 (the job then ends as `error`), unless a job in `after` did not make it. A prop that is not in the
 job, or a size out of range, is a 400.
+
+`"replace_painting": {prop id: stamp}` allows a `projection` job to lose what was painted on the bake of these props. The
+stamp is the prop's `projection.painted` as you last read it: a painting saved after that is not covered. Without it, a
+painted prop is baked only if its painting [can be kept](Stage-5-Projection-and-Export#baking-a-painted-prop-again).
+Otherwise the prop fails and keeps the bake it has. The job's `painting_kept`, there once a painting was kept,
+lists the props whose new bake has it.
 
 In Retopo each prop picks its own method, so the page sends one job per method with its `tool`. Images jobs fail with
 409 while a mistake in `spellcast3d-config.ini` leaves no image generator. Omni-Texture jobs fail with 409 unless the image generator is
