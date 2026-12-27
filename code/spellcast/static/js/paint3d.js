@@ -58,6 +58,7 @@ import {
 import { changedTiles, cut, paintedOn, pictureOnto, stateOf, takeTheirs } from './stages/mapmerge.js';
 import { undoStamp } from './undo.js';
 
+const BACK_BUDGET = 128 * 1024 * 1024;   // bytes kept of what undos put back (putBack), per layer
 const TILES = 32;            // undo tiles per side of the texture
 const FACING_SOFT = 0.2;     // the paint fades out where the surface turns away from the camera (cos of the angle)
 const SEAM = 0.02;           // UVs this far apart between screen neighbours: a seam (the clone stamp does not blend there)
@@ -920,8 +921,11 @@ class Session {
     if (!this.intact()) return false;
     const step = this.history.redo();
     if (step) {
-      this.write(step.rects, true, layerOf(step));
-      step.on = this.version[layerOf(step)];
+      const layer = layerOf(step);
+      this.write(step.rects, true, layer);
+      const put = this.back[layer]?.find((one) => one.step === step);
+      if (put) this.back[layer] = this.back[layer].filter((one) => one !== put);
+      step.on = put ? put.on : this.version[layer];       // (taken back and brought back between two saves: as if never)
       this.tally(step);
     }
     return !!step;
@@ -938,7 +942,10 @@ class Session {
         data[i + 3] = data[i] === was[i] && data[i + 1] === was[i + 1] && data[i + 2] === was[i + 2] ? 0 : 255;
       }
     });
-    (this.back[layer] ||= []).push({ rects, on: step.on, at: this.version[layer] });
+    const all = (this.back[layer] ||= []);
+    all.push({ step, rects, on: step.on, at: this.version[layer], bytes: step.bytes || 0 });
+    // While no save gets through this only grows: the oldest go, and what they put back counts as painted.
+    while (all.length > 1 && all.reduce((n, { bytes }) => n + bytes, 0) > BACK_BUDGET) all.shift();
   }
 
   /**
@@ -1133,17 +1140,20 @@ class Session {
     const now = await this.readStill(layer);
     const maybe = [{ data: held, version: this.saved[layer] }, ...(this.sent[layer] || [])];
     const from = paintedOn(theirs.data, maybe.map(({ data }) => data));
-    const { version } = maybe.find(({ data }) => data === from);       // (what of this page's is in the file)
+    // (what of this page's is in the file)
+    const version = Math.max(...maybe.filter(({ data }) => from.includes(data)).map((one) => one.version));
     const took = { ...takeTheirs(now, from, theirs.data, this.takenBack(layer, now, version)), forgot: false };
     this.stored[layer] = { data: theirs.data };
     this.known[layer] = theirs.version;
+    // One that is still on its way is only taken onto the version it was painted on; the others never come any more.
+    this.sent[layer] = (this.sent[layer] || []).filter(({ on }) => on === theirs.version);
     if (took.theirs) {
       if (this.flips[layer]) turnRows(now, this.size);
       this.write([{ x: 0, y: 0, w: this.size, h: this.size, data: now }], false, layer);
       took.forgot = this.forget(layer);
     }
     this.saved[layer] = took.mine ? version : this.version[layer];
-    if (!took.mine) this.back[layer] = [];
+    if (!took.mine && !this.sent[layer].length) this.back[layer] = [];
     return took;
   }
 
@@ -1151,10 +1161,10 @@ class Session {
    * `image` (readAll's) was sent, and whether it is in the file is not known: that is asked before the next save, or
    * the next patch covers it too (its own covers the ones before).
    */
-  sentBlind({ layer, data, version, patch, fills }) {
+  sentBlind({ layer, data, version, patch, fills, on }) {
     this.known[layer] = undefined;
     if (fills !== this.fills) return;
-    this.sent[layer] = this.patches ? [{ patch }] : [{ data, version }, ...(this.sent[layer] || [])].slice(0, 2);
+    this.sent[layer] = this.patches ? [{ patch }] : [{ data, version, on }, ...(this.sent[layer] || [])].slice(0, 2);
   }
 
   /**

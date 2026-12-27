@@ -101,6 +101,8 @@ The bottom-right corner of the viewport holds painting tools (see
 
 - **Marker** and **Clone stamp**: paint directly onto the map the view shows: base colour, roughness, metallic, AO,
   normal or emissive. Your hand paint on the colour is kept as a layer over later repaints.
+  Painted in two windows at the same time, both paintings are kept. Where both painted the same spot, the later save
+  counts, **Ctrl+Z** included: taking back a stroke there also takes what the other window painted over it.
 - **Mask marker**: paint magenta over what came out wrong. The side panel's button becomes **Render Masked**, with an
   optional **Explain** field for your own words.
   - Qwen-Image repaints just the masked surface, as the viewport's camera sees it, and the result becomes a new step.

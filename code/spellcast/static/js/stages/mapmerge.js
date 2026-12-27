@@ -12,16 +12,17 @@ export function differing(a, b) {
   return n;
 }
 
-/** The one of `maps` that `theirs` was painted on: the one it differs least from (the first of equals). */
+/** The one of `maps` that `theirs` was painted on, the one it differs least from - or all that fit as well -> a list. */
 export function paintedOn(theirs, maps) {
-  if (maps.length === 1) return maps[0];
+  if (maps.length === 1) return maps;
   const counts = maps.map((map) => differing(theirs, map));
-  return maps[counts.indexOf(Math.min(...counts))];
+  return maps.filter((_, i) => counts[i] === Math.min(...counts));
 }
 
 /**
  * What another window painted goes under this one's own strokes, in `now` itself: `now`, the map on this page, and
- * `theirs`, the one in the file, were both painted on `from`. A texel changed in one of them alone is taken from that
+ * `theirs`, the one in the file, were both painted on `from` (paintedOn's list: where it names several, a texel
+ * counts as changed here when one of them says so, there when all do). A texel changed in one alone is taken from that
  * one; one changed in both stays as it is here - or as it is there, where a stroke was taken back here (`back`: 1 for
  * such a texel, a byte per texel; the old colour there is no painting). -> {theirs: texels they changed, both: texels
  * both painted (in different colours), back: texels theirs because of `back`, mine: texels of `now` that the file lacks
@@ -31,8 +32,8 @@ export function takeTheirs(now, from, theirs, back = null) {
   const count = { theirs: 0, both: 0, back: 0, mine: 0 };
   for (let i = 0; i < now.length; i += 4) {
     now[i + 3] = theirs[i + 3];
-    const here = !same(now, from, i);
-    if (!same(theirs, from, i)) {
+    const here = from.some((map) => !same(now, map, i));
+    if (from.every((map) => !same(theirs, map, i))) {
       count.theirs++;
       const yields = here && back?.[i / 4];
       if (here && !same(now, theirs, i)) count[yields ? 'back' : 'both']++;

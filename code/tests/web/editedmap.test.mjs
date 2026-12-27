@@ -123,6 +123,10 @@ function openWindow() {
       assert.ok(s.undo());
       saver.schedule();
     },
+    redo() {
+      assert.ok(s.redo());
+      saver.schedule();
+    },
     save: () => saver.flush(),
     shown: (layer = 'base') => renderer.bytes(s.layer(layer).texture),
   };
@@ -344,6 +348,81 @@ test('saved, but the answer got lost: the next save takes its own strokes for it
   settled(hub, a);
 });
 
+test('a stroke brought back after the save that took it out got no answer is painted again, over another window\'s', async () => {
+  const hub = standInHub();
+  const [a, b] = [openWindow(), openWindow()];
+  b.stroke(A, BLUE);
+  await b.save();
+  b.undo();
+  hub.then = ['lost'];
+  await b.save();
+  a.stroke(A, RED);
+  await a.save();
+  assert.deepEqual(rgb(hub.maps.basecolor, 9, 9), [255, 0, 0]);
+  b.redo();
+  await b.save();
+  assert.deepEqual(rgb(hub.maps.basecolor, 9, 9), [0, 0, 255]);
+  settled(hub, b);
+});
+
+test('a stroke taken back, brought back and taken back again before the save yields to the other window\'s', async () => {
+  const hub = standInHub();
+  const [a, b] = [openWindow(), openWindow()];
+  b.stroke(A, BLUE);
+  await b.save();
+  b.undo();
+  b.redo();
+  b.undo();
+  a.stroke(A, RED);
+  await a.save();
+  await b.save();
+  assert.deepEqual(rgb(hub.maps.basecolor, 9, 9), [255, 0, 0]);
+  settled(hub, b);
+});
+
+test('a save refused before the other window\'s painting was taken in is not looked for in the file after it', async () => {
+  const hub = standInHub();
+  const own = hub.maps.basecolor.slice();
+  const [a, b] = [openWindow(), openWindow()];
+  const spot = { x: 10, y: 8 };
+  a.stroke(spot, RED);
+  const picture = b.shown().slice();
+  for (let y = 30; y < 34; y++) for (let x = 30; x < 34; x++) picture.set([0, 0, 255], (y * TEX + x) * 4);
+  await b.s.putPicture(paintedMap('basecolor'), picture, {});
+  b.saver.schedule();
+  hub.then = [500];
+  await b.save();
+  await a.save();
+  b.stroke(spot, BLUE);
+  b.undo();
+  a.undo();
+  hub.then = ['dead'];
+  await b.save();
+  hub.then = [];
+  a.stroke(B, RED);
+  await a.save();
+  await b.save();
+  assert.deepEqual(rgb(hub.maps.basecolor, 11, 9), rgb(own, 11, 9), 'the stroke taken back stays away');
+  settled(hub, b);
+});
+
+test('while no save gets through, what undos put back is kept up to a limit', async () => {
+  standInHub();
+  const a = openWindow();
+  a.stroke(A, RED);
+  a.s.history.newest.bytes = 100 * 1024 * 1024;           // (as a big one at 4096 px)
+  for (let i = 0; i < 6; i++) {
+    a.undo();
+    a.redo();
+  }
+  assert.equal(a.s.back.base.length, 0, 'brought back: nothing is taken back');
+  a.stroke(B, RED);
+  a.s.history.newest.bytes = 100 * 1024 * 1024;
+  a.undo();
+  a.undo();
+  assert.equal(a.s.back.base.length, 1);
+});
+
 test('a save that never came to the hub is sent again whole, and a hub error is no other window', async () => {
   const hub = standInHub();
   const a = openWindow();
@@ -411,15 +490,15 @@ test('takeTheirs: a texel is of whoever changed it; both: here, or theirs where 
   const theirs = px(1, 2, 1, 2, 2);
   const now = () => px(1, 1, 3, 3, 2);
   const mine = now();
-  assert.deepEqual(takeTheirs(mine, from, theirs), { theirs: 3, both: 1, back: 0, mine: 2 });
+  assert.deepEqual(takeTheirs(mine, [from], theirs), { theirs: 3, both: 1, back: 0, mine: 2 });
   assert.deepEqual([...mine], [...px(1, 2, 3, 3, 2)]);
   const undone = now();
-  assert.deepEqual(takeTheirs(undone, from, theirs, Uint8Array.of(0, 0, 1, 1, 1)), { theirs: 3, both: 0, back: 1, mine: 1 });
+  assert.deepEqual(takeTheirs(undone, [from], theirs, Uint8Array.of(0, 0, 1, 1, 1)), { theirs: 3, both: 0, back: 1, mine: 1 });
   assert.deepEqual([...undone], [...px(1, 2, 3, 2, 2)]);
   const alpha = px(1);
-  assert.deepEqual(takeTheirs(alpha, px(1), px([1, 1, 1, 7])), { theirs: 0, both: 0, back: 0, mine: 0 });
+  assert.deepEqual(takeTheirs(alpha, [px(1)], px([1, 1, 1, 7])), { theirs: 0, both: 0, back: 0, mine: 0 });
   assert.equal(alpha[3], 7);
-  assert.equal(paintedOn(theirs, [from, px(1, 2, 1, 2, 9)])[16], 9, 'the closest one');
+  assert.deepEqual(paintedOn(theirs, [from, px(1, 2, 1, 2, 9)]).map((map) => map[16]), [9], 'the closest one');
 });
 
 test('tiles and cuts of a map whose rows run the other way than the texture\'s', () => {
