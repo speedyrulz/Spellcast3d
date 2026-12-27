@@ -151,6 +151,6 @@ def test_a_painted_prop_baked_again_through_the_hub(page: Page) -> None:
     assert "keeps its painted bake" in ended["errors"][page.pid] and page.bake == before
     assert {p: p.read_bytes() for p in (page.folder / before["glb"]).parent.rglob("*") if p.is_file()} == files
     ended = page.job({"replace_painting": {page.pid: before["painted"]}})
-    assert ended["status"] == "done" and "Not all of your painting was kept" in ended["warnings"][page.pid]
+    assert ended["status"] == "done" and "Your painting was not kept" in ended["warnings"][page.pid]
     assert "painted" not in page.bake and not list(page.folder.glob("projection/*/maps/*.unpainted.png.tmp"))
     assert not list((page.folder / "projection").glob("*.tmp"))
