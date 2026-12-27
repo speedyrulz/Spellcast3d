@@ -57,10 +57,12 @@ Arriving at Retopo makes nothing by itself. The first method's tool starts loadi
 - The panel on the right also has a button for the one prop: **Make it again**, or **Make clean mesh** for a method or
   size it has none of yet. It is there as soon as the prop has a clean mesh, of any method. For a prop without one it
   shows once **Retopo All** has done its work since you opened the project.
-- **Your work by hand is safe.** A mesh you [shaped by hand](#shaping-a-mesh-by-hand-instant-meshes) that would be made
-  again (its 3D model is newer, or the prop now uses another method) is named in a question first, and left out unless you
-  switch it on. When every prop has its clean meshes, **Retopo All again** does the same for shaped meshes and painted
-  bakes. **Make it again** asks too. A shaped mesh left out stays out of date, so Retopo does not let that prop go on to Projection yet.
+- **Your work by hand is safe.** A prop with a mesh you [shaped by hand](#shaping-a-mesh-by-hand-instant-meshes) is
+  named in a question first, and left out unless you switch it on, whenever it would stop using that mesh: it is made
+  again (its 3D model is newer, the prop now uses another method, or its size is made anew), or the new mesh of the
+  prop's only size takes its place. Sizes added beside it, while it stays the picked one of several, ask nothing. When
+  every prop has its clean meshes, **Retopo All again** also names painted bakes. **Make clean mesh** and
+  **Make it again** ask too. A shaped mesh left out stays out of date, so Retopo does not let that prop go on to Projection yet.
 
 ## Picking a mesh
 
@@ -87,6 +89,8 @@ Point at the tile to see why; the panel on the right says what to try. It shows 
 - has **no UVs**, so it can't be baked.
 
 Instant Meshes checks only the UVs. Look at its meshes yourself: no triangle does not mean that they have no holes.
+
+Looked at the picked clean mesh and it is good? Press [**Looks fine**](Getting-Started#looks-fine) under the warning.
 
 The clean mesh you picked is the one that counts. While none is picked, every size counts, and the tile names the ones to
 check. More or fewer vertices than you asked for marks nothing. The mark stops nothing: apart from a mesh without UVs,

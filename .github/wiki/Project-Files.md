@@ -107,7 +107,9 @@ the unreadable file as `project.json.broken`.
 Each entry in `props` has an `id`, `name`, `created`, `draft` flag, `thumbs`, and one block per editable stage. A prop
 you moved or turned also has a `placement` (`{"move": [x, y, z], "turn": [x, y, z, w]}`). Only the saved files use it
 (see [All Pivots](All-Pivots)). So it is with `height_m`, the real-world height in metres; missing or `null` means the
-size as made.
+size as made. `looks_fine` holds the doubts ticked off with [Looks fine](Getting-Started#looks-fine):
+`{"mesh" | "retopo" | "projection": {doubt: stamp of the result it was about}}`. A new result of a stage drops that
+stage's entry; without the field nothing is ticked off.
 
 Each block has `settings` (what you chose) and its results:
 

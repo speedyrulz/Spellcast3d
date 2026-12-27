@@ -65,6 +65,12 @@ Spellcast3D reopens the last project you had open.
   check (the yellow triangle) or wait for your pick. Props that are not made yet, queued or being made don't count.
   **Next** or the **N** key selects the next one after the selected prop, round to the top again. The line is gone when
   there are none.
+
+  <a id="looks-fine"></a>**Looks fine.** Looked at a result with a yellow triangle and it is good? Press **Looks fine**
+  beside the warning, in the panel on the right. The prop is no longer counted, its tile shows the green check, **Next**
+  skips it and the Export page no longer lists that doubt. **Show again** takes it back. The tick is for that result:
+  making it again, importing another or picking another clean mesh ends it, and a new doubt is marked as usual. Failed
+  and out-of-date results, and props waiting for your pick, can't be ticked off.
 - **Workbench (right).** The selected prop in the current stage.
 - **Call to action (bottom left).** The big warm button, for example **Generate 3D ↓**, goes down to the next
   stage.

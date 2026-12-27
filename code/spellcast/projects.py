@@ -488,6 +488,36 @@ def _check_paintable(kind: str) -> None:
         raise ProjectError(f"Only these maps can be painted: {', '.join(PAINTED_MAPS)}.", 422)
 
 
+# The stages whose doubts "Looks fine" ticks off (the page: stages/looksfine.js). prop.looks_fine keeps them,
+# {stage: {doubt id: a stamp of the result it was about}}.
+LOOKS_FINE_STAGES = ("mesh", "retopo", "projection")
+
+
+def _is_ticks(ticks: Any) -> bool:
+    return isinstance(ticks, dict) and len(ticks) <= 64 and all(
+        isinstance(key, str) and 0 < len(key) <= 40 and isinstance(of, str) and 0 < len(of) <= 64
+        for key, of in ticks.items())
+
+
+def check_looks_fine(value: Any) -> dict[str, Any]:
+    """A change of prop.looks_fine: {stage: the doubts ticked off, or null to take them back}."""
+    if not isinstance(value, dict) or not all(
+            stage in LOOKS_FINE_STAGES and (ticks is None or _is_ticks(ticks)) for stage, ticks in value.items()):
+        raise ProjectError("That could not be ticked off. Reload the page and try again.")
+    return value
+
+
+def _set_looks_fine(prop: dict[str, Any], changes: Mapping[str, Any]) -> None:
+    """`changes` (check_looks_fine) into the prop: a stage with nothing ticked is left out, as the field is."""
+    kept = prop.get("looks_fine") if isinstance(prop.get("looks_fine"), dict) else {}
+    kept = {stage: ticks for stage, ticks in {**kept, **changes}.items()
+            if stage in LOOKS_FINE_STAGES and ticks and _is_ticks(ticks)}
+    if kept:
+        prop["looks_fine"] = kept
+    else:
+        prop.pop("looks_fine", None)
+
+
 def retopo_method(settings: Any) -> str:
     """The retopology method retopo.settings choose (DEFAULT_RETOPO_METHOD when they name none that exists)."""
     method = settings.get("method") if isinstance(settings, dict) else None
@@ -1240,6 +1270,10 @@ def _variants_patch(block: dict[str, Any], patch: dict[str, Any]) -> dict[str, A
     return {**rest, "variants": variants, "obj": used["obj"], "stats": used.get("stats"), "accepted": accepted}
 
 
+# A clean mesh kept with the Accept of Instant Meshes' viewer has this name (server.py imesh_save; rules.js SHAPED_OBJ).
+SHAPED_OBJ = "retopo/retopo.obj"
+
+
 def _use_the_only_size(prop: dict[str, Any]) -> None:
     """A prop that asks for one size and has its clean mesh, up to date, uses that one, picked: there is nothing for
     the artist to choose (a job's result says so itself, _variants_patch; this is for sizes or a method saved since,
@@ -1912,8 +1946,10 @@ def _normalize(data: dict[str, Any], folder_name: str) -> dict[str, Any]:
             prop[stage] = block
         for stage, _tool in paths.STAGES:
             prop.setdefault(stage, {})
+        _set_looks_fine(prop, {})
         lods.note_size(prop)
-        _use_the_only_size(prop)
+        if not (prop["retopo"].get("accepted") is True and prop["retopo"].get("obj") == SHAPED_OBJ):
+            _use_the_only_size(prop)        # (one shaped by hand and accepted stays, whatever its size)
         _drop_stale_thumb(prop)
     # A draft that has its picture is a prop: the page before auto-pack left that step to the artist.
     for prop in [p for p in data["props"] if p["draft"] and p["images"].get("chosen")]:
@@ -2258,14 +2294,16 @@ class ProjectStore:
         prop has gets a number, which the answer says (_name_of_its_own). The retopo method, sizes and
         LATO.2's and TriFlow's numbers are checked (check_retopo_settings), and so are Qwen-Image's settings
         (check_images_settings) and the 3D geometry (check_mesh_settings). placement: where the prop's model stands
-        in its saved files (check_placement; null: as it was made); height_m: how tall it is in them (check_height)."""
+        in its saved files (check_placement; null: as it was made); height_m: how tall it is in them (check_height).
+        looks_fine: the doubts of a stage's result the artist ticked off (check_looks_fine)."""
         if not isinstance(changes, dict):
             raise ProjectError("Prop changes must be sent as a JSON object.")
         settings: dict[str, dict[str, Any]] = {}
         placement = check_placement(changes.get("placement"))
         height_m = check_height(changes.get("height_m"))
+        looks_fine = check_looks_fine(changes.get("looks_fine", {}))
         for key, value in changes.items():
-            if key in ("placement", "height_m"):
+            if key in ("placement", "height_m", "looks_fine"):
                 continue
             if key == "name":
                 if not isinstance(value, str):
@@ -2292,6 +2330,8 @@ class ProjectStore:
                     prop["placement"] = placement
                 elif key == "height_m":
                     prop["height_m"] = height_m
+                elif key == "looks_fine":
+                    _set_looks_fine(prop, looks_fine)
                 elif key == "name":
                     if not value.strip() and not prop["draft"]:
                         raise ProjectError("Please give the prop a name.")
@@ -2753,6 +2793,8 @@ class ProjectStore:
                     else FIRST_RETOPO_METHOD
             elif stage == "mesh" and "glb" in patch:
                 _made_from_older_model(prop)
+            if (stage in ("mesh", "projection") and "glb" in patch) or (stage == "retopo" and "obj" in patch):
+                _set_looks_fine(prop, {stage: None})      # another result: nobody has looked at it
             if _THUMB_SOURCE.get(stage) in patch:
                 prop["thumbs"].pop(stage, None)
             if stage == "images" and prop["draft"] and block.get("chosen"):

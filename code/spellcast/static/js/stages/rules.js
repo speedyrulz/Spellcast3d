@@ -462,6 +462,43 @@ export function retopoPlan(boxes, deps, { again = false } = {}) {
     .filter(([, ids]) => ids.length);
 }
 
+/** A clean mesh kept with the Accept of Instant Meshes' viewer is saved under this name (server.py imesh_save). */
+export const SHAPED_OBJ = 'retopo/retopo.obj';
+
+/**
+ * A Retopo job of the prop, as things are now, would make it stop using the clean mesh shaped by hand: that one is
+ * made anew or dropped, or the prop uses another one afterwards. Sizes only added beside it, while it stays the picked
+ * one of several, do neither. Follows the job's sizes (adapters/variants.to_make) and projects._variants_patch.
+ * pending(stage, prop): as carryPlan's.
+ */
+export function retopoDropsShaped(box, pending = () => false) {
+  const { obj, variants = [], source, method, stale, accepted } = box?.retopo || {};
+  const shaped = variants.find((v) => v.obj === SHAPED_OBJ);
+  const sizes = retopoSizes(box);
+  if (!shaped || !sizes.length) return false;
+  const newModel = pending('mesh', box);
+  const missing = newModel ? [] : retopoMissing(box);
+  const made = missing.length ? missing : sizes;
+  // (the new ones join those it has only when they are of the same 3D model and method; else they replace them all)
+  const joins = !newModel && !!obj && !stale && source === box.mesh?.glb && (method || 'imesh') === retopoMethod(box);
+  if (!joins || made.includes(shaped.size)) return true;
+  if (obj !== shaped.obj) return false;       // (it uses another one already)
+  if (sizes.length === 1 && made.includes(sizes[0])) return true;    // the new one of its only size is picked
+  // (nothing picked: the prop uses the one of its first size)
+  return !accepted && sizes.find((size) => made.includes(size) || retopoVariant(box, size)) !== shaped.size;
+}
+
+/**
+ * The prop's own bake was made with another Texture size or Quality than the prop has now (stats.resolution and
+ * stats.supersample: spellbake). A bake that does not say is not "changed".
+ */
+export function bakeSettingsChanged(box) {
+  const { glb, stats, settings } = box?.projection || {};
+  const differs = (made, now) => typeof made === 'number' && made !== Number(now);
+  return !!glb && (differs(stats?.resolution, settings?.texture_size ?? 4096)
+    || differs(stats?.supersample, settings?.quality ?? 2));
+}
+
 /**
  * The clean meshes stay with the prop while it is set to another method (retopo.kept[method]), so going back to
  * its method shows them again without making them again: only those whose every variant has fewer vertices than

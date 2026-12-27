@@ -64,7 +64,8 @@ and the settings fold away.
 
 A bake stays as it was made. When you change **Texture size** or **Quality** afterwards, the panel says so, for
 example *Baked at 4K, now set to 1K: bake again to use it*, and the [export check](#check-these-props) names the prop.
-The tile stays green, and **Bake N props** and the night run don't bake it again: press **Bake again** for that prop.
+The tile stays green, and **Bake N props** doesn't bake it again: press **Bake again** for that prop, or switch that on in
+the question of a [night run](Stage-2-3D#night-run).
 One case is not listed: a 2K bake of a prop set to 4K, because opening a project from before 4K became the default
 changes a 2K setting to 4K once.
 
@@ -89,6 +90,9 @@ at the tile to read why. It shows when, in the bake or one of its [LODs](#lods):
 
 The prop still counts as done and can be saved. Painting over the spots doesn't remove the triangle; only a new bake
 does. Bakes from old versions that saved no such numbers are not marked.
+
+The panel on the right says the same, with [**Looks fine**](Getting-Started#looks-fine) under it: press it once you have
+looked and the bake is good.
 
 ## LODs
 
