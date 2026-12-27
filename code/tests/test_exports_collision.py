@@ -62,7 +62,7 @@ def client(store: ProjectStore, tmp_path: Path) -> Any:
 
 
 def _pick(store: ProjectStore, engine: str | None, collision: bool = True) -> None:
-    export = {"engine": engine, "collision": collision}
+    export = {"engine": engine, "collision": collision, "high": True}
     assert store.patch_project("P", {"export": export})["export"] == export
 
 
@@ -295,27 +295,27 @@ def test_it_is_kept_with_the_engine_and_each_key_alone(client: TestClient, store
         assert answer.status_code == 200, answer.text
         return answer.json()["export"]
 
-    assert store.get_project("P")["export"] == {"engine": None, "collision": False}, "off until it is asked for"
-    assert patched(collision=True) == {"engine": None, "collision": True}
-    assert patched(engine="godot") == {"engine": "godot", "collision": True}
-    assert patched(engine="blender") == {"engine": "blender", "collision": True}, "kept for the next engine"
-    assert patched(collision=False) == {"engine": "blender", "collision": False}
-    assert patched(engine="unity", collision=True) == patched() == {"engine": "unity", "collision": True}
+    assert store.get_project("P")["export"] == {"engine": None, "collision": False, "high": True}, "off until it is asked for"
+    assert patched(collision=True) == {"engine": None, "collision": True, "high": True}
+    assert patched(engine="godot") == {"engine": "godot", "collision": True, "high": True}
+    assert patched(engine="blender") == {"engine": "blender", "collision": True, "high": True}, "kept for the next engine"
+    assert patched(collision=False) == {"engine": "blender", "collision": False, "high": True}
+    assert patched(engine="unity", collision=True) == patched() == {"engine": "unity", "collision": True, "high": True}
     before = store.get_project("P")
     for wrong in (1, 0, 1.0, None, "true", "", "unity", [], [True], {}):
         answer = client.patch("/api/projects/P", json={"export": {"engine": "godot", "collision": wrong}})
         assert answer.status_code == 400, wrong
         assert "collision" in answer.json()["detail"] and "Unreal, Unity, Godot or Blender" in answer.json()["detail"]
     assert store.get_project("P") == before
-    assert ProjectStore(store.root).get_project("P")["export"] == {"engine": "unity", "collision": True}
+    assert ProjectStore(store.root).get_project("P")["export"] == {"engine": "unity", "collision": True, "high": True}
 
 
 @pytest.mark.parametrize("kept", [1, 0, 1.0, None, "true", [], {}])
 def test_a_hand_edited_one_is_off(store: ProjectStore, kept: Any) -> None:
     file = store.project_dir("P") / projects.PROJECT_FILE
-    for export, read in (({"engine": "unity", "collision": kept}, {"engine": "unity", "collision": False}),
-                         ({"engine": "unity"}, {"engine": "unity", "collision": False}),
-                         ({"engine": kept, "collision": True}, {"engine": None, "collision": True})):
+    for export, read in (({"engine": "unity", "collision": kept}, {"engine": "unity", "collision": False, "high": True}),
+                         ({"engine": "unity"}, {"engine": "unity", "collision": False, "high": True}),
+                         ({"engine": kept, "collision": True, "high": True}, {"engine": None, "collision": True, "high": True})):
         data = json.loads(file.read_text(encoding="utf-8"))
         file.write_text(json.dumps({**data, "export": export}), encoding="utf-8")
         shown = store.get_project("P")["export"]
@@ -339,7 +339,7 @@ def test_one_saving_can_name_it(client: TestClient, store: ProjectStore, convert
     _pick(store, "unity")
     assert "L_Crate_collision.fbx" in saved() and "L_Crate_collision.fbx" in saved(engine="unity")
     assert "L_Crate_collision.fbx" not in saved(engine="unity", collision=False)
-    assert store.get_project("P")["export"] == {"engine": "unity", "collision": True}
+    assert store.get_project("P")["export"] == {"engine": "unity", "collision": True, "high": True}
     answer = client.post("/api/projects/P/export-all", json={"props": [pid], "export": {"collision": 1}})
     assert answer.status_code == 400 and "collision" in answer.json()["detail"]
     one = client.post(f"/api/projects/P/props/{pid}/export", json={"stage": "projection", "format": "fbx"}).json()
@@ -352,4 +352,4 @@ def test_it_survives_a_backup(store: ProjectStore, tmp_path: Path) -> None:
     made = projectzip.pack(store, "P", Transfer("backup", "P"))
     other = ProjectStore(tmp_path / "other", tmp_path / "other_exports")
     projectzip.unpack(other, Path(made["path"]), Transfer("open"))
-    assert other.get_project("P")["export"] == {"engine": "godot", "collision": True}
+    assert other.get_project("P")["export"] == {"engine": "godot", "collision": True, "high": True}

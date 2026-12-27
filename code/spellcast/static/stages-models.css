@@ -55,6 +55,16 @@
 .ex-box > .progress { width: 100%; }
 .ex-problems { margin: 0; padding-left: 18px; color: var(--warn); font-size: 12.5px; line-height: 1.45; }
 .ex-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+/* The props worth a look (exportcheck.js): a line per reason, each name a button. */
+.ex-check { font-size: 12.5px; line-height: 1.55; color: var(--text-2); overflow-wrap: anywhere; }
+.ex-check-title { display: flex; align-items: center; gap: 7px; font-weight: 650; color: var(--text); }
+.ex-check-title > .icon { width: 16px; height: 16px; color: var(--warn); }
+.ex-check-list { margin: 4px 0 0; padding-left: 18px; }
+.ex-check-name, .ex-check-more {
+  padding: 0; border: 0; background: none; font: inherit; color: var(--accent-2); cursor: pointer; text-align: left;
+}
+.ex-check-name:hover, .ex-check-more:hover { text-decoration: underline; }
+.ex-check-more { color: var(--text-3); }
 /* The game folder's row on it (gamefolder.js). */
 .gf-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
 .gf-path { font-size: 12.5px; color: var(--text); }

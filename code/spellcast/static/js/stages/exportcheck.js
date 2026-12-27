@@ -1,0 +1,100 @@
+// The Export page's check (export.js): Export all saves what each prop has, an out-of-date bake too, so this names the
+// props worth a look, grouped by reason, the worst first. It only reads and never holds the saving back. A click on a
+// name goes to that prop in the stage that fixes it. Nothing shows while all is well. The rules are the other stages'
+// own (rules.js, bakedoubt.js).
+
+import { h, plural } from '../dom.js';
+import { icon } from '../icons.js';
+import { emit, projectId } from '../store.js';
+import { bakeDoubt } from './bakedoubt.js';
+import { bakeFresh, finishedStage, lodsMissing, retopoFresh, retopoSkipped, tileable } from './rules.js';
+
+// The names a group shows before "and N more" (one more name than this is shown rather than cut).
+const SHOWN = 3;
+
+/** The prop's bake is out of date, and Export all saves it all the same. */
+export const bakeOld = (p) => !tileable(p) && !retopoSkipped(p) && !!p.projection?.glb && !bakeFresh(p);
+
+/** The saving's warnings already name a LOD of the prop that was not saved (the hub's exports.py words it). */
+const lodsSaid = (p, warnings) => warnings.some((w) => w.startsWith(`${p.name}: L_`) && /_LOD\d+ \(.*was not saved/.test(w));
+
+/** Where a clean mesh gets baked: Projection, or first Retopo while the clean mesh can't be baked. */
+const bakeStage = (p) => (retopoFresh(p) && p.retopo.stats?.has_uv !== false ? 'projection' : 'retopo');
+
+const baked = (p) => !retopoSkipped(p) && !!p.projection?.glb;
+
+const REASONS = [
+  { id: 'old', words: 'Bake out of date', has: bakeOld, stage: bakeStage },
+  {
+    id: 'unbaked', words: 'Clean mesh, but no bake', stage: bakeStage,
+    has: (p) => !retopoSkipped(p) && !p.projection?.glb && !!p.retopo?.obj,
+  },
+  {
+    id: 'lods', words: 'LODs missing', stage: () => 'projection',
+    has: (p, warnings) => baked(p) && bakeFresh(p) && lodsMissing(p).length > 0 && !lodsSaid(p, warnings),
+  },
+  { id: 'doubt', words: 'Baked, but check it', stage: () => 'projection', has: (p) => baked(p) && bakeFresh(p) && !!bakeDoubt(p) },
+];
+
+// "project/reason": the lists the artist opened (kept while the page is built anew for another prop)
+const open = new Set();
+
+const STAGE_WORDS = { retopo: 'Retopo', projection: 'Projection', export: 'Export' };
+
+/**
+ * What is worth a look among `boxes` (props) before their saved files are used: [{id, words, props: [{id, name,
+ * stage: the one that fixes it}]}], the worst reason first, empty groups left out. Only props Export all saves, and no
+ * tileable textures. warnings: the saving's own, which are not said again. The last group: props without a real-world
+ * height while others have one (its box is on the Export page).
+ */
+export function exportCheck(boxes, warnings = []) {
+  const saved = boxes.filter((p) => !tileable(p) && finishedStage(p));
+  const entry = (stageOf) => (p) => ({ id: p.id, name: p.name, stage: stageOf(p) });
+  const groups = REASONS.map(({ id, words, has, stage }) => ({
+    id, words, props: saved.filter((p) => has(p, warnings)).map(entry(stage)),
+  }));
+  const bare = saved.filter((p) => p.height_m == null);
+  groups.push({
+    id: 'height', words: 'No real-world height, unlike the others',
+    props: bare.length < saved.length ? bare.map(entry(() => 'export')) : [],
+  });
+  return groups.filter((group) => group.props.length);
+}
+
+/** The check's box for the Export page's panel: its element, with sync(boxes, warnings). Hidden while all is well. */
+export function exportCheckBox() {
+  const list = h('ul', { class: 'ex-check-list' });
+  const el = h('div', { class: 'ex-check', hidden: true },
+    h('div', { class: 'ex-check-title' }, icon('alert'), 'Check these props'), list);
+  let last = [[], []];
+  let drawn = '';
+
+  function line({ id, words, props }) {
+    const key = `${projectId()}/${id}`;
+    const all = open.has(key) || props.length <= SHOWN + 1;
+    const names = (all ? props : props.slice(0, SHOWN)).flatMap((p, i) => [i ? ', ' : '', h('button', {
+      type: 'button', class: 'ex-check-name', title: `Show it in ${STAGE_WORDS[p.stage]}`,
+      onclick: () => emit('goto', { stage: p.stage, select: p.id }),
+    }, p.name)]);
+    const more = all ? null : h('button', {
+      type: 'button', class: 'ex-check-more', title: `Show all ${plural(props.length, 'prop')}`,
+      onclick: () => {
+        open.add(key);
+        el.sync(...last);
+      },
+    }, `and ${props.length - SHOWN} more`);
+    return h('li', null, h('b', null, `${words}: `), ...names, more ? ' ' : '', more);
+  }
+
+  el.sync = (boxes, warnings = []) => {
+    last = [boxes, warnings];
+    const groups = exportCheck(boxes, warnings);
+    // Drawn again only when something changed: the page draws itself often, and a redraw loses the keyboard's place.
+    const key = JSON.stringify([projectId(), groups, [...open]]);
+    if (key === drawn) return;
+    drawn = key;
+    el.hidden = !groups.length;
+    list.replaceChildren(...groups.map(line));
+  };
+  return el;
+}

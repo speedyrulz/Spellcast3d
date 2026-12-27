@@ -1161,7 +1161,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
                          body: dict[str, Any] | None = Body(None)) -> dict[str, Any]:
         """Both versions of every prop - its low poly (the bake, else the retopo) as L_ files and its high poly as
         H_ files - into the project's export folder, each prop in its own folder there - or {"props": [prop ids]}
-        those alone (the Export page saves them one by one, to say how far it is); {"export": {"engine", "collision"}}
+        those alone (the Export page saves them one by one, to say how far it is); {"export": {"engine", "collision", "high"}}
         is what they are saved for, each key given instead of the project's own (one saving stays the same to its last
         prop, whatever another tab picks meanwhile) -> {"folder", "folder_path", "files", "props", "opened": false,
         "warnings"}. The folder is not opened: the Export page has the button that opens it.
