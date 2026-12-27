@@ -28,7 +28,8 @@ opened the project.
 
 A yellow **warning triangle** on a tile, in place of the green check, means the model is made but **may be stretched**:
 the hidden side was hard to guess. Turn the model round before you go on. If it is stretched, try another **Seed**, or
-add more views, and press **Make 3D again**.
+add more views, and press **Make 3D again**. If it is fine as it is, press [**Looks fine**](Getting-Started#looks-fine)
+under the warning.
 
 ### Night run
 
@@ -36,7 +37,7 @@ add more views, and press **Make 3D again**.
 you. It first shows how many props each step works on, and which props are left out and why. Nothing starts until you
 press **Start**.
 
-- It makes only what is **missing or out of date**.
+- It makes only what is **missing or out of date**, unless you switch on the bakes with changed settings (below).
 - It never replaces your work by hand: such a prop is left out and named. A painted bake is made again only if the new
   one [keeps your painting](Stage-5-Projection-and-Export#baking-a-painted-prop-again).
 - Left out as well: tileable textures and props without a picture.
@@ -46,6 +47,11 @@ press **Start**.
   then the size of its last bake counts.) A pick you make while the run is on its way counts instead. If the size can't
   be made, the prop is not baked in another one, and its tile in Projection says why. With the switch off, these props
   stop after Retopo until you pick a size.
+- **Changed bake settings**: a second switch, **off** at first, also bakes again the props that are up to date but whose
+  **Texture size** or **Quality** you changed since their bake. It is there only when there is such a prop, and names
+  them. What you painted goes onto the new bake; a prop whose painting can't be kept keeps its bake and is named, also
+  while the switch is off. A bake that doesn't say what it was made with counts as unchanged, and so does a 2K bake of a
+  prop set to 4K ([why](Stage-5-Projection-and-Export)).
 - **LODs** follow the size that is baked. If you add a smaller size to a prop that is baked already, with LODs on, only
   the new LOD is baked, also when a Retopo job for that size is waiting already. The bake and what you painted on it stay.
 - If an **older Retopo or Projection job** of a prop is still waiting or running, and the run would have to do that step

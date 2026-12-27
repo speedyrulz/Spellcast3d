@@ -10,6 +10,7 @@ import {
   omniOwn, omniStatus, omniTakeOff, omniTakenOff, omniTextured, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh,
   omnitextureUsed, paintingLost, toolOf, viewsAside,
   tileable, viewsSignature,
+  bakeSettingsChanged, retopoDropsShaped,
   warmAsk,
 } from '../../spellcast/static/js/stages/rules.js';
 
@@ -758,4 +759,41 @@ test('what was painted on a bake goes with it wherever the next one has the same
   assert.equal(paintingLost(prop(), (s) => s === 'omnitexture'), '');
   // Nothing painted, or no bake: nothing to lose.
   assert.deepEqual([prop({ painted: undefined, painted_maps: undefined }), prop({ glb: null }), {}, null].map((b) => paintingLost(b)), ['', '', '', '']);
+});
+
+test('a Retopo job drops a shaped mesh only where the prop stops using it, or it is made anew or left out', () => {
+  const v = (size, obj = `retopo/${size}k/retopo.obj`) => ({ size, obj });
+  const shaped = v(3, 'retopo/retopo.obj');
+  const box = (sizes, more = {}) => ({ mesh: { glb: 'mesh/mesh.glb' }, retopo: { obj: shaped.obj, source: 'mesh/mesh.glb', method: 'imesh',
+    accepted: true, settings: { method: 'imesh', sizes }, variants: [shaped], ...more } });
+  const newModel = (stage) => stage === 'mesh';
+  assert.equal(retopoDropsShaped(box([2])), true);                  // the new mesh of its only size is picked
+  assert.equal(retopoDropsShaped(box([3])), true);                  // made anew, in its own size
+  assert.equal(retopoDropsShaped(box([2, 4])), false);              // added beside it: it stays picked
+  assert.equal(retopoDropsShaped(box([2, 3])), false);              // only the 2k is missing
+  assert.equal(retopoDropsShaped(box([2, 4], { variants: [shaped, v(2), v(4)] })), false);   // made again, 3k is none of them
+  assert.equal(retopoDropsShaped(box([3, 4], { variants: [shaped, v(4)] })), true);    // "again": its own size is made anew
+  assert.equal(retopoDropsShaped(box([1, 4], { variants: [shaped, v(4)] })), false);   // only the 1k is missing
+  assert.equal(retopoDropsShaped(box([3, 4], { variants: [shaped] })), false);
+  assert.equal(retopoDropsShaped(box([2, 4], { accepted: false })), true);     // nothing picked: the first size is used
+  assert.equal(retopoDropsShaped(box([2, 4], { stale: true })), true);
+  assert.equal(retopoDropsShaped(box([2, 4], { source: null })), true);        // (the new ones replace them all)
+  assert.equal(retopoDropsShaped(box([2, 4], { settings: { method: 'triflow', sizes: [2, 4] } })), true);
+  assert.equal(retopoDropsShaped(box([2, 4]), newModel), true);
+  assert.equal(retopoDropsShaped(box([2], { obj: 'retopo/2k/retopo.obj', variants: [shaped, v(2)] })), false);   // uses another
+  assert.equal(retopoDropsShaped(box([])), false);
+  assert.equal(retopoDropsShaped(box([2], { variants: [v(3)], obj: 'retopo/3k/retopo.obj' })), false);           // nothing shaped
+});
+
+test('bake settings count as changed only where the bake says what it was made with', () => {
+  const box = (stats, settings = {}, glb = 'a.glb') => ({ projection: { glb, stats, settings } });
+  const made = { resolution: 4096, supersample: 2 };
+  assert.equal(bakeSettingsChanged(box(made)), false);
+  assert.equal(bakeSettingsChanged(box(made, { texture_size: 4096, quality: 2 })), false);
+  assert.equal(bakeSettingsChanged(box(made, { texture_size: 2048 })), true);
+  assert.equal(bakeSettingsChanged(box(made, { quality: 3 })), true);
+  assert.equal(bakeSettingsChanged(box({ resolution: 1024, supersample: 2 })), true);    // the default is 4K
+  assert.equal(bakeSettingsChanged(box({ resolution: 2048, supersample: 2 })), false);   // (may be an old project's 2K default)
+  assert.equal(bakeSettingsChanged(box({}, { texture_size: 512, quality: 1 })), false);
+  assert.equal(bakeSettingsChanged(box(made, { quality: 3 }, null)), false);
 });

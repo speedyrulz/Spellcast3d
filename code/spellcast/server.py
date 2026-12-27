@@ -40,7 +40,7 @@ from .projects import (MAX_IMAGE_UPLOADS, MAX_IMPORT_FILES, MAX_MODEL_UPLOAD_BYT
                        MAX_REFERENCES, MAX_SHAPE_VERTICES, MAX_THUMB_BYTES, MAX_UPLOAD_BYTES, MAX_VIEWPORT_BYTES,
                        REFINE_SIDES, ProjectError,
                        ProjectStore, box_name_from_file, save_model_files, omnitexture_fresh, omnitexture_own,
-                       retopo_size_of, too_many_references)
+                       SHAPED_OBJ, retopo_size_of, too_many_references)
 from .settings import SettingsError, SettingsStore
 
 log = logging.getLogger(__name__)
@@ -1847,7 +1847,7 @@ def create_app(adapters: dict[str, ToolAdapter] | None = None, *,
             # Same stats keys as a job's clean mesh, so the page shows e.g. a "saved without UVs" warning.
             stats = {k: result[k] for k in ("vertices", "faces", "has_uv", "seconds", "warning") if k in result}
             size = retopo_size_of(stats.get("vertices"))
-            patch: dict[str, Any] = {"variants": [{"size": size, "obj": "retopo/retopo.obj", "stats": stats}],
+            patch: dict[str, Any] = {"variants": [{"size": size, "obj": SHAPED_OBJ, "stats": stats}],
                                      "picked": size, "method": paths.IMESH, "source": source, "saved_from": "viewer"}
             if result.get("settings"):
                 patch["settings"] = {**prop["retopo"]["settings"], **result["settings"]}

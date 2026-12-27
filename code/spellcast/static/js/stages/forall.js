@@ -17,7 +17,7 @@ import { liveDeps, modelHeld, texturesOn } from './common.js';
 import { agreeToHi3d } from './hi3d.js';
 import {
   DEFAULT_DETAIL, effectiveViews, meshPlan, paintingLost, planCount, refinedModels, retopoBoxes, retopoFresh, retopoPlan, retopoSizeName,
-  retopoSizes, retopoSkipped, retopoUnpicked, tileable,
+  retopoSizes, retopoSkipped, retopoUnpicked, SHAPED_OBJ, tileable,
 } from './rules.js';
 
 /**
@@ -42,8 +42,7 @@ const onOff = (on) => (on ? 'on' : 'off');
 export const painted = (p) => !!p.projection?.painted;
 /** Baking the prop again would lose what was painted on its bake (rules.paintingLost). */
 const losesPainting = (p) => paintingLost(p, liveDeps().pending) !== '';
-// A clean mesh kept with the Accept of Instant Meshes' viewer (server.py saves it under this name).
-const shapedIn = (made) => (made?.variants || []).some((v) => v.obj === 'retopo/retopo.obj');
+const shapedIn = (made) => (made?.variants || []).some((v) => v.obj === SHAPED_OBJ);
 export const handShaped = (p) => shapedIn(p.retopo);
 // (one set aside while the prop is on another method: a new 3D model puts it out of date too)
 const handShapedOnce = (p) => handShaped(p) || Object.values(p.retopo?.kept || {}).some(shapedIn);

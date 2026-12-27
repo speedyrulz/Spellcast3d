@@ -39,7 +39,8 @@ import { mayMakeOne, sparingHandWork } from './handmade.js';
 import { nightButton } from './onego.js';
 import { heldBy } from './goon.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
-import { mayBeStretched } from './modeldoubt.js';
+import { looksFineLine } from './looksfineline.js';
+import { mayBeStretched, meshTicks } from './modeldoubt.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
@@ -377,6 +378,7 @@ function buildProp(prop) {
   // wait on another picture, and the multi-view models several views need (a one-time download).
   const madeNote = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), h('span'));
   const frontNote = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), h('span', null, NO_FRONT));
+  const looks = looksFineLine('mesh');     // under the tool's words about the model
   const asideNote = h('div', { class: 'sv-mv-note', hidden: true }, icon('info'), h('span'));
   const smallNote = h('div', { class: 'sv-mv-note', hidden: true }, icon('info'), h('span'));
   const mvText = h('span');
@@ -402,7 +404,7 @@ function buildProp(prop) {
   const error = errorLine('mesh');
   const foot = h('div', { class: 'sv-foot' }, error, gate, exports, makeBtn);
   const side = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, madeNote, frontNote, asideNote, smallNote, mvNote, settingsGroup, maps),
+    h('div', { class: 'sv-side-scroll' }, heading, madeNote, looks.el, frontNote, asideNote, smallNote, mvNote, settingsGroup, maps),
     foot);
   const el = h('div', { class: 'sv sv-mesh' }, media, side);
 
@@ -446,6 +448,7 @@ function buildProp(prop) {
     const warning = ((mv?.available || !mvNote.hidden ? made?.warning?.replace(FRONT_ONLY, '') : made?.warning) || '').trim();
     madeNote.hidden = !warning;
     madeNote.lastChild.textContent = warning;
+    looks.sync(p, status(p).state === 'done' ? meshTicks(p) : []);
     frontNote.hidden = !several || views.some((v) => v.view === 'front');
     // Only for views on pictures the prop still has (rules.viewsAside): never for a picture that just has none.
     const aside = asideHint(p.images);

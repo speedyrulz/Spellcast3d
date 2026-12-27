@@ -831,6 +831,33 @@ test('"Retopo All again" names shaped meshes and painted bakes', async () => {
   assert.deepEqual(sent(), [['retopo', ['Barrel']]]);
 });
 
+test('"Retopo All" and the panel ask before a shaped mesh makes way for the new one of a prop\'s only size', async () => {
+  // shaped in Instant Meshes' viewer: the mesh stands for 3k, the prop asks for 2k, so 2k is "missing"
+  const byHand = () => prop('Chest', { retopo: { ...shaped, variants: [{ size: 3, obj: 'retopo/retopo.obj', stats: { has_uv: true } }],
+    settings: { method: 'imesh', sizes: [2] } } });
+  await go(RETOPO, [prop('New', { retopo: { obj: null, variants: [] } }), byHand()], 'rt-go');
+  assert.match(words(), /Also Chest, which you shaped by hand/);
+  assert.match(words(), /What you shaped is replaced, or the prop uses a new clean mesh instead\./);
+  await press('Retopologize 1 prop');
+  assert.deepEqual(sent(), [['retopo', ['New']]]);
+  await goOne(RETOPO, [byHand()], 'Make clean mesh');
+  assert.match(words(), /Make these clean meshes again\?.*Chest is a prop you shaped by hand\./);
+  await press('Cancel');
+  assert.deepEqual(hub.jobs, []);
+});
+
+test('"Retopo All again" does not name a shaped mesh that stays picked beside the sizes made again', async () => {
+  const kept = prop('Chest', { retopo: { ...shaped, variants: [...shaped.variants, { size: 4, obj: 'retopo/4k/retopo.obj', stats: { has_uv: true } }],
+    settings: { method: 'imesh', sizes: [2, 4] } } });
+  // (its shaped one is of a size it no longer asks for)
+  kept.retopo.settings.sizes = [1, 4];
+  kept.retopo.variants.push({ size: 1, obj: 'retopo/1k/retopo.obj', stats: { has_uv: true } });
+  await go(RETOPO, [kept], 'rt-go');
+  assert.doesNotMatch(words(), /shaped by hand/);
+  await press('Make them again');
+  assert.deepEqual(sent(), [['retopo', ['Chest']]]);
+});
+
 test('the bakes of every prop name the painted ones; one painted elsewhere while the question is open is not baked', async () => {
   const unbaked = { projection: { glb: null } };
   const props = () => [prop('New', unbaked), prop('Other', unbaked), prop('Lamp', { projection: { painted: '1', stale: true } })];
@@ -1324,6 +1351,83 @@ test('Night run: a prop left out for its older bake job is not said to have no c
   assert.match(words(), /Left out: a \(being worked on: press Night run again when that is done\)\./);
   assert.ok(!/No clean mesh/.test(words()));
   await press('Cancel');
+});
+
+const made4k = (extra = {}) => ({ glb: 'projection/bake_001/projection.glb', stats: { resolution: 4096, supersample: 2 }, ...extra });
+
+test('night run: bakes made with another Texture size or Quality are baked again only when that is switched on', () => {
+  const boxes = [
+    prop('size', { projection: made4k({ settings: { texture_size: 2048 } }) }),
+    prop('quality', { projection: made4k({ settings: { quality: 3 } }) }),
+    prop('same', { projection: made4k() }), prop('silent', { projection: { settings: { texture_size: 512, quality: 1 } } }),
+    prop('painted', { projection: kept({ stats: { resolution: 4096, supersample: 2 }, settings: { texture_size: 512 } }) }),
+    prop('lods', { retopo: twoSizes({ obj: 'retopo/4k/triflow.obj' }), projection: { settings: { lods: true } } }),
+    prop('old', { projection: made4k({ stats: { resolution: 2048, supersample: 2 } }) }),
+  ];
+  const off = nightPlan(boxes, night);
+  assert.deepEqual(off.jobs, [['projection', ['lods'], 'imesh', { only_lods: ['lods'] }]]);
+  assert.deepEqual([off.stops, off.fresh], [[], 5]);
+  // (one whose painting can't be kept is named with the switch on or off; a 2K bake set to 4K may be an old project's)
+  const refusedOf = (plan) => plan.refused.map(({ prop: p, at, why }) => [p.id, at, why]);
+  assert.deepEqual(refusedOf(off), [['painted', 'projection', 'its painting can’t be kept']]);
+  const on = nightPlan(boxes, { ...night, rebake: true });
+  assert.deepEqual(on.jobs, [['projection', ['lods'], 'imesh', { only_lods: ['lods'] }], ['projection', ['size', 'quality'], 'imesh', { again: true }]]);
+  assert.deepEqual([stopsOf(on), refusedOf(on)], [[], [['painted', 'projection', 'its painting can’t be kept']]]);
+});
+
+test('night run: a painting that goes along is baked again; one that does not keeps its bake, its missing LODs still made', () => {
+  const lods = (projection) => prop('p', { retopo: twoSizes({ obj: 'retopo/4k/triflow.obj' }),
+    projection: { source_retopo: 'retopo/4k/triflow.obj', ...projection, settings: { ...projection.settings, lods: true } } });
+  const stats = { resolution: 4096, supersample: 2, repacked: true };
+  const goes = nightPlan([lods(kept({ stats, settings: { quality: 3 } }))], { ...night, rebake: true });
+  assert.deepEqual(goes.jobs, [['projection', ['p'], 'imesh', { again: true }]]);
+  const stays = nightPlan([lods(kept({ stats, settings: { texture_size: 512, keep_painting: false } }))], { ...night, rebake: true });
+  assert.deepEqual(stays.jobs, [['projection', ['p'], 'imesh', { only_lods: ['p'] }]]);
+  assert.deepEqual([stopsOf(stays), stays.refused.map((s) => s.why)], [[], ['its bake is painted, and Keep my painting is off']]);
+});
+
+test('Night run: the switch for changed bake settings is off at first, names the props, and adds no other', async () => {
+  const changed = (id) => prop(id, { projection: made4k({ settings: { texture_size: 2048 } }) });
+  const open = async (list) => {
+    const { host } = await mount(MESH, list);
+    host.byClass('ms-night')[0].click();
+    await settle();
+  };
+  const switches = () => dialog().all((e) => e.tagName === 'INPUT');
+  const turn = async (i, on) => {
+    switches()[i].checked = on;
+    switches()[i].fire('change');
+    await settle();
+  };
+  const start = () => dialog().byClass('btn').find((b) => b.textContent === 'Start');
+
+  await open([changed('Barrel'), prop('Lamp', { projection: made4k() })]);
+  assert.match(words(), /Also bake again the props whose Texture size or Quality you changed/);
+  assert.match(words(), /Barrel\. Their bakes are up to date/);
+  assert.equal(start().disabled, true);
+  await turn(0, true);
+  assert.match(words(), /textures baked for 1 prop/);
+  onHub('Lamp').projection.settings.texture_size = 1024;      // (changed while the question was open: not named)
+  await press('Start');
+  assert.deepEqual(hub.jobs, [['projection', ['Barrel'], 'imesh', { again: true }]]);
+
+  // Both switches, all four ways.
+  const list = () => [changed('Barrel'), prop('Two', { retopo: twoSizes({ accepted: false }), projection: { glb: null } })];
+  for (const [several, rebake, jobs] of [
+    [true, false, [['projection', ['Two'], 'imesh', { pick: { Two: 4 } }]]],
+    [true, true, [['projection', ['Two'], 'imesh', { pick: { Two: 4 } }], ['projection', ['Barrel'], 'imesh', { again: true }]]],
+    [false, true, [['projection', ['Barrel'], 'imesh', { again: true }]]],
+    [false, false, []],
+  ]) {
+    hub.jobs = [];
+    await open(list());
+    assert.equal(switches().length, 2);
+    await turn(0, several);
+    await turn(1, rebake);
+    assert.equal(start().disabled, !jobs.length);
+    await press(jobs.length ? 'Start' : 'Cancel');
+    assert.deepEqual(hub.jobs, jobs);
+  }
 });
 
 test('Night run asks once, says what is made and left out, and queues each step after the ones before it', async () => {

@@ -4,6 +4,7 @@
 // with what to try. The tools' harmless notes (made slowly, from the front view alone, more or fewer vertices than
 // asked, open only where the 3D model is open) mark nothing.
 
+import { stamp, tickedOff } from './looksfine.js';
 import { retopoFresh, retopoReady, retopoSizeName, retopoUsed } from './rules.js';
 
 // The numbers LATO.2 saves with a clean mesh, and where it starts to warn (launchers/lato2_server.py HOLES_LIMIT,
@@ -29,25 +30,43 @@ const FAULTS = [
 /** The tool said `words` of what it made. */
 const said = (stats, words) => typeof stats?.warning === 'string' && stats.warning.includes(words);
 
-/** The prop's 3D model may be stretched. */
-export const mayBeStretched = (prop) => !!prop.mesh?.glb && said(prop.mesh.stats, STRETCHED);
+/** What "Looks fine" ticks off of the prop's 3D model ([{id, of}], looksfine.js). */
+export const meshTicks = (prop) => (prop.mesh?.glb && said(prop.mesh.stats, STRETCHED)
+  ? [{ id: 'stretched', of: stamp(prop.mesh.glb, prop.mesh.stats) }] : []);
+
+/** The prop's 3D model may be stretched, and the artist has not said it looks fine. */
+export const mayBeStretched = (prop) => meshTicks(prop).length > 0 && !tickedOff(prop, 'mesh', meshTicks(prop));
 
 /** The FAULTS of a clean mesh, by its stats. */
 const faultsOf = (stats) => FAULTS.filter(({ tool, counted }) => counted?.(stats || {}) || (tool && said(stats, tool)));
+
+/** "has holes and folds over in places": `faults` in words. */
+const inWords = (faults) => {
+  const words = faults.map((fault) => fault.says);
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join('');
+};
+
+/** What is wrong with a clean mesh of these stats, ticked off or not; '' when nothing is. */
+export const faultWords = (stats) => inWords(faultsOf(stats));
+
+/**
+ * What "Looks fine" ticks off of the prop's picked clean mesh: none while no pick is made, nor for one without UVs, which
+ * can't be baked however it looks.
+ */
+export const cleanMeshTicks = (prop) => (retopoFresh(prop) && retopoReady(prop) && prop.retopo.stats?.has_uv !== false
+  ? faultsOf(prop.retopo.stats).map(({ id }) => ({ id, of: stamp(prop.retopo.obj, prop.retopo.stats) })) : []);
 
 /**
  * The doubtful ones of the prop's clean meshes: the one picked, else any of its sizes -> [{size, faults: the ids of
  * what is wrong, says: "has holes and folds over in places"}]. [] for one that is out of date: it is made again anyway.
  */
 export function cleanMeshDoubts(prop) {
-  if (!retopoFresh(prop)) return [];
+  if (!retopoFresh(prop) || tickedOff(prop, 'retopo', cleanMeshTicks(prop))) return [];
   const { stats, variants } = prop.retopo;
   const judged = retopoReady(prop) || !variants?.length ? [{ size: retopoUsed(prop), stats }] : variants;
   return judged.map(({ size, stats: numbers }) => {
     const faults = faultsOf(numbers);
-    const words = faults.map((fault) => fault.says);
-    return { size, faults: faults.map((fault) => fault.id),
-      says: words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words.join('') };
+    return { size, faults: faults.map((fault) => fault.id), says: inWords(faults) };
   }).filter(({ faults }) => faults.length);
 }
 

@@ -15,8 +15,11 @@ import { pending as savesOnTheirWay } from '../pending.js';
 import { toggle } from '../controls.js';
 import { confirmDialog, modal, toast } from '../ui.js';
 import { completeStage, liveDeps } from './common.js';
-import { handShaped, nameList, readAnew, STAGES, stampsOf, withYes } from './forall.js';
-import { paintingLost, planCount, retopoFresh, retopoMissing } from './rules.js';
+import { nameList, painted as paintedOn, readAnew, STAGES, stampsOf, withYes } from './forall.js';
+import { paintingLost, planCount, retopoDropsShaped, retopoMissing } from './rules.js';
+
+const SHAPED_GONE = 'What you shaped is replaced, or the prop uses a new clean mesh instead. A painted bake is then out '
+  + 'of date, and its painting does not fit new clean meshes.';
 
 const painted = {
   words: STAGES.projection.handWords,
@@ -36,10 +39,9 @@ const handWork = (stage, again) => ({
   },
   retopo: {
     words: again ? STAGES.retopo.handWords : 'shaped by hand',
-    hint: again ? 'What you shaped is replaced. A painted bake is then out of date, and its painting does not fit new clean meshes.'
-      : 'Their clean meshes are to be made again. What you shaped is replaced.',
-    // (without "again", a mesh that is up to date stays: only sizes are added to it)
-    risk: again ? STAGES.retopo.hand : (p) => handShaped(p) && !retopoFresh(p),
+    hint: SHAPED_GONE,
+    // (a shaped mesh that stays the prop's is not at stake, whatever is added beside it; rules.retopoDropsShaped)
+    risk: (p) => (again && paintedOn(p)) || retopoDropsShaped(p, liveDeps().pending),
     title: (n) => (n ? `Retopologize ${plural(n, 'prop')}` : 'Retopologize'),
     message: 'New clean meshes replace the ones a prop has.',
   },
@@ -140,8 +142,7 @@ const ONE = {
   mesh: { title: 'Make this 3D model again?',
     message: 'What you brushed, refined or painted on it is replaced, or no longer fits. Its clean meshes, Omni-Texture '
       + 'and bake are then out of date.' },
-  retopo: { title: 'Make these clean meshes again?',
-    message: 'What you shaped is replaced. A painted bake is then out of date, and its painting does not fit new clean meshes.' },
+  retopo: { title: 'Make these clean meshes again?', message: SHAPED_GONE },
 };
 // ... and before an imported model is converted again (modelimport.js), which loses the same as making a 3D model again.
 const CONVERT = { ...ONE.mesh, title: 'Convert this 3D model again?', ok: 'Convert it again' };

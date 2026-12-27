@@ -1,9 +1,10 @@
 // A bake keeps the Texture size and Quality it was made with (projection.stats: resolution and supersample,
 // launchers/spellbake/bake.py). When the prop's settings ask for others now, the Projection panel and the Export page's
-// check say so. It is only said: the bake stays fresh (rules.bakeFresh), so no batch button or night run makes it again.
+// check say so. It is only said: the bake stays fresh (rules.bakeFresh), so no batch button makes it again, and a
+// night run only where its question's switch for it is on (onego.js).
 
 import { jobFor } from '../store.js';
-import { bakeFresh, retopoSkipped } from './rules.js';
+import { bakeFresh, otherSize, retopoSkipped } from './rules.js';
 
 const SIZES = { 512: '512', 1024: '1K', 2048: '2K', 4096: '4K' };          // as the panel's buttons name them
 const QUALITIES = { 1: 'Fast', 2: 'Good', 3: 'Best' };
@@ -21,9 +22,7 @@ export function bakeSettingsChange(p) {
   const sampled = bake.stats?.supersample;
   const was = [];
   const now = [];
-  // Never "2K bake, 4K setting": opening a project of before the 4K default sets its 2K to 4K once
-  // (projects.py, _OLD_TEXTURE_SIZE), and the page can't tell that from a 4K the artist picked.
-  if (SIZES[made] && SIZES[size] && made !== size && !(made === 2048 && size === 4096)) {
+  if (SIZES[made] && SIZES[size] && otherSize(made, size)) {
     was.push(SIZES[made]);
     now.push(SIZES[size]);
   }

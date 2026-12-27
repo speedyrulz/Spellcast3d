@@ -462,6 +462,50 @@ export function retopoPlan(boxes, deps, { again = false } = {}) {
     .filter(([, ids]) => ids.length);
 }
 
+/** A clean mesh kept with the Accept of Instant Meshes' viewer is saved under this name (server.py imesh_save). */
+export const SHAPED_OBJ = 'retopo/retopo.obj';
+
+/**
+ * A Retopo job of the prop, as things are now, would make it stop using the clean mesh shaped by hand: that one is
+ * made anew or dropped, or the prop uses another one afterwards. Sizes only added beside it, while it stays the picked
+ * one of several, do neither. Follows the job's sizes (adapters/variants.to_make) and projects._variants_patch.
+ * pending(stage, prop): as carryPlan's.
+ */
+export function retopoDropsShaped(box, pending = () => false) {
+  const { obj, variants = [], source, method, stale, accepted } = box?.retopo || {};
+  const shaped = variants.find((v) => v.obj === SHAPED_OBJ);
+  const sizes = retopoSizes(box);
+  if (!shaped || !sizes.length) return false;
+  const newModel = pending('mesh', box);
+  const missing = newModel ? [] : retopoMissing(box);
+  const made = missing.length ? missing : sizes;
+  // (the new ones join those it has only when they are of the same 3D model and method; else they replace them all)
+  const joins = !newModel && !!obj && !stale && source === box.mesh?.glb && (method || 'imesh') === retopoMethod(box);
+  if (!joins || made.includes(shaped.size)) return true;
+  if (obj !== shaped.obj) return false;       // (it uses another one already)
+  if (sizes.length === 1 && made.includes(sizes[0])) return true;    // the new one of its only size is picked
+  // (nothing picked: the prop uses the one of its first size)
+  return !accepted && sizes.find((size) => made.includes(size) || retopoVariant(box, size)) !== shaped.size;
+}
+
+/**
+ * A bake of `made` pixels is another size than the one set. Never "2K bake, 4K setting": opening a project of before the
+ * 4K default sets its 2K to 4K once (projects.py, _OLD_TEXTURE_SIZE), and the page can't tell that from a 4K the artist
+ * picked.
+ */
+export const otherSize = (made, size) => typeof made === 'number' && made !== size && !(made === 2048 && size === 4096);
+
+/**
+ * The prop's own bake was made with another Texture size or Quality than the prop has now (stats.resolution and
+ * stats.supersample: spellbake). A bake that does not say is not "changed".
+ */
+export function bakeSettingsChanged(box) {
+  const { glb, stats, settings } = box?.projection || {};
+  const quality = stats?.supersample;
+  return !!glb && (otherSize(stats?.resolution, Number(settings?.texture_size ?? 4096))
+    || (typeof quality === 'number' && quality !== Number(settings?.quality ?? 2)));
+}
+
 /**
  * The clean meshes stay with the prop while it is set to another method (retopo.kept[method]), so going back to
  * its method shows them again without making them again: only those whose every variant has fewer vertices than

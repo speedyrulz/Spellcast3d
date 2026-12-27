@@ -30,7 +30,8 @@ import {
 import { forAllButton } from './forall.js';
 import { heldBy, withoutLeft } from './goon.js';
 import { mayMakeOne, sparingHandWork } from './handmade.js';
-import { cleanMeshDoubts, doubtsBySize } from './modeldoubt.js';
+import { looksFineLine } from './looksfineline.js';
+import { cleanMeshDoubts, cleanMeshTicks, doubtsBySize, faultWords } from './modeldoubt.js';
 import { modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
   RETOPO_SIZES, planCount, planSummary, retopoBoxes, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
@@ -502,6 +503,7 @@ function buildProp(prop) {
       + 'painted on the model. Its Accept keeps the mesh shaped there as one of this prop’s clean meshes, picked.'),
     handBtn);
   const madeNote = h('div', { class: 'sv-warning', hidden: true }, icon('alert'), h('span'));
+  const looks = looksFineLine('retopo');     // under the tool's words about the picked clean mesh
   const infoNote = h('p', { class: 'hint rt-info', hidden: true });   // what the tool says about a result, no alarm
   const changedNote = h('p', { class: 'hint rt-changed', hidden: true }, 'Settings changed: make it again to use them.');
   const sizesNote = h('p', { class: 'hint rt-sizes', hidden: true }, SKIPPED_NOTE);
@@ -515,7 +517,7 @@ function buildProp(prop) {
   const error = errorLine('retopo');
   const foot = h('div', { class: 'sv-foot' }, error, gate, changedNote, makeBtn);
   const sidePanel = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, madeNote, infoNote, sizesNote, bounds, forAll, lato2, triflow, imesh),
+    h('div', { class: 'sv-side-scroll' }, heading, madeNote, looks.el, infoNote, sizesNote, bounds, forAll, lato2, triflow, imesh),
     foot);
   const el = h('div', { class: 'sv sv-retopo' }, bar, h('div', { class: 'rt-body' }, media, sidePanel));
 
@@ -591,6 +593,9 @@ function buildProp(prop) {
       typeof st.warning === 'string' ? st.warning : ''].filter(Boolean).join(' ');
     madeNote.hidden = !warning;
     madeNote.lastChild.textContent = warning;
+    // Only beside the picked mesh, whose doubt the tile tells; in words of its own when the tool left none.
+    const ticks = mesh?.obj === p.retopo?.obj && status(p).state === 'done' ? cleanMeshTicks(p) : [];
+    looks.sync(p, ticks, ticks.length && !warning ? `The clean mesh ${faultWords(mesh.stats)}.` : '');
     infoNote.hidden = typeof st.note !== 'string' || !st.note;
     infoNote.textContent = infoNote.hidden ? '' : st.note;
     heading.set(p, auto && j?.phase === 'running' ? 'Following the prop being retopologized'

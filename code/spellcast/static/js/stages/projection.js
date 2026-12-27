@@ -29,7 +29,8 @@ import {
   retopoPicksItself, retopoUnpicked, rowPlan,
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
-import { bakeDoubt } from './bakedoubt.js';
+import { bakeDoubt, bakeFound } from './bakedoubt.js';
+import { looksFineLine } from './looksfineline.js';
 import { bakeSettingsChange } from './bakesettings.js';
 import { forAllButton } from './forall.js';
 import { mayBakeAgain, sparingHandWork } from './handmade.js';
@@ -371,8 +372,9 @@ function buildProp(prop) {
             + 'vertex matches three.js and xNormal. The preview shows either one correctly.'),
           hard, hardSlider, repack, height, writeFbx, writeObj)),
       forAll));
+  const looks = looksFineLine('projection');     // what is doubtful of the bake, under its numbers
   const sidePanel = h('div', { class: 'sv-side' },
-    h('div', { class: 'sv-side-scroll' }, heading, stats, bakeSettings),
+    h('div', { class: 'sv-side-scroll' }, heading, stats, looks.el, bakeSettings),
     foot);
   const el = h('div', { class: 'sv sv-projection' }, media, sidePanel);
 
@@ -428,6 +430,8 @@ function buildProp(prop) {
   const update = (p, auto) => {
     renderMedia(p);
     renderStats(p);
+    const doubt = status(p).state === 'done' ? bakeFound(p) : { words: '', ticks: [] };
+    looks.sync(p, doubt.ticks, doubt.words);
     sync(p, auto);
     syncPaint(p);
   };
