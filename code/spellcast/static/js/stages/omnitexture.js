@@ -36,7 +36,7 @@ import {
 } from './common.js';
 import {
   OMNI_BOLDNESS, TAKEN_OFF, bakeFresh, meshTextured, omniBatch, omniBoldness, omniChosen, omniDetailAsked, omniDetailMade, omniDetailPair, omniFront, omniOwn, omniRepaints, omniStatus, omniTakeOff,
-  omniTakenOff, omniTextured, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh, tileable,
+  omniTakenOff, omniViews, omniViewsEye, omniViewsHidden, omnitextureFresh, tileable,
 } from './rules.js';
 import { DEFAULT_VIEW, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import { livePreview } from './images.js';
@@ -753,11 +753,12 @@ function buildProp(prop) {
       againBtn.classList.toggle('ghost', !masking);
     }
     // "Render Masked" for whatever is masked - on a prop's own 3D model too -, else the whole Omni-Texture anew
-    // for a chosen prop that has one; that and the button beside it are for this prop alone, so they wait until
-    // "Omni-Texture the chosen" did its work (common.forOneShows).
+    // for a chosen prop that has one, out of date or not; that and the button beside it are for this prop alone, so
+    // on a prop no job has painted yet they wait until "Omni-Texture the chosen" did its work (common.forOneShows).
     const idle = !jobFor('omnitexture', id) && canRun();
-    const forOne = omniChosen(p) && forOneShows('omnitexture', go.offered());
-    againBtn.hidden = !idle || !(masking || (forOne && omniTextured(p)));
+    const made = !!p.omnitexture?.glb && !omniOwn(p);
+    const forOne = omniChosen(p) && forOneShows('omnitexture', go.offered(), made);
+    againBtn.hidden = !idle || !(masking || (forOne && made));
     againBtn.disabled = starting || (masking ? mask.working() : !omniFront(p));
     const kind = omniDetailAsked(p);
     const own = OWN[kind];

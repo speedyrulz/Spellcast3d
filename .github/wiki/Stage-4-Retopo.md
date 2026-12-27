@@ -54,12 +54,13 @@ Arriving at Retopo makes nothing by itself. The first method's tool starts loadi
   then Instant Meshes), so each tool loads once.
 - **Stop** during a mesh: TriFlow and Instant Meshes can't stop in the middle of one, so they finish and save it
   first. No further mesh is started.
-- Once it has done its work, the panel on the right also has a button for the one prop (**Make clean mesh** or
-  **Make it again**).
+- The panel on the right also has a button for the one prop: **Make it again**, or **Make clean mesh** for a method or
+  size it has none of yet. It is there as soon as the prop has a clean mesh, of any method. For a prop without one it
+  shows once **Retopo All** has done its work since you opened the project.
 - **Your work by hand is safe.** A mesh you [shaped by hand](#shaping-a-mesh-by-hand-instant-meshes) that would be made
   again (its 3D model is newer, or the prop now uses another method) is named in a question first, and left out unless you
   switch it on. When every prop has its clean meshes, **Retopo All again** does the same for shaped meshes and painted
-  bakes. A shaped mesh left out stays out of date, so Retopo does not let that prop go on to Projection yet.
+  bakes. **Make it again** asks too. A shaped mesh left out stays out of date, so Retopo does not let that prop go on to Projection yet.
 
 ## Picking a mesh
 
@@ -73,6 +74,23 @@ The viewport shows a clean mesh with its edges drawn, because topology is what y
 whether to go on without them. A prop with several sizes and none picked is left out of every bake until you pick one,
 and so is one whose sizes are all still being made. Only a [night run](Stage-2-3D#night-run) can pick for you: its
 question has a switch for that.
+
+### Clean meshes that need a look
+
+A yellow **warning triangle** on a tile, in place of the green check, means the clean mesh is made but worth checking.
+Point at the tile to see why; the panel on the right says what to try. It shows when the clean mesh:
+
+- has **holes** (with TriFlow: only if it is more open than the 3D model; with LATO.2: also if the 3D model is just as
+  open),
+- **folds over**, or has faces that point inward,
+- **lacks a part** of the 3D model, or does not line up with it,
+- has **no UVs**, so it can't be baked.
+
+Instant Meshes checks only the UVs. Look at its meshes yourself: no triangle does not mean that they have no holes.
+
+The clean mesh you picked is the one that counts. While none is picked, every size counts, and the tile names the ones to
+check. More or fewer vertices than you asked for marks nothing. The mark stops nothing: apart from a mesh without UVs,
+you can bake it as it is.
 
 ## Method settings
 

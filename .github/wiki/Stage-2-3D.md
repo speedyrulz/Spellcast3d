@@ -13,14 +13,22 @@ Arriving at the 3D stage makes nothing by itself. Use the controls in the viewpo
   [shaped by hand](Stage-4-Retopo#shaping-a-mesh-by-hand-instant-meshes) or a painted bake, the button asks first and
   names the prop. It is left out unless you switch it on in the question. The same goes for an out-of-date model, and
   when going on to Retopo makes the missing models. A prop you
-  [went on without](Getting-Started#the-page-layout) gets none there.
+  [went on without](Getting-Started#the-page-layout) gets none there. **Make 3D again** in a prop's own panel asks before
+  it replaces such work too.
 - **Textures now: YES | NO**: with **NO**, only the shape is made, with its UVs and plain grey maps. It's quicker,
   and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 
 - **Night run…** goes on past the 3D models: see [below](#night-run).
 
-The panel on the right has **Make 3D model** / **Make 3D again** for the selected prop alone. It appears once
-**Generate All 3D** has run to its end since you opened the project.
+The panel on the right has **Make 3D model** / **Make 3D again** for the selected prop alone. For a prop that has a
+3D model it is there right away. For a prop without one it appears once **Generate All 3D** has run to its end since you
+opened the project.
+
+### Models that need a look
+
+A yellow **warning triangle** on a tile, in place of the green check, means the model is made but **may be stretched**:
+the hidden side was hard to guess. Turn the model round before you go on. If it is stretched, try another **Seed**, or
+add more views, and press **Make 3D again**.
 
 ### Night run
 

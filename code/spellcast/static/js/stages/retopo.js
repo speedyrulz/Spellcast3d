@@ -28,8 +28,9 @@ import {
   toolGate,
 } from './common.js';
 import { forAllButton } from './forall.js';
-import { sparingHandWork } from './handmade.js';
 import { heldBy, withoutLeft } from './goon.js';
+import { mayMakeOne, sparingHandWork } from './handmade.js';
+import { cleanMeshDoubts, doubtsBySize } from './modeldoubt.js';
 import { modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
   RETOPO_SIZES, planCount, planSummary, retopoBoxes, retopoFresh, retopoMethod, retopoMissing, retopoPlan, retopoReady,
@@ -232,6 +233,9 @@ function methodBar(id, ...extra) {
   };
   return el;
 }
+
+/** The prop has a clean mesh, or one set aside while it is on another method (retopo.kept): its own button shows then. */
+const hasCleanMesh = (p) => [p.retopo, ...Object.values(p.retopo?.kept || {})].some((made) => !!made?.obj);
 
 // ---- "Retopo All", in the viewport's lower-left corner ------------------------------------------------
 
@@ -518,7 +522,7 @@ function buildProp(prop) {
   async function make() {
     if (starting) return;
     starting = makeBtn.disabled = true;
-    await attempt(() => startJob('retopo', [id], { tool: retopoMethod(cur()) }));
+    await attempt(async () => await mayMakeOne('retopo', id) && startJob('retopo', [id], { tool: retopoMethod(cur()) }));
     starting = false;
     sync(cur());
   }
@@ -553,7 +557,7 @@ function buildProp(prop) {
     sizesNote.hidden = sizes.length > 0;
     forAll.sync(p);
     go.sync();
-    makeBtn.hidden = !p.mesh?.glb || !forOneShows('retopo');
+    makeBtn.hidden = !p.mesh?.glb || !forOneShows('retopo', true, hasCleanMesh(p));
     makeBtn.disabled = starting || !!j || !sizes.length || !gateOpen(toolGate('retopo', method));
     makeBtn.classList.toggle('working', !!j);
     makeLabel.textContent = j ? (j.phase === 'running' ? 'Making the clean meshes…' : 'Waiting…')
@@ -832,12 +836,18 @@ function status(prop) {
     }
     return { state: 'stale', message: 'Made from an older 3D model: make it again' };
   }
+  const doubts = cleanMeshDoubts(prop);       // (its tile alone says so: nothing waits for it)
+  const doubtful = doubts.length ? { warning: true } : {};
   if (retopoReady(prop)) {
     const missing = retopoMissing(prop);
     return { state: 'done', message: `Clean mesh of ${retopoSizeName(retopoUsed(prop))} picked`
-      + `${missing.length ? ` · ${sizeList(missing)} not made yet` : ''}` };
+      + `${doubts.length ? `, but check it: it ${doubts[0].says}` : ''}`
+      + `${missing.length ? ` · ${sizeList(missing)} not made yet` : ''}`, ...doubtful };
   }
-  if (retopoFresh(prop)) return { state: 'review', message: 'Ready to pick: click a size under the model' };
+  if (retopoFresh(prop)) {
+    return { state: 'review', message: 'Ready to pick: click a size under the model'
+      + `${doubts.length ? `. Check first: ${doubtsBySize(doubts)}` : ''}`, ...doubtful };
+  }
   if (!prop.mesh?.glb) {
     return jobFor('mesh', prop.id) || jobFor('images', prop.id) ? { state: 'waiting', message: 'Waiting for its 3D model' }
       : { state: 'unreachable', message: 'No 3D model yet' };

@@ -735,6 +735,55 @@ test('the bakes of every prop name the painted ones; one painted elsewhere while
   }
 });
 
+/** Presses the panel's button of the prop shown, the first one. */
+async function goOne(view, props, label) {
+  const { host } = await mount(view, props);
+  const [button] = host.byClass('sv-foot')[0].byClass('btn').filter((b) => b.textContent === label);
+  assert.equal(button.hidden, false, 'there right away: the project was only just opened');
+  button.click();
+  await settle();
+  return button;
+}
+
+test('the panel\'s button for one prop asks before it replaces what was made by hand, and does nothing on Cancel', async () => {
+  const lamp = { name: 'Lamp' };
+  const cases = [
+    [MESH, 'Make 3D again', { mesh: { sculpted: 5 } }, 'worked on or refined'],
+    [MESH, 'Make 3D again', { mesh: { refined: { passes: [1536] } } }, 'worked on or refined'],
+    [RETOPO, 'Make it again', { retopo: shaped }, 'painted or shaped by hand'],
+    [RETOPO, 'Make it again', { projection: { painted: '1' } }, 'painted or shaped by hand'],
+    [RETOPO, 'Make clean mesh', { retopo: { ...shaped, stale: true } }, 'shaped by hand'],
+  ];
+  for (const [view, label, extra, by] of cases) {
+    const button = await goOne(view, [prop('a', { ...lamp, ...extra }), prop('b')], label);
+    assert.ok(words().includes(`Lamp is a prop you ${by}.`), `${label} ${JSON.stringify(extra)}: ${words()}`);
+    assert.deepEqual(buttons(), ['Cancel', 'Make it again']);
+    await press('Cancel');
+    assert.deepEqual([hub.jobs, button.disabled], [[], false], 'nothing started, and it can be pressed again');
+    button.click();
+    await settle();
+    await press('Make it again');
+    assert.deepEqual(sent(), [[view.id, ['a']]]);
+  }
+});
+
+test('the panel\'s button for one prop asks nothing where nothing made by hand is at stake; painted in another tab counts', async () => {
+  for (const [view, label, extra] of [
+    [MESH, 'Make 3D again', {}], [RETOPO, 'Make it again', {}],
+    [RETOPO, 'Make 4k', { retopo: { ...shaped, settings: { method: 'imesh', sizes: [2, 4] } } }],     // (only a size is added)
+  ]) {
+    await goOne(view, [prop('a', extra), prop('b', { mesh: { sculpted: 5 } })], label);
+    assert.equal(dialog(), undefined, label);
+    assert.deepEqual(sent(), [[view.id, ['a']]]);
+  }
+  const { host } = await mount(MESH, [prop('a')]);
+  onHub('a').projection.painted = '1';
+  host.byClass('sv-foot')[0].byClass('btn').find((b) => b.textContent === 'Make 3D again').click();
+  await settle();
+  assert.deepEqual([buttons(), hub.jobs], [['Cancel', 'Make it again'], []]);
+  await press('Cancel');
+});
+
 test('with nothing made by hand the buttons do what they did', async () => {
   await go(MESH, [prop('a', { mesh: { glb: null } })], 'ms-go');
   assert.equal(dialog(), undefined);

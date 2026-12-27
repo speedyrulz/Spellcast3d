@@ -495,7 +495,7 @@ function buildProp(prop) {
       hi3dCredit.hidden = by !== 'hi3d';
       download.sync(unsupported() ? null : by === 'direct3d' ? direct3dNote(store.status, boldOf())
         : hi3dNote(store.status, 'Models cannot be refined without it.'));
-      one.hidden = unsupported() || !forOneShows('refine');
+      one.hidden = unsupported() || !forOneShows('refine', true, refinedModels(p).length > 0);
       one.disabled = !!cannot || working || !gateOpen(toolGate('mesh'));
       oneWords.textContent = working ? 'Refining…' : refinedModels(p).length ? 'Refine it once more'
         : 'Refine this model';

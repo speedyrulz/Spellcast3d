@@ -3,8 +3,9 @@
 // screen as a small, quiet overlay: a check (done here; never in Images, where every prop has its
 // picture), a clock (queued), an orange progress bar and a pulse (being made), the same bar standing still
 // (begun, waiting for its next step), a red "!" (failed), an amber dot (made from older input), a hollow
-// dot (ready to review), dimmed (not reachable yet); in the check's place a yellow warning triangle: done, but worth
-// a look (the view's status says `warning`, its message why). A stage view may put a row of small number boxes on each
+// dot (ready to review), dimmed (not reachable yet); in the check's or the hollow dot's place a yellow warning
+// triangle: done, but worth a look (the view's status says `warning`, its message why).
+// A stage view may put a row of small number boxes on each
 // tile's picture, along its bottom edge (view.tileSizes: Retopo's sizes): what is typed there goes to the view alone
 // (handlers.sizes), and neither selects the prop nor reaches the page's keys - or, in the same place, a row of buttons to
 // pick one of (view.tileChoice: 3D-Refine's passes, Omni-Texture's Skip | Include; a click goes to handlers.choose,
@@ -378,7 +379,7 @@ export function createPropList(handlers) {
       for (const s of STATES) t.el.classList.toggle(`st-${s}`, s === state);
       t.state = state;
     }
-    const kind = state === 'done' && st.warning ? 'doubt' : badgeOf(stage, state);
+    const kind = (state === 'done' || state === 'review') && st.warning ? 'doubt' : badgeOf(stage, state);
     if (kind !== t.badgeKind) {
       t.badgeKind = kind;
       if (kind) t.el.dataset.badge = kind;

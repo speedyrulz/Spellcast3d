@@ -6,8 +6,8 @@
 // The workbench shows the prop's model in the 3D viewer with its map bar (and a Wireframe toggle
 // at its right end, for the model's triangles), the Smooth and Sharpen brushes in the viewport's lower-right corner
 // (sculptbar.js: they change the model's shape, saved into its file), its settings, "Make 3D model" / "Make 3D again"
-// for the one prop (only once "Generate All 3D" did its work since the project opened: common.forOneShows), and the [.glb]
-// [.fbx] [.obj] buttons that save it into the project folder; an imported prop
+// for the one prop (once it has a model, or "Generate All 3D" did its work since the project opened: common.forOneShows),
+// and the [.glb] [.fbx] [.obj] buttons that save it into the project folder; an imported prop
 // shows the texture maps its import found instead of the settings. "Import 3D model" (or a drop on the
 // workbench) brings the artist's own 3D model in as a new prop. Several views need Pixal3D's multi-view
 // models, a one-time download the panel offers. The settings start with the prop's Shape: Pixal3D's own or Hi3D (a
@@ -35,10 +35,11 @@ import {
 } from './rules.js';
 import { fasterSwitch } from './faster.js';
 import { forAllButton } from './forall.js';
-import { sparingHandWork } from './handmade.js';
+import { mayMakeOne, sparingHandWork } from './handmade.js';
 import { nightButton } from './onego.js';
 import { heldBy } from './goon.js';
 import { agreeToHi3d, hi3dDownloadNote, hi3dNote, poweredByHi3d } from './hi3d.js';
+import { mayBeStretched } from './modeldoubt.js';
 import { createSculptBar } from './sculptbar.js';
 import { DEFAULT_VIEW, exportButtons, modelPane, rememberWireframe, wireframeOn } from './preview.js';
 import {
@@ -60,7 +61,7 @@ const NO_TEXTURE_HINT = 'Made without a texture: plain grey until Omni-Texture p
 // Why the call to action waits (ctaEnabled).
 const MAKING = 'The 3D models are being made. Wait until they are done.';
 // In the viewport of a prop that can become 3D: the button that makes every prop's model (the panel's for this one
-// shows once that did its work: common.forOneShows).
+// shows once that did its work, or the prop has a model: common.forOneShows).
 const GO_HINT = 'Press “Generate All 3D” at the lower left: every prop with a picture becomes a textured 3D model, in one go.';
 // In the question before every model is made again: the way to make one of them again.
 const ONE_AGAIN = 'To make only one of them again, press “Make 3D again” in its panel on the right instead.';
@@ -407,7 +408,7 @@ function buildProp(prop) {
   async function make() {
     if (starting) return;
     starting = makeBtn.disabled = true;
-    await attempt(() => startJob('mesh', [id]));
+    await attempt(async () => await mayMakeOne('mesh', id) && startJob('mesh', [id]));
     starting = false;
     sync(cur());
   }
@@ -476,7 +477,7 @@ function buildProp(prop) {
     settingsGroup.hidden = !canMake;
     forAll.sync(p);
     go.sync();
-    makeBtn.hidden = !canMake || !forOneShows('mesh', go.offered());
+    makeBtn.hidden = !canMake || !forOneShows('mesh', go.offered(), !!p.mesh?.glb);
     makeBtn.disabled = starting || !!j || !gateOpen(toolGate('mesh'));
     makeBtn.classList.toggle('working', !!j);
     makeLabel.textContent = j ? (begun ? 'Making 3D…' : 'Waiting…')
@@ -541,7 +542,11 @@ function status(prop) {
   const job = jobState('mesh', prop);
   if (job) return job;
   if (prop.mesh?.glb) {
-    return fresh(prop) ? { state: 'done', message: prop.mesh.imported ? 'Your own 3D model' : 'Has its 3D model' }
+    const done = prop.mesh.imported ? 'Your own 3D model' : 'Has its 3D model';
+    if (fresh(prop) && mayBeStretched(prop)) {     // (done all the same: its tile alone says so)
+      return { state: 'done', message: `${done}, but check its hidden side: it may be stretched`, warning: true };
+    }
+    return fresh(prop) ? { state: 'done', message: done }
       : againForViews(prop) ? { state: 'stale', message: 'Made from the front view only: make it again to use every view' }
         : { state: 'stale', message: 'Made from an older picture: make it again' };
   }

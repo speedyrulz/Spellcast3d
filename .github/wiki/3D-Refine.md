@@ -18,8 +18,9 @@ To pass over the stage, point at **3D-Refine** in the header and press **Skip**.
 **Textures now: YES | NO** is next to it. With **NO** only the shape is refined, with plain grey maps. It's about a
 fifth quicker, and suits props that [Omni-Texture](Stage-3-Omni-Texture) will paint anyway.
 
-The panel's **Refine this model** / **Refine it once more** does the selected prop alone. It appears once the
-stage's own button has run to its end since you opened the project.
+The panel's **Refine this model** / **Refine it once more** does the selected prop alone. For a model that was
+refined before it is there right away. For any other it appears once the stage's own button has run to its end since you
+opened the project.
 
 A prop can't be refined if it has no 3D model yet, is a tileable texture, or its model was made from another picture
 than the prop has now (make it again in [3D](Stage-2-3D) first).

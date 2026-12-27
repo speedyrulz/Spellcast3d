@@ -20,8 +20,8 @@ Going on to Retopo never starts Omni-Texture. Only this button does. A chosen pr
 with the texture it already has.
 
 Once every chosen prop has its result, the button reads **Omni-Texture the chosen again** and asks before painting
-them anew. For one prop, use **OmniTex it again** in its panel on the right (it appears after the button for all the
-props has done its work).
+them anew. For one prop, use **OmniTex it again** in its panel on the right. It is there as soon as the
+prop has an Omni-Texture.
 
 ### The pictures it goes by
 

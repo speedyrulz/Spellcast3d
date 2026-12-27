@@ -84,7 +84,8 @@ Spellcast3D reopens the last project you had open.
 
 - **Stage's own button.** It does the stage's work for every prop at once: in the viewport's lower-left corner
   (**Generate All 3D**, **Retopo All**, …) or, in Projection, above the call to action (**Bake 3 props**). Once it
-  has done its work, the buttons for just one prop show too.
+  has done its work, the buttons for just one prop show too. In 3D, 3D-Refine, Omni-Texture and Retopo, a prop
+  that has a result there already has its button from the start.
 - **↑ previous stage (top left).** Goes back up a stage.
 - **Status line.** Above the call to action. It says what Spellcast3D is doing right now (loading a tool,
   installing, working) and for how long.

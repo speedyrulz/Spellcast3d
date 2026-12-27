@@ -88,6 +88,12 @@ def register(app: FastAPI, hub: Hub) -> None:
         """What standing every prop on the floor of its saved files would do (floor.plan); nothing changes."""
         return floor.plan(hub.store, project)
 
+    @app.get("/api/projects/{project}/floor/off")
+    def off_floor(project: str) -> dict[str, Any]:
+        """The props "Stand all props on the floor" placed that a new model of theirs took off it (floor.off_floor) ->
+        {"props": [their ids]}; nothing changes."""
+        return {"props": floor.off_floor(hub.store, project)}
+
     @app.post("/api/projects/{project}/floor")
     def stand_on_floor(project: str, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
         """{"props": [their ids]}: those stood on the floor in one write -> {"moved", "problems"} (floor.stand)."""

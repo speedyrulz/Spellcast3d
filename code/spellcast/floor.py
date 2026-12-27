@@ -28,6 +28,9 @@ KEY = "stood"
 # A prop that stands this near to its place on the floor, as a share of its own size, stands there already: the page's
 # button and this module round a little differently.
 NEAR = 1e-4
+# A prop the button placed whose model of now would have it this much elsewhere, as a share of its size, is no longer on
+# the floor: less is what any new clean mesh or bake of the same prop differs by, and nobody sees it (off_floor).
+OFF = 0.01
 ROUNDED = 2e-6          # (and a placement is stored to a millionth: for a tiny model that is the larger of the two)
 AS_MADE: dict[str, list[float]] = {"move": [0.0, 0.0, 0.0], "turn": [0.0, 0.0, 0.0, 1.0]}
 NOTHING_BACK = ("There is nothing to put back: these props were put back already, or placed again since. Reload the "
@@ -59,11 +62,16 @@ def finished(prop: dict[str, Any]) -> tuple[str, str] | None:
 
 def plan(store: ProjectStore, project: str) -> dict[str, Any]:
     """What standing every prop on the floor would do; nothing is changed -> {"moves": the ids of the props that would
-    move, "own": those of them that were moved before, "standing": how many stand there already, "problems": [{"id",
-    "why"}] of those that cannot be measured}. A prop without a model, and the draft, are in none."""
-    found = list(_found(store, project, store.get_project(project)))
+    move, "own": those of them that the artist moved before, "standing": how many stand there already, "problems": [{"id",
+    "why"}] of those that cannot be measured}. A prop without a model, and the draft, are in none. One that stands where
+    an earlier press put it (off_floor names those) is not the artist's own: it can follow its new model to the floor
+    while those placed by hand stay."""
+    data = store.get_project(project)
+    stood, _gone = _kept(data)
+    found = list(_found(store, project, data))
     return {"moves": [f.prop["id"] for f in found if f.moves],
-            "own": [f.prop["id"] for f in found if f.moves and any((f.before or AS_MADE)["move"])],
+            "own": [f.prop["id"] for f in found if f.moves and any((f.before or AS_MADE)["move"])
+                    and not _still(f.prop, stood.get(f.prop["id"]))],
             "standing": sum(1 for f in found if not f.moves and f.why is None),
             "problems": [{"id": f.prop["id"], "why": f.why} for f in found if f.why is not None]}
 
@@ -121,6 +129,16 @@ def put_back(store: ProjectStore, project: str) -> dict[str, Any]:
     return {"moved": moved, "left": left}
 
 
+def off_floor(store: ProjectStore, project: str) -> list[str]:
+    """The ids of the props that stand exactly where a press put them, but whose finished model has changed since, so
+    that the floor is now more than OFF of its size from there (static/js/stages/floorcheck.js). A prop placed by hand,
+    before or since, is never one: nothing says that it should stand on the floor. Nothing is changed."""
+    data = store.get_project(project)
+    stood, _gone = _kept(data)
+    ids = {prop["id"] for prop in data["props"] if _still(prop, stood.get(prop["id"]))}
+    return [f.prop["id"] for f in _found(store, project, data, ids, OFF) if f.moves]
+
+
 def _kept(data: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """What the project keeps to put back (KEY) -> (that of its props, that of props it does not list now: one deleted
     since may be restored). An entry that is none, or whose "before" no prop can have, is left out."""
@@ -145,8 +163,8 @@ def _still(prop: dict[str, Any], kept: dict[str, Any] | None) -> bool:
 
 
 def _found(store: ProjectStore, project: str, data: dict[str, Any],
-           ids: Collection[str] | None = None) -> Iterator[Found]:
-    """Every prop of `data` (those of `ids`; None: all) that has a finished model, measured."""
+           ids: Collection[str] | None = None, near: float = NEAR) -> Iterator[Found]:
+    """Every prop of `data` (those of `ids`; None: all) that has a finished model, measured. near: see _on_floor."""
     for prop in data["props"]:
         model = finished(prop)
         if model is None or prop["draft"] or (ids is not None and prop["id"] not in ids):
@@ -157,16 +175,16 @@ def _found(store: ProjectStore, project: str, data: dict[str, Any],
             stands = None               # (a hand-edited file: as good as none)
         before = prop["placement"] if stands else None
         try:
-            after, moves = _on_floor(store.result_file(project, prop, *model), stands or AS_MADE)
+            after, moves = _on_floor(store.result_file(project, prop, *model), stands or AS_MADE, near)
         except glbshape.ShapeError as e:
             yield Found(prop, before, None, False, str(e))
         else:
             yield Found(prop, before, after, moves, None)
 
 
-def _on_floor(file: Path | None, placement: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+def _on_floor(file: Path | None, placement: dict[str, Any], near: float) -> tuple[dict[str, Any] | None, bool]:
     """(the placement that stands the model `file` on the floor, turned as `placement` turns it; whether that moves it
-    from there). ShapeError when it cannot be measured."""
+    from there by more than `near` of its size). ShapeError when it cannot be measured."""
     if file is None:
         raise glbshape.ShapeError("Its model file is missing.")
     turn = placement["turn"]
@@ -180,8 +198,8 @@ def _on_floor(file: Path | None, placement: dict[str, Any]) -> tuple[dict[str, A
         after = check_placement({"move": move, "turn": turn})
     except ProjectError as e:
         raise glbshape.ShapeError("Its model lies too far from the origin.") from e
-    near = max(NEAR * max(h - lo for lo, h in zip(low, high)), ROUNDED)
-    return after, any(abs(a - b) > near for a, b in zip(placement["move"], move))
+    least = max(near * max(h - lo for lo, h in zip(low, high)), ROUNDED)
+    return after, any(abs(a - b) > least for a, b in zip(placement["move"], move))
 
 
 @lru_cache(maxsize=4096)
