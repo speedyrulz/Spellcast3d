@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
-import { strokeAt } from './standin_card.mjs';
+import { mapAnswer } from './png_file.mjs';
+import { standInModel, strokeAt } from './standin_card.mjs';
 
 // ---- a page, as far as these modules use one: elements with a parent, attributes, children, classes, text ----
 
@@ -134,7 +135,7 @@ registerHooks({
     return found.url.endsWith('/static/js/viewer3d.js') ? { url: VIEWER, shortCircuit: true } : found;
   },
 });
-const { viewer } = await import(VIEWER);
+const { TEX, viewer } = await import(VIEWER);
 const load = (path) => import(new URL(`../../spellcast/static/js/${path}`, import.meta.url));
 const { bump, store } = await load('store.js');
 const { default: PROJECTION } = await load('stages/projection.js');
@@ -180,6 +181,7 @@ globalThis.fetch = async (path, init = {}) => {
     hub.params = body.params;
     return answer(hubJob({ id: 'j_1', stage: 'projection', project: 'Props', status: 'queued', prop_ids: body.prop_ids, progress: {}, errors: {} }));
   }
+  if (path.includes('/projection/paint') && method === 'GET') return mapAnswer(standInModel(TEX).picture);   // (as baked)
   if (path.includes('/projection/paint')) {
     await hub.hold;
     if (hub.refusePaint) return { ok: false, status: hub.refusePaint, text: async () => JSON.stringify({ detail: 'The disk is full.' }) };
@@ -190,7 +192,7 @@ globalThis.fetch = async (path, init = {}) => {
   return answer(null);
 };
 const paints = () => hub.calls.filter((call) => call.includes('/projection/paint'));
-const settle = async () => { for (let i = 0; i < 12; i++) await new Promise((resolve) => realTimeout(resolve, 0)); };
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise((resolve) => realTimeout(resolve, 0)); };
 
 let opened = 0;
 /** Projection on the first of `props`. `held`: the painting's saves wait until release(). */

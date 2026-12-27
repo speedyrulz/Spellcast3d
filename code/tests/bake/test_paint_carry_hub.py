@@ -48,9 +48,11 @@ class Page:
             return np.asarray(image.convert("RGBA"))
 
     def paint(self, kind: str, pixels: np.ndarray) -> None:
-        side = pixels.shape[0]
-        answer = self.client.put(f"/api/projects/P/props/{self.pid}/projection/paint", content=pixels.tobytes(),
-                                 params={"width": side, "height": side, "glb": self.bake["glb"], "map": kind})
+        side, url = pixels.shape[0], f"/api/projects/P/props/{self.pid}/projection/paint"
+        on = {"glb": self.bake["glb"], "map": kind}
+        version = self.client.get(url, params=on).headers["X-Map-Version"]
+        answer = self.client.put(url, content=pixels.tobytes(),
+                                 params={"width": side, "height": side, "version": version, **on})
         assert answer.status_code == 200, answer.text
 
     def job(self, params: dict[str, Any] | None = None, **settings: Any) -> dict[str, Any]:

@@ -204,5 +204,6 @@ Every change is a read-modify-write of `project.json` under one lock, written at
 | `js/stages/` | one view per stage (`images.js`, `mesh.js`, `refine.js`, `omnitexture.js`, `retopo.js`, `projection.js`, `pivots.js`, `export.js`) and their tools (slicer, marks, masks, paint bars, the Move / Rotate bar…) |
 | `js/stages/rules.js` | the stage rules as **pure functions** (freshness, what a button queues, names), tested in Node |
 | `js/viewer3d.js`, `js/paint3d.js` | the shared three.js viewer and GPU texture painting |
+| `js/pngread.js` | reads a PNG to its exact bytes (no colour profile), for maps that go back onto a model |
 
 The page polls `/api/status` every couple of seconds for tools, GPU and install state, and polls a job while it runs.

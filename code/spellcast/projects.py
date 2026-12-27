@@ -334,6 +334,13 @@ MAX_VIEWPORT_BYTES = 16 * 1024 * 1024
 MAX_PAINT_SIZE = 4096
 MAX_PAINT_BYTES = MAX_PAINT_SIZE * MAX_PAINT_SIZE * 4 + 1024
 BAKED_AGAIN = "This prop was baked again meanwhile, so the painting on the old textures was not saved."
+# A save of a painted map names the version of it the page painted on (map_version). Another window's save made it
+# another one: the page takes that painting in and sends its own again (paintbar.js), so this is seldom read.
+PAINTED_ELSEWHERE = ("This map was painted on in another window meanwhile, so nothing was saved over it. Reload the "
+                     "page (F5) to see it as it is now.")
+# A page from before saves named a version, on a map that is painted: it may hold the map as it was before that.
+PAGE_OUTDATED = ("Spellcast3D was updated while this page was open, so what you painted last was not saved: it could "
+                 "have replaced newer painting. Reload the page (F5) and paint it again.")
 PAINTED_MEANWHILE = ("This prop was painted on while it was baked, so the new bake was not used: it would lack those "
                      "strokes. Bake it again.")
 # The artist's sculpting of a 3D model (PUT .../mesh/shape): its vertices' positions and normals, float32. The model
@@ -458,6 +465,13 @@ def unpainted_known(block: Mapping[str, Any], maps: Path) -> dict[str, str | boo
 def _sha256(path: Path) -> str:
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def map_version(path: Path) -> str:
+    """The version of a bake's map a page has painted on: what its file holds, told by its checksum. Nothing is recorded
+    beside it, so a save the hub was stopped in, another bake or an older version's painting never tell a wrong one,
+    and a map painted back to what it was is the same version again."""
+    return _sha256(path)
 
 
 def _paint_stamp(previous: Any) -> int:
@@ -1513,6 +1527,15 @@ class ProjectError(Exception):
     def __init__(self, message: str, status_code: int = 400):
         super().__init__(message)
         self.status_code = status_code
+
+
+class PaintedElsewhere(ProjectError):
+    """A painting made on an older version of the map than its file holds: saved, it would take away what another
+    window painted since. The page knows it by its `code` (server.py user_error)."""
+    code = "painted_elsewhere"
+
+    def __init__(self) -> None:
+        super().__init__(PAINTED_ELSEWHERE, 409)
 
 
 def now_iso() -> str:
@@ -3007,14 +3030,11 @@ class ProjectStore:
             return copy.deepcopy(prop)
 
     # ---- the artist's painting on a bake --------------------------------------------------------------
-    def paint_target(self, project: str, prop_id: str, glb: Any, width: int, height: int,
-                     kind: str = "basecolor") -> Path:
-        """The bake folder a painting of the prop's map `kind` (PAINTED_MAPS) goes into (PUT .../projection/paint),
-        checked: 404 when the prop is not baked or its files are gone, 409 when `glb` is no longer its bake's
-        GLB (baked again meanwhile), 422 when `kind` is no map to paint or width x height is not the size of its
-        maps/<kind>.png."""
+    def painted_map(self, project: str, prop_id: str, glb: Any, kind: str = "basecolor") -> Path:
+        """The file of the map `kind` (PAINTED_MAPS) of the prop's bake `glb`, maps/<kind>.png, as it is painted now:
+        404 when the prop is not baked or its files are gone, 409 when `glb` is no longer its bake's GLB (baked again
+        meanwhile), 422 when `kind` is no map to paint."""
         _check_paintable(kind)
-        words = PAINTED_MAPS[kind]
         prop = self.get_prop(project, prop_id)
         baked = prop["projection"].get("glb")
         if not baked:
@@ -3023,11 +3043,18 @@ class ProjectStore:
         if glb != baked:
             raise ProjectError(BAKED_AGAIN, 409)
         try:
-            model = self.resolve_file(project, f"props/{prop_id}/{baked}")
-            painted = self.resolve_file(project, f"props/{prop_id}/{PurePosixPath(baked).parent}/maps/{kind}.png")
+            self.resolve_file(project, f"props/{prop_id}/{baked}")
+            return self.resolve_file(project, f"props/{prop_id}/{PurePosixPath(baked).parent}/maps/{kind}.png")
         except ProjectError as e:
             raise ProjectError("The baked files of this prop are missing, so the painting could not be saved. "
                                "Bake it again.", 404) from e
+
+    def paint_target(self, project: str, prop_id: str, glb: Any, width: int, height: int,
+                     kind: str = "basecolor") -> Path:
+        """The bake folder a painting of the prop's map `kind` (PAINTED_MAPS) goes into (PUT .../projection/paint),
+        checked as painted_map does, and 422 when width x height is not the size of its maps/<kind>.png."""
+        painted = self.painted_map(project, prop_id, glb, kind)
+        words = PAINTED_MAPS[kind]
         size = _png_size(painted)
         if size is None:
             raise ProjectError(f"This bake's {words} map is not a PNG picture, so it cannot be painted. Bake "
@@ -3035,7 +3062,21 @@ class ProjectStore:
         if size != (width, height):
             raise ProjectError(f"The painting is {width} x {height} pixels, but this bake's {words} map is "
                                f"{size[0]} x {size[1]}. Reload the page and paint again.", 422)
-        return model.parent
+        return painted.parent.parent
+
+    def check_painted_on(self, project: str, prop_id: str, glb: str, kind: str, version: str | None) -> None:
+        """409 (PaintedElsewhere) when the bake's map `kind` is another by now than the `version` (map_version) a
+        painting was made on. A painting that names none is from a page older than versions: it may only go onto a
+        map nobody has painted, where there is nothing to lose. Asked with the save's lock held, right before it
+        writes."""
+        painted = self.painted_map(project, prop_id, glb, kind)
+        if version is None:
+            block = self.get_prop(project, prop_id)["projection"]
+            # (a copy without a record: the hub was stopped between a painting's files and project.json)
+            if kind in painted_maps(block, painted.parent) or (painted.parent / unpainted_name(kind)).is_file():
+                raise ProjectError(PAGE_OUTDATED, 409)
+        elif version != map_version(painted):
+            raise PaintedElsewhere
 
     def unpainted_copy(self, project: str, prop_id: str, kind: str) -> Path | None:
         """Where the painting of the prop's map `kind` (PAINTED_MAPS) about to be saved keeps the bake's own map

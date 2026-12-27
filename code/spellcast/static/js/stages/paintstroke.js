@@ -162,12 +162,13 @@ export function createStroke({ radius, bySize = true, byFade = false, spacing = 
 /**
  * What a painting changed against the texture its files hold (`now`, `was`: RGBA8 of one size, as the card holds
  * them): the texels whose colour differs, with their colour now and alpha 255, every other texel all 0 -> RGBA8, or
- * null when no texel differs. Painting never changes alpha: only the colour is compared.
+ * null when no texel differs. Painting never changes alpha: only the colour is compared. `more`: a patch whose texels
+ * are in it too, changed or not (it was sent, and may be in the files).
  */
-export function patchOf(now, was) {
+export function patchOf(now, was, more = null) {
   let patch = null;
   for (let i = 0; i < now.length; i += 4) {
-    if (now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2]) continue;
+    if (!more?.[i + 3] && now[i] === was[i] && now[i + 1] === was[i + 1] && now[i + 2] === was[i + 2]) continue;
     patch ||= new Uint8Array(now.length);
     patch[i] = now[i];
     patch[i + 1] = now[i + 1];

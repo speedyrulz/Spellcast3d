@@ -8,7 +8,8 @@
 // is fresh, those lead and its settings fold away. The Export stage saves both of every prop there.
 // The baked low poly can be painted in the viewport (paintbar.js): a marker and a clone stamp, saved into the
 // bake's map the view shows. Baked again, the prop keeps what was painted ("Keep my painting"; the hub's bake puts it
-// onto the new textures: launchers/paint_carry.py); where that can't be, it asks first.
+// onto the new textures: launchers/paint_carry.py); where that can't be, it asks first. A map edited in another program
+// comes back as painting too (editedmap.js).
 // A prop can have LODs (lods.js): its smaller clean meshes, baked beside its own bake. Baking those alone leaves that
 // bake and its painting as they are; they can be looked at here, never painted.
 
@@ -30,6 +31,7 @@ import {
 } from './rules.js';
 import { lodAt, lodsToggle, sideSwitch } from './lods.js';
 import { bakeDoubt, bakeFound } from './bakedoubt.js';
+import { editedMap } from './editedmap.js';
 import { looksFineLine } from './looksfineline.js';
 import { bakeSettingsChange } from './bakesettings.js';
 import { forAllButton } from './forall.js';
@@ -137,7 +139,9 @@ function buildProp(prop) {
   sides.sync(prop, side);
   const pane = modelPane({ tools: [sides], onView: (mode) => { lastView = mode; }, discord: true });
   const busy = busyLayer('projection');
-  const paint = createPaintBar();
+  const paint = createPaintBar({ shown: () => edited.sync() });
+  const edited = editedMap({ paint, prop: cur, url: (rel) => bakeFile(cur(), rel) });
+  pane.maps.append(...edited.el);
   pane.stage.append(busy, paint.el);
   const media = h('div', { class: 'sv-media' }, pane.el);
 

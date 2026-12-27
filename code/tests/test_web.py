@@ -802,3 +802,12 @@ def test_the_engines_that_take_collision_are_the_hubs() -> None:
     js = (RULES.parent / "exportopts.js").read_text(encoding="utf-8")
     carried = ", ".join(f"{engine}: '{fmt}'" for engine, fmt in engines.COLLISION.items())
     assert f"const COLLISION = {{ {carried} }};" in js
+
+
+def test_a_painting_saved_on_an_older_map_is_told_by_the_hubs_words() -> None:
+    """The header with a map's version, and the code of a save refused for it: the page takes the map in by them."""
+    from spellcast import projects, server
+
+    js = (RULES.parent / "paintbar.js").read_text(encoding="utf-8")
+    assert f"const VERSION = '{server.MAP_VERSION}';" in js
+    assert f"const ELSEWHERE = '{projects.PaintedElsewhere.code}';" in js

@@ -2990,10 +2990,10 @@ def _hand_painted(prop_dir: Path, step: str) -> Path:
 
 def test_another_map_painted_by_hand_goes_into_the_steps_model_and_its_model_as_made(
         api: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PUT .../omnitexture/paint?map=: a map other than the base colour goes whole into the step's model and, where
+    """PUT .../omnitexture/paint?map=: a map other than the base colour goes into the step's model and, where
     the step keeps one, its model as made (the base colour's paint layer goes over that one again), by the export
     worker; the thumbnail is drawn again and the bake is out of date as after a base colour painting. 422 for no map
-    to paint."""
+    to paint; 409 for a whole map (a page from before patches: it could take another window's painting away)."""
     from spellcast import exports
 
     app, client, _ = api
@@ -3008,8 +3008,12 @@ def test_another_map_painted_by_hand_goes_into_the_steps_model_and_its_model_as_
         (list(models), Path(rgba).read_bytes(), w, h, kind)) or {"files": []})
     url = f"/api/projects/Demo/props/{pid}/omnitexture/paint"
 
-    def paint(kind: str) -> Any:
-        return client.put(url, params={"glb": first, "width": 4, "height": 4, "map": kind}, content=b"\x07" * 64)
+    def paint(kind: str, **more: Any) -> Any:
+        params = {"glb": first, "width": 4, "height": 4, "map": kind, "patch": 1, **more}
+        return client.put(url, params=params, content=b"\x07" * 64)
+
+    whole = paint("orm", patch=0)
+    assert whole.status_code == 409 and "Reload the page" in whole.json()["detail"] and not calls
 
     saved = paint("orm")
     assert saved.status_code == 200, saved.text

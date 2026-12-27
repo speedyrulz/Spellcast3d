@@ -477,7 +477,7 @@ test('the saver holds the texture until it is saved, hands the pixels back, and 
   };
   const pixels = new Uint8Array(16).fill(7);
   const session = {
-    version: 2, saved: 1, holds: 0, kept: null, read: null,
+    version: 2, saved: 1, holds: 0, kept: null, read: null, known: { base: 'v1' },
     unsaved() { return this.version === this.saved ? [] : ['base']; },
     hold() {
       this.holds++;
@@ -799,7 +799,7 @@ function texelsIn(rects, colourOf) {
 /** A painter whose sessions are saved as patches, on a stand-in model of `TEX` texels. */
 function patchPainter() {
   const stand = standInViewer(TEX);
-  const ui = { ...standInUi(), patches: true };
+  const ui = Object.assign(standInUi(), { patches: true });
   return { ...stand, ui, painter: createPainter(stand.viewer, ui) };
 }
 
@@ -819,7 +819,7 @@ test('a session for patches reads the files\' bytes back once it is filled, and 
   assert.equal((await plain.readAll()).patch, undefined);
   assert.equal(plain.files, null);
 
-  const { viewer, renderer, picture, painter } = patchPainter();
+  const { viewer, renderer, picture, painter, ui } = patchPainter();
   const s = painter.session();
   assert.equal(renderer.reads, 1, 'the texture read back once, right after its fill');
   const a = { x: 8, y: 8, w: 4, h: 4 };
@@ -827,6 +827,10 @@ test('a session for patches reads the files\' bytes back once it is filled, and 
   const image = await s.readAll();
   assert.deepEqual(texelsOf(image.patch), texelsIn([a], () => MARKER));
   assert.deepEqual(s.stored.base.data, picture, 'the bytes read back stand in for the picture');
+  // Another map too: only what the hand painted goes, so another window's painting on it stays.
+  ui.view = 'roughness';
+  strokeAt(viewer, a);
+  assert.deepEqual(Object.keys(texelsOf((await s.readAll('orm')).patch)), Object.keys(texelsIn([a], () => MARKER)));
 });
 
 test('a stroke taken back before its save leaves an empty patch, never sent; taken back after a save, its texels go back', async () => {
@@ -1277,11 +1281,13 @@ test('one save sends every map painted, each into its own file, and a reset card
   const data = new Uint8Array(16);
   await saveToBake({ project: 'Demo', propId: 'p_1', glb: 'g.glb' }, { width: 2, height: 2, data, map: 'orm' });
   assert.match(urls[0][0], /\/projection\/paint\?width=2&height=2&glb=g\.glb&map=orm$/);
-  // Omni-Texture: the base colour as its patch, any other map whole, on the same route.
+  // Omni-Texture: every map as the texels painted alone, on the same route; none painted, nothing sent.
   const step = { project: 'Demo', propId: 'p_1', glb: 'omnitexture/ot_001/omnitexture.glb' };
-  await saveHandPaint(step, { width: 2, height: 2, data, map: 'normal', patch: null });
+  assert.equal(await saveHandPaint(step, { width: 2, height: 2, data, map: 'normal', patch: null }), null);
+  const patch = new Uint8Array(16).fill(255);
+  await saveHandPaint(step, { width: 2, height: 2, data, map: 'normal', patch });
   assert.deepEqual(urls[1], ['/api/projects/Demo/props/p_1/omnitexture/paint?glb=omnitexture%2Fot_001%2Fomnitexture.glb'
-    + '&width=2&height=2&map=normal', data]);
+    + '&width=2&height=2&map=normal&patch=1', patch]);
 });
 
 test('the tool bar paints the map shown: its hint names it, the marker inks grey or a normal there', async () => {

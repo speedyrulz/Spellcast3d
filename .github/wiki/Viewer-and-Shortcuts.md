@@ -48,6 +48,8 @@ On the Omni-Texture and Projection viewports, the painting tools sit in the bott
 - The **×** beside the mask marker discards the mask.
 - Paint lands only on surfaces that face the camera and are visible.
 - Strokes are saved into the model's files a moment after each change.
+- On a bake, **Save this map** and **Use my edited map…** at the end of the map bar take a map to another program and
+  back (see [Projection](Stage-5-Projection-and-Export#editing-a-map-in-another-program)).
 
 ## Shaping and light tools
 

@@ -17,6 +17,7 @@ import os
 import re
 import struct
 import sys
+import threading
 import time
 import types
 import zipfile
@@ -626,10 +627,20 @@ def test_api_projection_job_saved_files_and_tool_stop(hub: Any, tmp_path: Path) 
     assert client.get("/api/projects/Demo").json()["props"][0]["projection"]["glb"] == baked["glb"]
 
 
+def _version(client: TestClient, pid: str, glb: str, kind: str = "basecolor") -> str | None:
+    """The version of the bake's map a page that reads it now paints on (None: there is no such map)."""
+    return client.get(f"/api/projects/Demo/props/{pid}/projection/paint",
+                      params={"glb": glb, "map": kind}).headers.get(server_mod.MAP_VERSION)
+
+
 def _paint(client: TestClient, pid: str, body: bytes, glb: str, width: int = 4, height: int = 2,
-           **more: str) -> httpx.Response:
+           **more: str | None) -> httpx.Response:
+    """A page's save: of a painting made on the map as it is now, unless `version` says another (None: it names none,
+    as a page from before versions)."""
+    params = {"width": width, "height": height, "glb": glb, "version": _version(client, pid, glb, more.get("map") or "basecolor"),
+              **more}
     return client.put(f"/api/projects/Demo/props/{pid}/projection/paint", content=body,
-                      params={"width": width, "height": height, "glb": glb, **more},
+                      params={key: value for key, value in params.items() if value is not None},
                       headers={"content-type": "application/octet-stream"})
 
 
@@ -785,6 +796,120 @@ def test_api_paint_reads_the_maps_painted_before_records_from_the_kept_copies(hu
     assert repaint.calls[-1][5] == maps / "orm.unpainted.png"       # never painted: kept now
     assert store.get_prop("Demo", pid)["projection"]["painted_maps"] == \
         {"basecolor": projects_mod.OWN_KEPT, "orm": projects_mod.OWN_KEPT}
+
+
+def _writing(repaint: FakeRepainter) -> None:
+    """The stand-in worker writes the painting as the map's file (and keeps the bake's own), as the real one does."""
+    def write() -> None:
+        bake_dir, _raw, data, _width, _height, unpainted = repaint.calls[-1]
+        file = bake_dir / "maps" / f"{repaint.kinds[-1]}.png"
+        if unpainted is not None:
+            unpainted.write_bytes(file.read_bytes())
+        file.write_bytes(tiny_png(4, 2) + data)
+    repaint.during = write
+
+
+def test_api_paint_never_takes_away_what_another_window_painted(hub: Any) -> None:
+    """Two windows show the same bake: a save names the version of the map it was painted on, and one made on an older
+    version is refused with a code the page acts on (it takes the other painting in and saves again), nothing
+    written. Each map has its own version."""
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    maps = (store.prop_dir("Demo", pid) / "projection" / "bake_001" / "maps").resolve()
+    (maps / "orm.png").write_bytes(tiny_png(4, 2))
+    _writing(repaint)
+    loaded = {kind: _version(client, pid, glb, kind) for kind in ("basecolor", "orm")}      # both windows' copies
+    a, b = bytes([1]) * 32, bytes([2]) * 32
+
+    first = _paint(client, pid, a, glb, version=loaded["basecolor"])
+    assert first.status_code == 200, first.text
+    held, prop = (maps / "basecolor.png").read_bytes(), store.get_prop("Demo", pid)
+    refused = _paint(client, pid, b, glb, version=loaded["basecolor"])
+    assert refused.status_code == 409 and refused.json() == {
+        "detail": projects_mod.PAINTED_ELSEWHERE, "code": "painted_elsewhere"}
+    assert (maps / "basecolor.png").read_bytes() == held == tiny_png(4, 2) + a and len(repaint.calls) == 1
+    assert store.get_prop("Demo", pid) == prop
+    # Another map is no conflict: it is as both windows loaded it.
+    assert _paint(client, pid, b, glb, map="orm", version=loaded["orm"]).status_code == 200
+
+    # The page reads the map as it is now, with its version, and saves on that.
+    now = client.get(f"/api/projects/Demo/props/{pid}/projection/paint", params={"glb": glb, "map": "basecolor"})
+    assert now.content == held and now.headers["content-type"] == "image/png"
+    assert now.headers["cache-control"] == "no-store"
+    assert now.headers[server_mod.MAP_VERSION] == first.headers[server_mod.MAP_VERSION] != loaded["basecolor"]
+    second = _paint(client, pid, b, glb, version=now.headers[server_mod.MAP_VERSION])
+    assert second.status_code == 200
+    # ... and goes on from its own save's answer, without asking again.
+    assert _paint(client, pid, a, glb, version=second.headers[server_mod.MAP_VERSION]).status_code == 200
+    # The bake is gone, or there is no such map: said as for a save.
+    url = f"/api/projects/Demo/props/{pid}/projection/paint"
+    assert client.get(url, params={"glb": "projection/bake_000/projection.glb"}).json()["detail"] == BAKED_AGAIN
+    assert client.get(url, params={"glb": glb, "map": "height"}).status_code == 422
+    assert client.get(url, params={"glb": glb, "map": "emissive"}).status_code == 404
+
+
+def test_api_paint_asks_for_the_version_when_it_is_the_saves_turn(hub: Any) -> None:
+    """Two saves at the same time, both painted on the map as it was: the one that waits for the other's turn finds the
+    map changed when its own comes (the version is compared with the lock held, not as the save arrives)."""
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    version = _version(client, pid, glb)
+    _writing(repaint)
+    write, begun, go = repaint.during, threading.Event(), threading.Event()
+
+    def slowly() -> None:
+        begun.set()
+        assert go.wait(30)
+        write()
+
+    repaint.during = slowly
+    answers: dict[int, httpx.Response] = {}
+
+    def save(n: int) -> None:
+        answers[n] = _paint(client, pid, bytes([n]) * 32, glb, version=version)
+
+    first = threading.Thread(target=save, args=(1,))
+    first.start()
+    assert begun.wait(30)
+    second = threading.Thread(target=save, args=(2,))
+    second.start()
+    time.sleep(0.5)                                             # it has come in, and waits
+    go.set()
+    first.join(30)
+    second.join(30)
+    assert [answers[n].status_code for n in (1, 2)] == [200, 409]
+    assert answers[2].json()["code"] == "painted_elsewhere" and len(repaint.calls) == 1
+
+
+def test_api_paint_of_a_page_without_versions_only_goes_onto_a_map_nobody_painted(hub: Any) -> None:
+    """A page from before the update is still open: it names no version, so what it holds may be older than the file.
+    On a map nobody painted there is nothing to lose; on any other - by the record, or a kept copy the hub was stopped
+    before recording - it is refused, and told to reload. A project painted before versions needs nothing."""
+    app, client, _ = hub
+    store, repaint = app.state.hub.store, app.state.hub.repaint
+    pid = _new_prop(client, "Barrel")
+    glb = give_bake(store, "Demo", pid)
+    maps = (store.prop_dir("Demo", pid) / "projection" / "bake_001" / "maps").resolve()
+    (maps / "orm.png").write_bytes(tiny_png(4, 2))
+    pixels = bytes(32)
+    assert _paint(client, pid, pixels, glb, version=None).status_code == 200
+    old = _paint(client, pid, pixels, glb, version=None)
+    assert old.status_code == 409 and old.json() == {"detail": projects_mod.PAGE_OUTDATED}
+    assert "Reload the page (F5)" in old.json()["detail"]
+    (maps / "orm.unpainted.png").write_bytes(tiny_png(4, 2))    # painted, and the hub stopped before it was recorded
+    assert _paint(client, pid, pixels, glb, map="orm", version=None).status_code == 409
+    assert len(repaint.calls) == 1
+
+    # Painted by a hub that knew no versions and kept no record: the page asks for the version and saves.
+    older = _new_prop(client, "Crate")
+    glb = give_bake(store, "Demo", older)
+    _painted_before_records(store, older)
+    assert _paint(client, older, pixels, glb, version=None).status_code == 409
+    assert _paint(client, older, pixels, glb).status_code == 200
 
 
 def test_api_paint_is_refused_while_the_prop_is_baked(hub: Any) -> None:

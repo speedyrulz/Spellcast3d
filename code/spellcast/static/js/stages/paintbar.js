@@ -18,6 +18,10 @@
 // What differs from stage to stage comes in createPaintBar's options (each may be left out):
 //   save(binding, image) -> the prop as the hub has it after the save (or null): how a painting is saved (binding:
 //     {project, propId, glb}; image: paint3d.js readAll's). By default into the bake's files (saveToBake).
+//   current(binding, map) -> {data, version}: the map as its file holds it now (mapOfBake, with saveToBake). A painting
+//     saved whole would take away what another window painted meanwhile: the hub refuses one made on an older version
+//     of the map, and the saver takes the map as it is now under the strokes first (createSaver). Left out: `save`
+//     sends what cannot (Omni-Texture's patches).
 //   patches: true when `save` sends readAll's patch (the texels painted alone): the models' sessions keep the files'
 //     bytes to tell them (paint3d.js).
 //   overlay: the stage's own tool, which paints the model's overlay (paint3d.js: one colour over the base colour, on
@@ -33,13 +37,15 @@
 // that tool is up from then. Omni-Texture's: a prop's 3D model, before it has a result of its own to paint.
 //   undo('undo' | 'redo') -> true when the stage took the key for a change of its own: asked when no stroke on the
 //     model is the newest change to take back (Ctrl+Z), or none is there to bring back (Ctrl+Y).
+//   shown() -> the bar has a model to paint, none any more, or shows another of its maps (editedmap.js goes by it).
 //   changed(layer) -> a stroke, undo or redo changed 'base' or 'orm' (it is being saved) or 'overlay'; 'overlay' too
 //     when a reset of the graphics card took the overlay.
 
-import { ApiError, propApi, putBytes } from '../api.js';
-import { replaceProp } from '../actions.js';
+import { ApiError, getBytes, propApi, putBytes } from '../api.js';
+import { reloadProject, replaceProp } from '../actions.js';
 import { h, isTextField } from '../dom.js';
 import { icon } from '../icons.js';
+import { decodePng } from '../pngread.js';
 import { projectId } from '../store.js';
 import { projectRef, renameDone } from '../renames.js';
 import { VIEW_LABELS } from '../mapbar.js';
@@ -92,6 +98,12 @@ globalThis.addEventListener?.('beforeunload', (e) => {
 const LOST = 'The graphics card was reset, so painting is paused until the page has it back. The painting saved last '
   + 'then shows on the model again; strokes from the last few seconds may be missing. If the model stays black or '
   + 'frozen, reload the page (F5).';
+const ELSEWHERE = 'painted_elsewhere';     // the hub's "code" for a save made on an older version of the map
+const TURNS = 5;                          // so often another window may be faster before the artist is told
+const KEEPS_CHANGING = 'Another window keeps painting on this map, so what you painted here is not saved yet. It stays '
+  + 'on the model: stop painting in the other window, then go on here.';
+const UNREADABLE = (why) => 'What you painted last is not saved yet: the map as it is saved now could not be read '
+  + `(${why}). Your strokes stay on the model here and are tried again with your next one.`;
 const RESTORED = 'The graphics card is back: the model shows the painting saved last, and you can paint again.';
 
 /**
@@ -114,9 +126,30 @@ export async function savePaintings() {
 
 /** Saves a painting into the bake whose GLB is `glb` (Projection's): the hub answers with the prop. */
 export function saveToBake({ project, propId, glb }, image) {
-  const query = `width=${image.width}&height=${image.height}&glb=${encodeURIComponent(glb)}&map=${image.map}`;
-  return putBytes(`${propApi(project, propId)}/projection/paint?${query}`, image.data);
+  const query = `width=${image.width}&height=${image.height}&glb=${encodeURIComponent(glb)}&map=${image.map}`
+    + (image.on === undefined ? '' : `&version=${encodeURIComponent(image.on)}`);
+  return putBytes(`${propApi(project, propId)}/projection/paint?${query}`, image.data, (headers) => {
+    image.savedAs = headers?.get(VERSION) || undefined;
+  });
 }
+const VERSION = 'X-Map-Version';          // the hub's name for the state a map's file is in
+
+/** The map `map` (PAINTED_LAYERS' file) of the bake `glb` as its file holds it now -> {data: RGBA8, version}. */
+export async function mapOfBake({ project, propId, glb }, map) {
+  const query = `glb=${encodeURIComponent(glb)}&map=${map}`;
+  const { bytes, headers } = await getBytes(`${propApi(project, propId)}/projection/paint?${query}`);
+  const { data } = await decodePng(bytes);
+  return { data, version: headers.get(VERSION) || undefined };
+}
+
+/** How the map a painting goes into is read, for the way it is saved (`current`: see the top of this file). */
+const reader = (save) => (save === saveToBake ? mapOfBake : null);
+
+/** What the artist is told when another window's painting came onto the model (paint3d.js takeIn's counts). */
+export const takenIn = ({ both, back, forgot }) => 'Another window painted on this map too: the model has both '
+  + `paintings now.${both ? ' Where both painted the same spot, yours shows.' : ''}`
+  + `${back ? ' Where you took back a stroke the other window had painted over, its painting stays.' : ''}`
+  + `${forgot ? ' Ctrl+Z starts afresh from here.' : ''}`;
 
 /**
  * Saves one model's painting: a moment after each change (schedule), or at once (flush), by `save` (saveToBake: into
@@ -124,36 +157,77 @@ export function saveToBake({ project, propId, glb }, image) {
  * The session's texture is held (paint3d.js hold) while something of it is still to save, so a model the viewer lets
  * go of meanwhile is saved whole, never read once freed. Exported for the tests.
  */
-export function createSaver({ project, propId, glb, session, save = saveToBake }) {
+export function createSaver({ project, propId, glb, session, save = saveToBake, current = reader(save) }) {
   const ref = projectRef(project);     // (the project may be renamed before the painting is saved)
   let timer = 0;
   let saves = Promise.resolve();   // the saves asked for, one after another ...
   let due = 0;                     // ... and how many of them are not done
   let gaveUp = false;
+  let why = '';                    // why the last save failed, until one is through
   let changes = 0;
   let release = null;
   const dirty = () => !gaveUp && session.unsaved().length > 0;
+
+  /**
+   * The layer's map as its file holds it now goes under what is not saved yet: asked before the first save, after one
+   * that was never answered and when the hub says another window was faster. Throws when it can't be read.
+   * `quiet`: who asked tells the artist what came in. -> paint3d.js takeIn's counts.
+   */
+  async function takeIn(layer, quiet = false) {
+    await renameDone();
+    const theirs = await current({ project: ref.id, propId, glb }, PAINTED_LAYERS[layer].file);
+    if (theirs.data.length !== session.size * session.size * 4) throw new Error('it has another size');
+    const mine = session.unsaved().includes(layer);
+    const took = await session.takeIn(layer, theirs);
+    if (took.theirs && !quiet) toast(takenIn(took), 'info', 9000);
+    // Nothing of this page is left to save (the file has it already): no answer to a save brings the prop as it is now.
+    if (!took.mine && (mine || took.theirs) && projectId() === ref.id) reloadProject().catch((e) => console.warn(e));
+    return took;
+  }
+
+  async function saveLayer(layer) {
+    for (let turn = 1; ; turn++) {
+      if (current && session.known[layer] === undefined) {
+        await takeIn(layer).catch((e) => {
+          throw e instanceof ApiError || e?.lost ? e : new Error(UNREADABLE(e?.message || e));
+        });
+        if (!session.unsaved().includes(layer)) return;
+      }
+      const image = await session.readAll(layer);
+      await renameDone();
+      try {
+        const prop = await save({ project: ref.id, propId, glb }, image);
+        session.savedAs(image);
+        if (prop && projectId() === ref.id) replaceProp(prop);
+        return;
+      } catch (e) {
+        if (!current || e?.code !== ELSEWHERE) {
+          // (no answer, or the hub broke off: the painting may be in the file all the same)
+          if (!(e instanceof ApiError) || !e.status || e.status >= 500) session.sentBlind(image);
+          throw e;
+        }
+        session.known[layer] = undefined;
+        if (turn >= TURNS) throw new Error(KEEPS_CHANGING);
+      }
+    }
+  }
 
   async function saveNow() {
     if (dirty()) {
       const before = changes;
       const running = (async () => {
         try {
-          for (const layer of session.unsaved()) {
-            const image = await session.readAll(layer);
-            await renameDone();
-            const prop = await save({ project: ref.id, propId, glb }, image);
-            session.savedAs(image);
-            if (prop && projectId() === ref.id) replaceProp(prop);
-          }
+          for (const layer of session.unsaved()) await saveLayer(layer);
+          why = '';
         } catch (e) {
           console.warn(e);
+          why = e?.message || String(e);
           // The texture went with the graphics card (paint3d.js): nothing of it is sent or tried again - the model
           // shows the painting saved last once the card is back, and the painter told the artist.
           if (e?.lost) return;
           if (e instanceof ApiError && (e.status === 404 || e.status === 409 || e.status === 422)) gaveUp = changes === before;
           else waiting.add(flush);   // tried again with the next change, or when the page closes
-          toast(e?.message || String(e), 'error');
+          toast(why, 'error');
         }
       })();
       saving.add(running);
@@ -163,11 +237,14 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
         saving.delete(running);
       }
     }
-    // Saved, given up or lost, and no change since: nothing of the texture is needed any more.
-    if (due === 1 && !waiting.has(flush)) {
-      release?.();
-      release = null;
-    }
+    letGo();
+  }
+
+  /** Saved, given up or lost, and no change since: nothing of the texture is needed any more. */
+  function letGo() {
+    if (due !== 1 || waiting.has(flush)) return;
+    release?.();
+    release = null;
   }
 
   /** Saves what changed until now, after the save on its way if there is one -> once it is in the files (or failed). */
@@ -190,7 +267,20 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
       timer = setTimeout(flush, SAVE_DELAY);
     },
     flush,
+    /** After the save on its way, the layer's map as its file holds it now goes under what is not saved yet: takeIn. */
+    refresh(layer, quiet = false) {
+      due++;
+      release ||= session.hold();
+      const turn = saves.then(() => takeIn(layer, quiet));
+      saves = turn.catch(() => {}).finally(() => {
+        letGo();
+        due--;
+      });
+      return turn;
+    },
     get busy() { return due > 0 || !!timer; },
+    /** Why the last save failed ('': it did not). */
+    get why() { return why; },
   };
 }
 
@@ -203,7 +293,7 @@ export function createSaver({ project, propId, glb, session, save = saveToBake }
 export function createPaintBar(options = {}) {
   const {
     save = saveToBake, patches = false, overlay = null, foot = null, busy = () => false, undo = null,
-    changed: onChange = null,
+    changed: onChange = null, current = reader(save), shown = null,
   } = options;
   let viewer = null;        // the viewer while a model is shown and can be painted
   let painter = null;       // paint3d.js's painter on it
@@ -353,6 +443,7 @@ export function createPaintBar(options = {}) {
     cursorSize = 0;
     setCursor();
     place();
+    shown?.();
   }
 
   /** The x shows while the stage's own tool is up, and can be pressed once that tool painted something. */
@@ -446,13 +537,18 @@ export function createPaintBar(options = {}) {
   document.addEventListener('keyup', onKey, true);
 
   const saverOf = (s) => s && savers.get(s);
+  function saverFor(s) {
+    if (!savers.has(s)) {
+      savers.set(s, createSaver({
+        project: binding.ref.id, propId: binding.propId, glb: binding.glb, session: s, save, current,
+      }));
+    }
+    return savers.get(s);
+  }
   function changed(layer) {
     const s = session();
     if (layer !== OVERLAY && s && binding) {
-      if (!savers.has(s)) {
-        savers.set(s, createSaver({ project: binding.ref.id, propId: binding.propId, glb: binding.glb, session: s, save }));
-      }
-      savers.get(s).schedule();
+      saverFor(s).schedule();
       due.add(savers.get(s));
       status.hidden = false;
       watchSave();
@@ -563,6 +659,20 @@ export function createPaintBar(options = {}) {
     unbind,
     /** The painting of the model on screen (paint3d.js), made now with `make`; null while there is none. */
     session,
+    /** The map the view on screen paints (paintstroke.js paintedMap's); null: no model to paint, or a view of none. */
+    target,
+    /** Why the model on screen has no session to paint (paint3d.js), in words. */
+    why: () => painter?.why || '',
+    /** createSaver's refresh, for the model on screen. */
+    refresh: (layer, quiet) => saverFor(session(true)).refresh(layer, quiet),
+    /** The map of the layer `layer` of the model on screen as its file holds it now -> {data: RGBA8, version}. */
+    async filed(layer) {
+      const { ref, propId, glb } = binding;
+      await renameDone();
+      return current({ project: ref.id, propId, glb }, PAINTED_LAYERS[layer].file);
+    },
+    /** `layer` of the model on screen was changed by something else than a brush: it is saved, as after a stroke. */
+    changed,
     /** A stroke is under way. */
     painting: () => !!painter?.painting(),
     /** Takes up a tool ('marker', 'clone' or 'overlay': the stage's own) or puts the brush down (null). */
@@ -575,6 +685,8 @@ export function createPaintBar(options = {}) {
     painted: () => SAVED.some((layer) => session()?.painted(layer)),
     /** ... and strokes that are not in its files: on their way, or refused by the hub. */
     unsaved: () => !!session()?.unsaved().length,
+    /** ... and why, when their last save failed ('': it did not). */
+    unsavedWhy: () => saverOf(session())?.why || '',
     destroy() {
       unbind();
       dropUndo();

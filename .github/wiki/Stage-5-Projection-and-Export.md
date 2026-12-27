@@ -134,6 +134,32 @@ The baked low poly can be touched up right in the viewport with the **marker** a
 - They paint the map the view shows: base colour, roughness, metallic, AO, normal or emissive.
 - Strokes are saved into the bake's files a moment after each change.
 - A prop can't be painted while it is being baked.
+- Painted in two windows at the same time, a map keeps both paintings: the window that saves later takes in what the
+  other one painted, and a message says so. Where both painted the same spot, the later one shows. Where you only took a
+  stroke back with **Ctrl+Z**, the other window's painting stays. **Ctrl+Z** can't go back past that point on this map.
+
+### Editing a map in another program
+
+At the end of the map bar are two buttons, for the map the view shows (*All* counts as base colour):
+
+- **Save this map** downloads the map as it is now, with your painting, as a PNG.
+- **Use my edited map…** loads it again after you changed it in Photoshop, Krita or another program.
+
+The picture must be a PNG with 8 bits a channel, in exactly the map's size. Anything else is refused, with the reason. Its
+colours are taken exactly as they are in the file; a colour profile is ignored. The map keeps its own transparency: half
+transparent spots of the picture are mixed with the map, and fully transparent ones leave it as it is.
+
+- **Roughness, metallic and AO** need a grey picture. Only that one map changes.
+- **Normal**: the map is saved the OpenGL way (green up), whatever **Normal map for** is set to, so edit it the
+  OpenGL way too. A picture made for DirectX (green the other way round) is turned over when it clearly fits only that
+  way, and a message says so. On a nearly flat map that can't be told: if bumps look like dents, turn over the picture's
+  green channel and load it again.
+- A loaded map counts as painting: **Ctrl+Z** takes it back, **Ctrl+Y** brings it again, and a new bake keeps it as
+  described below. If almost every pixel changed, the whole map counts as painted, so a new bake keeps your picture
+  instead of making this map anew.
+- If the map was painted on after **Save this map**, here or in another window, Spellcast3D asks before your picture
+  replaces that painting. It knows this until you reload the page.
+- If there isn't enough memory to keep the old map for **Ctrl+Z**, Spellcast3D asks before it loads the picture.
 
 ### Baking a painted prop again
 
@@ -163,7 +189,8 @@ does not count as painted.
 
 The **[.glb] [.fbx] [.obj]** buttons (3D and Projection stages) save the selected prop's model and open your file
 manager on the result. In Projection they save the model on screen: **Low** is the bake, **High** the high poly.
-Spellcast3D never downloads files through the browser. Everything goes into the `exports` folder:
+These files never go through the browser's downloads (only [Save this map](#editing-a-map-in-another-program) does).
+Everything goes into the `exports` folder:
 
 ```
 exports/<project name>/<Prop_name>/
