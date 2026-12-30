@@ -502,8 +502,8 @@ def test_a_release_folder_shows_its_own_systems_scripts_alone() -> None:
     assert layout.sparse_patterns_for("windows") == (
         "/*", "!/code/tests/", "!/.gitattributes", "!/.gitignore", "!/.gitmodules", "!/DEVELOPERS.md", "!/LICENSE",
         "!/README.md", "!/prepare_release.py", "!/spellcast_yt_video_demo_banner.jpg",
-        "!/spellcast3d-stage-by-stage.gif", "!/.github/", "!/run-browser/run-spellcast3d.sh", "!/tools/environment.sh",
-        "!/tools/spellcast-internal.sh", "!/tools/update.sh")
+        "!/spellcast3d-stage-by-stage.gif", "!/.github/", "!/.claude/", "!/run-browser/run-spellcast3d.sh",
+        "!/tools/environment.sh", "!/tools/spellcast-internal.sh", "!/tools/update.sh")
 
 
 def test_the_environment_script_pins_the_python_it_downloads_and_puts_it_where_the_hub_looks() -> None:
